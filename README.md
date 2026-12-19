@@ -1,3 +1,5 @@
+# See [LOG.md] for the full log made by the AI model used
+
 # MarketViewer
 
 MarketViewer is a lightweight, TradingView-style charting application for
