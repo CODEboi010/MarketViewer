@@ -1,2 +1,427 @@
 # MarketViewer
-MarketViewer is a lightweight TradingView-style charting app for Indian markets, built with vanilla JavaScript, HTML, CSS, and Node.js. It supports real market data, indicators, Pine Script, drawings, watchlists, alerts, replay, comparisons, and multi-chart layouts.
+
+MarketViewer is a lightweight, TradingView-style charting application for
+Indian markets. It runs locally in a browser, uses real market data, supports
+multi-chart layouts, indicators, Pine Script, drawings, alerts, watchlists,
+replay, comparison overlays, and an optional TradingView chart engine.
+
+It is intentionally built with browser JavaScript, HTML, CSS, and Node.js
+built-ins. There is no frontend framework, build step, tracker, or root-level
+package installation.
+
+## About the creator
+
+This is an educational project made by a 14-year-old developer with help from
+AI. Read the full story, tools, services, and ways to help in
+[`ABOUT.md`](./ABOUT.md).
+
+Anyone interested in making this better can contribute, and please update me
+about your improvements.
+
+## Quick start
+
+### Requirements
+
+- Windows, macOS, or Linux
+- Node.js 18+; Node.js 20+ is recommended
+- Internet access for market data
+
+### Start MarketViewer
+
+From the project directory:
+
+```bash
+cd MarketViewer
+node server.mjs
+```
+
+Open:
+
+```text
+http://localhost:5173
+```
+
+Do not open `index.html` directly with `file://`. The browser needs
+`server.mjs` for the local API proxy and provider chain.
+
+### One-click Windows launcher
+
+Windows users can double-click:
+
+```text
+Start-MarketViewer.cmd
+```
+
+The launcher checks whether ports `5173` and `8787` are already available and
+starts only the missing services. Open `http://localhost:5173` after it
+finishes. Close the separate server windows to stop the services.
+
+### Optional: start the standalone ISM adapter
+
+The main server can use its built-in ISM-compatible implementation. Running the
+vendored adapter gives it priority for search, batch quotes, and stock details:
+
+```bash
+cd MarketViewer
+node indian-stock-api/run-local.mjs
+```
+
+The adapter listens on `http://127.0.0.1:8787`. Start it before
+`node server.mjs` when you want to use it explicitly.
+
+### Optional: enable Dhan real-time data
+
+Copy `.env.example` to `.env` and add Dhan credentials:
+
+```env
+DHAN_CLIENT_ID=your_client_id
+DHAN_ACCESS_TOKEN=your_access_token
+```
+
+Then restart `node server.mjs`. With valid credentials, MarketViewer uses
+Dhan's authenticated market feed for quotes and intraday candles. Without
+credentials, it uses the delayed provider chain described below.
+
+## Data policy
+
+MarketViewer does not generate demo candles, seeded prices, random ticks, or
+fake watchlist values.
+
+The source badge identifies the active source and whether the data is live or
+delayed:
+
+- **Dhan (real-time):** authenticated broker data when configured.
+- **ISM original (delayed):** the standalone Indian-Stock-Market-API adapter.
+- **ISM/Yahoo (delayed):** the built-in ISM-compatible Yahoo implementation.
+- **NSE website:** best-effort NSE quote fallback.
+- **Yahoo (delayed):** Yahoo Finance fallback.
+- **Live data unavailable:** all real sources failed; use Retry.
+
+Unauthenticated Indian exchange data is normally delayed. MarketViewer labels
+that state honestly as `delayed feed` or `market closed`. It does not claim
+exchange-grade real time without authenticated Dhan credentials.
+
+## Main features
+
+### Charts
+
+- Candles, bars, hollow candles, HLC area, line, step line, area, baseline,
+  columns, Heikin Ashi, Renko, line break, range, and live-number ticks
+- Timeframes: `1m`, `2m`, `3m`, `5m`, `15m`, `30m`, `1H`, `4H`, `1D`, `1W`,
+  and `1M`
+- Regular, logarithmic, and percent price scales
+- Automatic or manual price scaling
+- Grid, last-price line, volume pane, legend, timezone, and dark/light chart
+  settings
+- PNG screenshot and fullscreen chart
+- Thin internal price-axis and time-axis separators
+- Crosshair and synchronized time position across multi-pane layouts
+
+### Layouts
+
+- 1 through 12 chart panes
+- Each pane has its own symbol, timeframe, candles, indicators, and drawings
+- Click a pane to make it active
+- The active pane receives symbol changes, alerts, replay, compare, and drawing
+  actions
+- Pane gaps, column widths, row heights, sidebar width, axis width, and sidebar
+  section heights are resizable and persisted
+- Named layouts can save and restore pane symbols, timeframe, indicators,
+  chart type, and chart settings
+
+### Indicators
+
+Built-in indicators:
+
+- EMA 20/50
+- VWAP
+- Supertrend
+- Bollinger Bands
+- Ichimoku
+- Pivot Points
+- RSI
+- Stochastic
+- ADX
+- MACD histogram
+- Volume
+
+Every active indicator has an eye toggle, delete control, and settings gear.
+Depending on the indicator, settings include lengths, factors, thresholds,
+colors, and line widths. Preferences are saved locally and recomputed across
+all panes.
+
+### Drawings
+
+The drawing palette includes:
+
+- Trend line, ray, extended line, horizontal line, vertical line
+- Parallel channel and pitchfork
+- Fibonacci retracement and extension
+- Rectangle, triangle, and ellipse
+- Price range and date range
+- Long and short position tools
+- Brush and text annotation
+- Arrow up, arrow down, arrow left, and arrow right
+- Select/move mode
+
+Drawings support:
+
+- Click-click placement with live preview
+- Brush click-drag placement
+- Anchor and body movement in Select mode
+- Alt-click deletion
+- Magnet snap to OHLC
+- Hide and lock controls
+- Undo and redo
+- Color, eyedropper, width, opacity, duplicate, lock, and delete editor
+- Per-symbol persistence across timeframes and panes
+
+### Watchlists
+
+- Multiple named watchlists
+- Create, rename, switch, and delete watchlists
+- Up to 20 lists and 500 symbols per list
+- Import pasted symbols
+- Upload `.txt` or `.csv`
+- TradingView-style symbols such as `NSE:RELIANCE`
+- Yahoo symbols such as `RELIANCE.NS`
+- Plain symbols such as `RELIANCE`
+- Export as `marketviewer-watchlist.txt`
+- Real quote polling only; rows remain `—` until a real quote arrives
+- Sparkline history from received real quotes
+- Stock detail card with price, change, source, sector, valuation, and 52-week
+  information when the provider returns it
+- Screener.in link for the selected symbol
+
+### Alerts
+
+Price alerts can be created from the toolbar or chart controls. When an alert
+crosses its target, MarketViewer:
+
+- Shows an in-app toast
+- Plays a three-tone browser buzzer when audio is allowed
+- Sends a browser notification when permission is granted
+- Records the trigger in the History tab
+
+Alert history stores the target, trigger price, direction, symbol, and time.
+The latest 200 history events are retained locally. The alert panel also has
+an Enable notifications button and Clear history action.
+
+### Replay and comparison
+
+- Bar-by-bar replay with slider
+- Play, pause, step forward, step backward, speed selection, and exit
+- Replay affects the active pane without changing stored candles
+- Compare another symbol as a normalized percentage overlay
+
+### Pine Editor
+
+The Pine Editor runs open-source Pine v5/v6 indicator code locally through the
+vendored PineTS browser runtime:
+
+- `overlay=true` plots on the price pane
+- `overlay=false` plots in a sub-pane
+- Multiple plots and histogram styles are supported
+- Scripts are saved locally and rerun on symbol/timeframe changes
+- Script chips can be edited, hidden, or removed
+- Drawing objects are counted but `label`, `line`, and `box` rendering is
+  limited
+- `strategy()` execution is not simulated
+- Protected or invite-only TradingView scripts cannot run because their source
+  is unavailable
+
+Example:
+
+```pine
+//@version=6
+indicator("EMA Cross", overlay=true)
+
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+
+plot(fast, "Fast EMA", color.blue)
+plot(slow, "Slow EMA", color.red)
+```
+
+### TradingView engine
+
+The engine switch can load TradingView's official free embedded widget on
+demand. It is separate from the local canvas engine:
+
+- The local engine supports MarketViewer indicators, drawings, replay, and
+  local Pine
+- The TradingView widget provides its own TradingView studies UI
+- Indian symbols may need BSE-style mapping in the widget
+- The free widget may provide daily/end-of-day Indian data rather than
+  intraday data
+- Local Pine scripts do not transfer into the embedded widget
+
+## Controls and shortcuts
+
+### Mouse, pointer, and touch
+
+- Drag the chart to pan
+- Wheel over the chart to zoom around the cursor
+- Drag the price axis to set a manual scale
+- Wheel over the price axis to zoom prices
+- Double-click the price axis to restore auto-scale
+- Drag the time axis to zoom time
+- Drag the volume boundary to resize volume
+- Right-drag or middle-drag to pan
+- Shift-wheel or horizontal trackpad scroll to pan time
+- Two-finger pinch to zoom/pan
+- Space-drag to pan even while a drawing tool is selected
+
+### Keyboard
+
+| Key | Action |
+|---|---|
+| `←` / `→` | Scroll time |
+| `Shift` + `←` / `→` | Scroll time faster |
+| `↑` / `↓` | Zoom |
+| `+` / `-` | Zoom |
+| `Home` | Jump to the oldest visible area |
+| `End` | Jump to the newest area |
+| `0` | Reset view |
+| `Ctrl+Z` | Undo drawing |
+| `Ctrl+Y` | Redo drawing |
+| `Escape` | Cancel the active tool |
+
+## Project files
+
+| File or directory | Purpose |
+|---|---|
+| `index.html` | Application markup and controls |
+| `style.css` | Layout, themes, panels, controls, and responsive styles |
+| `app.js` | Application state, event wiring, panes, alerts, layouts, settings, and persistence |
+| `chart.js` | Canvas renderer, scales, navigation, axes, volume, hit testing, and drawings |
+| `data.js` | Client data API, timeframe mapping, cache, request dedupe, and stale-request cancellation |
+| `watchlist.js` | Watchlist lists, import/export, rows, sparklines, and quote rendering |
+| `indicators.js` | Built-in indicator calculations and memoization |
+| `pine.js` | PineTS loader and Pine script execution adapter |
+| `config.js` | Defaults, timeframes, symbols, polling, cache, and indicator defaults |
+| `server.mjs` | Static server and real-data API proxy |
+| `indian-stock-api/` | Vendored standalone ISM adapter |
+| `vendor/` | PineTS browser runtime and license |
+| `HOWITWORKS.md` | Detailed architecture and runtime explanation |
+| `OPTIMIZE-MARKETVIEWER.md` | Performance notes and optimization history |
+| `log/LOG.md` | Iteration and verification diary |
+| `ABOUT.md` | Creator story, acknowledgements, services, and AI disclosure |
+| `Start-MarketViewer.cmd` | One-click Windows launcher |
+
+## Configuration
+
+Edit `config.js` for:
+
+- Default symbol and timeframe
+- Quote polling intervals
+- Candle cache lifetime
+- Maximum candle count
+- Performance HUD visibility
+- Default indicator periods
+- Symbol aliases and index mappings
+- Starter watchlist
+- Popular search symbols
+- Display names
+
+The application does not require a build step. Refresh the browser after
+editing source files.
+
+## Local API
+
+`server.mjs` exposes:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/provider` | Reports active Dhan, ISM, quote, and candle providers |
+| `GET /api/candles?symbol=RELIANCE&tf=5m` | Returns real candles and metadata |
+| `GET /api/candles/dhan?symbol=RELIANCE&tf=5m` | Direct Dhan candle request |
+| `GET /api/quotes?symbols=RELIANCE,TCS` | Batch real quotes |
+| `GET /api/ism/search?q=reliance` | Company/symbol search |
+| `GET /api/ism/stock?symbol=RELIANCE` | Stock detail data |
+| `GET /api/chart?ticker=RELIANCE.NS&interval=5m&range=5d` | Yahoo chart proxy |
+
+All market-data failures are returned to the UI rather than replaced with
+random or demo data.
+
+## Useful DevTools API
+
+The active page exposes `window.MARKETVIEWER`:
+
+```js
+MARKETVIEWER.setSymbol('TCS', '15m');
+MARKETVIEWER.setLayout(4);
+MARKETVIEWER.setTool('trend');
+MARKETVIEWER.panes();
+MARKETVIEWER.chart();
+MARKETVIEWER.alerts();
+MARKETVIEWER.pollQuotes();
+MARKETVIEWER.runPineFromEditor();
+MARKETVIEWER.clearCache();
+```
+
+## Troubleshooting
+
+### The page says `Live data unavailable`
+
+1. Confirm `node server.mjs` is running.
+2. Open `http://localhost:5173`, not `file://`.
+3. Check internet access.
+4. Click Retry.
+5. Try another symbol or timeframe.
+
+### Quotes show `—`
+
+That means no real quote has arrived yet. Wait for the next polling cycle,
+confirm the symbol is valid, and check the source badge. MarketViewer does not
+invent a price.
+
+### Dhan is not being used
+
+Check that `.env` is beside `server.mjs`, the variable names are exactly
+`DHAN_CLIENT_ID` and `DHAN_ACCESS_TOKEN`, and restart the server.
+
+### The ISM adapter is not used
+
+Start it separately:
+
+```bash
+node indian-stock-api/run-local.mjs
+```
+
+The main server still has a built-in fallback implementation when the adapter
+is unavailable.
+
+### Browser notifications or buzzer do not work
+
+Allow notification permission, click the page once so the browser permits
+audio, and use the Price alerts Enable notifications button. Browser privacy
+settings may block either feature.
+
+### Saved settings disappeared
+
+Do not clear site data or localStorage. MarketViewer stores watchlists,
+drawings, alerts, layouts, Pine scripts, pane sizes, and chart preferences in
+the browser profile.
+
+## Limitations
+
+- Market data quality and delay depend on the provider.
+- No broker orders or trading execution are placed.
+- Dhan requires an account and valid authenticated credentials.
+- NSE and Yahoo may block or throttle datacenter requests.
+- The free TradingView embed has its own symbol and data restrictions.
+- PineTS is not the full TradingView runtime.
+- Protected TradingView scripts cannot be recovered or executed.
+
+## License and third-party components
+
+MarketViewer's application code is plain local project code. PineTS is
+vendored under its own license; see `vendor/PINETS-LICENSE.txt`. The
+`indian-stock-api/` directory contains the vendored ISM adapter and its
+license/readme information. Review provider terms before deploying or
+redistributing market data.
+
+The original MarketViewer project code is released under the MIT License; see
+[`LICENSE`](./LICENSE). This does not relicense PineTS, the ISM adapter, or
+market-data providers. Those components retain their own licenses and terms.
