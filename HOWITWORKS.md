@@ -1,0 +1,522 @@
+# How MarketViewer Works
+
+This document explains the runtime architecture and the path from a symbol
+search to pixels on the chart.
+
+## 1. System overview
+
+```text
+Browser
+  ├─ index.html + style.css
+  ├─ app.js          application state and UI events
+  ├─ chart.js        canvas renderer and interactions
+  ├─ data.js         client data access and cache
+  ├─ watchlist.js    lists and quote rows
+  ├─ indicators.js   technical calculations
+  └─ pine.js         PineTS adapter
+          │
+          ▼
+server.mjs :5173
+  ├─ static files
+  ├─ /api/candles
+  ├─ /api/quotes
+  ├─ /api/ism/search
+  ├─ /api/ism/stock
+  ├─ /api/provider
+  └─ /api/chart
+          │
+          ├─ Dhan API, when credentials exist
+          ├─ standalone ISM :8787
+          ├─ built-in ISM/Yahoo implementation
+          ├─ NSE website
+          └─ Yahoo Finance
+```
+
+There is no bundler. The browser loads the scripts in this order:
+
+```text
+config.js → indicators.js → data.js → chart.js → watchlist.js → pine.js → app.js
+```
+
+`app.js` is loaded last because it needs all shared `window.AM` modules.
+
+## 1.1 One-click launcher
+
+`Start-MarketViewer.cmd` is a Windows command launcher for the full local
+stack. It:
+
+1. Changes to the directory containing the launcher.
+2. Verifies that `node` is available.
+3. Checks `http://localhost:5173/` and starts `server.mjs` only if needed.
+4. Checks `http://127.0.0.1:8787/` and starts
+   `indian-stock-api/run-local.mjs` only if needed.
+5. Prints the URL `http://localhost:5173/` to open in a browser.
+
+The two Node services run in separate command windows so their logs remain
+visible. Close those windows to stop the services. The launcher is optional;
+the equivalent manual commands are:
+
+```bash
+node indian-stock-api/run-local.mjs
+node server.mjs
+```
+
+## 2. Application boot sequence
+
+1. `config.js` creates `window.AM_CONFIG`.
+2. `indicators.js`, `data.js`, `chart.js`, `watchlist.js`, and `pine.js` attach
+   modules to `window.AM`.
+3. `app.js` loads persisted chart settings, drawings, alerts, Pine scripts,
+   watchlists, and pane split sizes.
+4. The initial pane is created with the configured default symbol and
+   timeframe.
+5. `data.js` requests real candles through `/api/candles`.
+6. `chart.js` creates the canvas renderer and starts its requestAnimationFrame
+   paint loop.
+7. `watchlist.js` renders rows once, then updates only quote text and sparklines.
+8. Quote polling starts and updates the active chart, visible watchlist rows,
+   and the last-price box.
+
+Application changes update state first. Rendering is then scheduled only for
+dirty panes, which prevents pointer movement and hover from recalculating
+indicators unnecessarily.
+
+## 3. Candle data flow
+
+The browser calls:
+
+```text
+GET /api/candles?symbol=RELIANCE&tf=5m
+```
+
+`server.mjs` handles candles as follows:
+
+1. If Dhan credentials are configured, request Dhan intraday or historical
+   candles.
+2. If Dhan fails or is not configured, request Yahoo Finance candles.
+3. Normalize every response into:
+
+```js
+{
+  t,       // Unix timestamp in seconds
+  o, h, l, c,
+  v        // OHLCV
+}
+```
+
+4. Return the candles, source label, price, previous close, and as-of time.
+
+The browser applies a maximum candle count from `config.js`, currently 1,000.
+If the server request fails, `data.js` attempts a direct Yahoo request when
+the browser environment allows it. If that also fails, the promise rejects and
+the UI displays `Live data unavailable` with Retry.
+
+There is no synthetic fallback.
+
+## 4. Timeframe mapping
+
+MarketViewer's timeframe is mapped to provider interval and range:
+
+| UI timeframe | Yahoo interval | Range |
+|---|---:|---:|
+| `1m` | `1m` | `5d` |
+| `2m` | `2m` | `5d` |
+| `3m` | `5m` | `5d` |
+| `5m` | `5m` | `5d` |
+| `15m` | `15m` | `5d` |
+| `30m` | `30m` | `1mo` |
+| `1H` | `60m` | `1mo` |
+| `4H` | `60m` | `3mo` |
+| `1D` | `1d` | `6mo` |
+| `1W` | `1wk` | `2y` |
+| `1M` | `1mo` | `5y` |
+
+Dhan supports its own intraday and historical intervals. MarketViewer
+aggregates Dhan bars for timeframes such as `3m`, `30m`, `4H`, `1W`, and `1M`
+when necessary.
+
+Symbols are normalized before requests. Examples:
+
+```text
+RELIANCE       → RELIANCE.NS
+NSE:RELIANCE   → RELIANCE
+RELIANCE.NS    → RELIANCE
+NIFTY          → ^NSEI
+BANKNIFTY      → ^NSEBANK
+SENSEX         → ^BSESN
+BTC            → BTC-USD
+```
+
+## 5. Quote provider chain
+
+The browser polls:
+
+```text
+GET /api/quotes?symbols=RELIANCE,TCS,INFY
+```
+
+### With Dhan configured
+
+```text
+Dhan batch OHLC
+  → NSE website for missing symbols
+  → Yahoo daily quote for remaining symbols
+```
+
+### Without Dhan configured
+
+```text
+standalone ISM /stock/list
+  → built-in ISM/Yahoo implementation
+  → NSE website for missing symbols
+  → Yahoo daily quote for remaining symbols
+```
+
+The server limits fan-out concurrency so a large watchlist does not create an
+unbounded request storm. The client polls visible chart/watchlist symbols
+frequently and refreshes the complete watchlist less often.
+
+Rows do not receive a value until the provider returns a real quote. Quote
+history is kept per row for the small sparkline, with a maximum of 48 points.
+
+## 6. Search and stock details
+
+Symbol search calls:
+
+```text
+GET /api/ism/search?q=relia
+```
+
+Search combines:
+
+- The standalone ISM adapter when available
+- NSE autocomplete
+- Yahoo search results for `.NS` and `.BO` symbols
+- A small local alias cache for common companies
+
+The selected watchlist symbol can request:
+
+```text
+GET /api/ism/stock?symbol=RELIANCE
+```
+
+The detail card can display company name, price, previous close, open, high,
+low, volume, market cap, P/E, dividend yield, book value, EPS, sector,
+industry, and 52-week range when the provider supplies them.
+
+## 7. Client caching and request control
+
+`data.js` uses three protections:
+
+### TTL cache
+
+The same symbol/timeframe is reused for the configured cache lifetime
+(`cacheTtlMs`, currently 30 seconds).
+
+### In-flight deduplication
+
+If multiple panes or controls request the same symbol/timeframe at once, they
+share one promise instead of issuing duplicate network requests.
+
+### Abort stale requests
+
+When the user changes symbols or timeframes, the previous pane request is
+aborted. A slow response for an old symbol cannot overwrite the current pane.
+
+`MARKETVIEWER.clearCache()` clears the client candle cache.
+
+## 8. Pane and rendering model
+
+Each pane has independent state:
+
+```js
+{
+  symbol,
+  tf,
+  candles,
+  version,
+  chart,
+  info,
+  aborter
+}
+```
+
+The active pane is the target for:
+
+- Symbol search
+- Timeframe changes
+- Compare
+- Alerts
+- Replay
+- Drawing tools
+- Pine execution
+- Watchlist selection
+
+The layout system changes the number of panes from 1 through 12 and assigns
+grid rows/columns. Pane loading is staggered so a 12-pane layout does not
+create one large burst of network work.
+
+## 9. Canvas renderer
+
+`chart.js` renders a pane to a single canvas. It calculates:
+
+1. Canvas dimensions and device-pixel ratio
+2. Visible candle range from offset and spacing
+3. Price minimum and maximum
+4. Price-to-pixel and time-to-pixel transforms
+5. Grid and axis labels
+6. Candles or the selected chart style
+7. Volume
+8. Indicator overlays and sub-panes
+9. Drawings
+10. Crosshair and cursor state
+
+The chart has separate internal regions:
+
+```text
+┌──────────────────────── price plot ───────────────┬ price scale
+│                                                   │
+├──────────────────────── time-axis boundary ──────┤
+│ time labels                                       │
+└───────────────────────────────────────────────────┘
+```
+
+Thin separators are drawn at the actual price-scale and time-scale boundaries,
+not merely around the outside of the canvas.
+
+Navigation changes `offset`, `spacing`, and, when requested, `manualScale`.
+Reset view sets the pane back to automatic scaling and its default spacing.
+
+## 10. Indicators
+
+`indicators.js` contains pure calculations. Each indicator receives candles
+and returns aligned arrays or objects containing aligned arrays. Missing
+warm-up values are `NaN` rather than invented prices.
+
+`app.js` calls:
+
+```js
+AM.computeAll(candles, enabled, version, preferences)
+```
+
+The result is attached to the chart as `series`. `chart.js` decides where each
+series is drawn:
+
+- EMA, VWAP, Supertrend, Bollinger, Ichimoku, and Pivots use the price pane
+- RSI, Stochastic, and ADX use sub-panes
+- MACD uses its histogram/line sub-pane
+- Volume uses the volume region
+
+Indicator settings are stored inside the chart-size preference object as
+`indPrefs`. Changing a setting increments pane versions and recomputes every
+pane immediately.
+
+## 11. Drawings
+
+Drawings are stored by symbol, not by timeframe:
+
+```js
+{
+  RELIANCE: [
+    { kind: 'trend', a: { t, p }, b: { t, p }, color, width, opacity }
+  ]
+}
+```
+
+Anchors use time and price rather than screen coordinates. This allows a
+drawing to remain attached when the user changes zoom, pane size, or
+timeframe.
+
+The active chart owns the editing interaction. After a change:
+
+1. The pane updates its drawing array.
+2. The central symbol store is updated.
+3. Other panes showing the same symbol receive a cloned drawing array.
+4. The symbol's undo history is updated.
+5. LocalStorage is written.
+
+The chart context menu also provides an object tree for drawings and Pine
+scripts.
+
+## 12. Alerts
+
+Alerts are local, client-side crossing checks. An alert contains:
+
+```js
+{
+  id,
+  sym,
+  price,
+  dir,        // "above" or "below"
+  lastFired
+}
+```
+
+Each real quote/candle update calls the alert checker. When the current price
+crosses the target:
+
+1. `lastFired` is updated.
+2. A history event is appended.
+3. The history is capped to the newest 200 events.
+4. The three-tone Web Audio buzzer is attempted.
+5. The in-app toast is shown.
+6. A browser Notification is attempted if permission is granted.
+7. Active alerts and the History tab are rerendered.
+
+Audio can be blocked until the user interacts with the page. Notifications
+require browser permission and are never forced.
+
+## 13. Watchlist persistence
+
+The current implementation keeps two watchlist keys for compatibility:
+
+```text
+am-fast-watchlist-v1
+am-fast-watchlists-v2
+```
+
+The multi-list value has this shape:
+
+```js
+{
+  activeId: "main",
+  lists: [
+    { id: "main", name: "My Watchlist", symbols: ["RELIANCE", "TCS"] }
+  ]
+}
+```
+
+The legacy single-list key is read when the multi-list key does not exist.
+Keeping these keys unchanged preserves existing user watchlists after the
+MarketViewer rebrand.
+
+## 14. Other persisted data
+
+MarketViewer uses browser localStorage for:
+
+| Key | Contents |
+|---|---|
+| `am-fast-drawings-v1` | Drawings grouped by symbol |
+| `am-fast-alerts-v1` | Active price alerts |
+| `am-fast-alert-history-v1` | Triggered alert history |
+| `am-fast-splits-v1` | Multi-pane row/column split weights |
+| `am-fast-chartsize-v1` | Theme, scale, pane sizes, axis width, gaps, and indicator preferences |
+| `am-fast-pine-v1` | Saved Pine scripts |
+| `am-fast-layouts-v1` | Named layouts |
+| `am-fast-watchlist-v1` | Legacy single watchlist |
+| `am-fast-watchlists-v2` | Multiple watchlists |
+
+These are browser-profile-local. They are not sent to the server.
+
+## 15. Pine execution
+
+`pine.js` dynamically imports:
+
+```text
+vendor/pinets.min.browser.es.js
+```
+
+Before execution, MarketViewer converts each candle into PineTS input:
+
+```js
+{
+  open,
+  high,
+  low,
+  close,
+  volume,
+  openTime
+}
+```
+
+PineTS returns plots. MarketViewer aligns plot timestamps back to candle
+indices, preserves plot colors/styles where available, and sends the result
+to either the price pane or a sub-pane based on `overlay`.
+
+Scripts execute in the browser. Candle data is not uploaded to a Pine server.
+
+## 16. TradingView embed
+
+When the TradingView engine is selected, the app hides the local canvas and
+loads TradingView's official widget script on demand. The widget is an
+independent renderer with independent data and studies.
+
+The local engine's drawings, indicators, replay state, and Pine plots are not
+automatically transferred into the widget. Switching back restores the local
+canvas engine.
+
+## 17. Server implementation
+
+`server.mjs` uses only Node built-ins:
+
+- `node:http` for the server
+- `node:fs` for static files
+- `node:path` for safe path resolution
+- native `fetch` for providers
+- `AbortController` for timeouts
+
+It loads `.env` manually and does not require `dotenv`. Static file paths are
+normalized and checked so requests cannot escape the project root.
+
+The ISM adapter in `indian-stock-api/` can run independently. The main server
+probes `http://127.0.0.1:8787` and prefers it when available; otherwise it
+uses its built-in compatible implementation.
+
+## 18. Extending MarketViewer
+
+### Add or change a built-in indicator
+
+1. Add the calculation to `indicators.js`.
+2. Add its enabled key to the indicator controls in `index.html`.
+3. Add its series handling to `app.js`.
+4. Add its rendering logic to `chart.js`.
+5. Add settings fields if it needs preferences.
+
+### Add a provider
+
+1. Add provider detection in `/api/provider`.
+2. Add candle handling in `realCandles`.
+3. Add quote handling in `handleQuotes`.
+4. Return a clear `source` label.
+5. Preserve the real-data-only failure path.
+
+### Change defaults
+
+Edit `config.js`. It is the first file to check for symbols, timeframes,
+polling, cache, candle limits, names, and indicator defaults.
+
+### Change the visual system
+
+- `style.css` controls DOM layout and controls.
+- `chart.js` controls canvas colors, geometry, scales, and drawing appearance.
+- `config.js` controls performance-related defaults.
+
+## 19. Validation
+
+Run JavaScript syntax checks from `MarketViewer`:
+
+```bash
+node --check app.js
+node --check chart.js
+node --check indicators.js
+node --check data.js
+node --check watchlist.js
+node --check server.mjs
+```
+
+Then open the app and check:
+
+- The source badge identifies a real provider.
+- Candles and quotes are not replaced with demo values.
+- Browser console has no errors.
+- `http://localhost:5173/api/provider` returns JSON.
+- `MARKETVIEWER.panes()` returns the active panes.
+
+## 20. Honest limitations
+
+MarketViewer is a chart viewer, not a broker terminal. It does not place
+orders, manage positions, or guarantee exchange-grade real-time data.
+
+Provider availability, throttling, authentication, market hours, and exchange
+licensing determine freshness. The application deliberately shows a failure
+instead of masking missing data with a generated value.

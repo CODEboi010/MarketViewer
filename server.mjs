@@ -1,0 +1,560 @@
+/*
+ * server.mjs — local server (Node built-ins only, zero dependencies)
+ * ----------------------------------------------------------------------------
+ * Serves the static app + data APIs:
+ *   GET  /api/chart?ticker=&interval=&range=   Yahoo candles proxy (delayed feed)
+ *   GET  /api/quotes?symbols=RELIANCE,TCS      Quote chain: Dhan → NSE → Yahoo
+ *   GET  /api/candles/dhan?symbol=&tf=         Dhan intraday/daily candles (real-time feed)
+ *   GET  /api/provider                         Which providers are active
+ *
+ * THE DELAY STORY (honest version):
+ *  - Yahoo Finance NSE data is ~15 min delayed (exchange rule). No account needed.
+ *  - nseindia.com quotes behind this proxy may also be delayed and NSE often 403s
+ *    datacenter IPs — wired best-effort (the jugaad-data approach: cookie session).
+ *  - DHAN (free demat account + free API token from web.dhan.co → Profile → DhanHQ APIs)
+ *    gives REAL-TIME quotes + intraday candles. Set DHAN_CLIENT_ID / DHAN_ACCESS_TOKEN
+ *    in .env (see .env.example) and restart. Docs: https://dhanhq.co/docs/v2
+ *    Endpoints used (verified in Dhan's official SDK, dhan-oss/DhanHQ-py):
+ *      POST https://api.dhan.co/v2/marketfeed/ohlc   { "NSE_EQ": [securityId,...] }
+ *      POST https://api.dhan.co/v2/charts/intraday   { securityId, exchangeSegment, instrument, interval, fromDate, toDate }
+ *      POST https://api.dhan.co/v2/charts/historical (daily)
+ *    Headers: access-token, client-id, Content-Type/Accept: application/json.
+ *    Symbol → securityId comes from Dhan's scrip master CSV (28 MB, cached 12 h).
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PORT = process.env.PORT || 5173;
+
+/* ---- tiny .env loader (KEY=VALUE per line, no quotes needed) ---- */
+try {
+  for (const line of fs.readFileSync(path.join(ROOT, '.env'), 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/i);
+    if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+} catch { /* no .env file — free delayed providers still work */ }
+
+const DHAN = { clientId: process.env.DHAN_CLIENT_ID || '', accessToken: process.env.DHAN_ACCESS_TOKEN || '' };
+const dhanConfigured = Boolean(DHAN.clientId && DHAN.accessToken);
+const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.md': 'text/markdown', '.json': 'application/json' };
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
+const INDEX_NAME = { NIFTY: 'NIFTY 50', BANKNIFTY: 'NIFTY BANK', FINNIFTY: 'NIFTY FIN SERVICE', SENSEX: 'SENSEX' };
+
+function json(res, status, obj) {
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+async function fetchJson(url, opts = {}, timeoutMs = 15000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { ...opts, signal: ctl.signal });
+    const text = await r.text();
+    if (!r.ok) { const e = new Error('HTTP ' + r.status); e.status = r.status; e.body = text.slice(0, 300); throw e; }
+    return JSON.parse(text);
+  } finally { clearTimeout(t); }
+}
+
+/* ================= Yahoo (delayed, no account) ================= */
+async function yahooCandles(ticker, interval, range) {
+  const j = await fetchJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&range=${range}&includePrePost=false`,
+    { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+  const r = j.chart?.result?.[0];
+  if (!r) throw new Error('yahoo: no result');
+  const q = r.indicators.quote[0];
+  const candles = [];
+  for (let i = 0; i < (r.timestamp || []).length; i++) {
+    if (q.close[i] == null) continue;
+    candles.push({ t: r.timestamp[i], o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume[i] || 0 });
+  }
+  return { candles, price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime };
+}
+const SERVER_ALIAS = { BAJAJ_AUTO: 'BAJAJ-AUTO', M_M: 'M&M', L_T: 'LT' };
+function yahooTicker(sym) {
+  const map = { NIFTY: '^NSEI', BANKNIFTY: '^NSEBANK', FINNIFTY: '^CNXFIN', SENSEX: '^BSESN', BTC: 'BTC-USD', ETH: 'ETH-USD' };
+  const s = String(sym || '').toUpperCase();
+  if (map[s]) return map[s];
+  return SERVER_ALIAS[s] || (s.includes('.') ? s : s + '.NS');
+}
+const TF_YAHOO = {
+  '1m': { interval: '1m', range: '5d' }, '2m': { interval: '2m', range: '5d' }, '3m': { interval: '5m', range: '5d' }, '5m': { interval: '5m', range: '5d' },
+  '15m': { interval: '15m', range: '5d' }, '30m': { interval: '30m', range: '1mo' }, '1H': { interval: '60m', range: '1mo' }, '4H': { interval: '60m', range: '3mo' },
+  '1D': { interval: '1d', range: '6mo' }, '1W': { interval: '1wk', range: '2y' }, '1M': { interval: '1mo', range: '5y' },
+};
+async function yahooCandlesAny(ticker, interval, range) {
+  let lastErr = null;
+  for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
+    try {
+      return await yahooCandlesHost(host, ticker, interval, range);
+    } catch (e) { lastErr = e; }
+  }
+  throw lastErr || new Error('yahoo: unreachable');
+}
+async function yahooCandlesHost(host, ticker, interval, range) {
+  const j = await fetchJson(`https://${host}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&range=${range}&includePrePost=false`,
+    { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+  const r = j.chart?.result?.[0];
+  if (!r) throw new Error('yahoo: no result');
+  const q = r.indicators.quote[0];
+  const candles = [];
+  for (let i = 0; i < (r.timestamp || []).length; i++) {
+    if (q.close[i] == null) continue;
+    candles.push({ t: r.timestamp[i], o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume[i] || 0 });
+  }
+  if (!candles.length) throw new Error('yahoo: empty series');
+  return { candles, price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime, currency: r.meta.currency || 'INR' };
+}
+async function realCandles(sym, tf, signal) {
+  const TF = TF_YAHOO[tf] || TF_YAHOO['5m'];
+  let dhanErr = null;
+  if (dhanConfigured) {
+    try {
+      const d = await dhanCandles(sym, tf);
+      if (d.candles?.length) return { ...d, price: d.candles[d.candles.length - 1].c, prevClose: d.candles[0].o };
+    } catch (e) { dhanErr = e; }
+  }
+  const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, TF.range);
+  return { candles: y.candles, price: y.price ?? y.candles[y.candles.length - 1].c, prevClose: y.prevClose ?? y.candles[0].o, asOf: y.asOf || y.candles[y.candles.length - 1].t, source: 'Yahoo feed', currency: y.currency };
+}
+
+/* ================= NSE website (best-effort, cookie session) ================= */
+let nseCookies = '', nseCookieAt = 0;
+async function nseFetchJson(url) {
+  if (!nseCookies || Date.now() - nseCookieAt > 5 * 60 * 1000) {
+    const home = await fetch('https://www.nseindia.com/', { headers: { 'User-Agent': UA, Accept: 'text/html' } });
+    const set = typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : [home.headers.get('set-cookie') || ''];
+    nseCookies = set.filter(Boolean).map((c) => c.split(';')[0]).join('; ');
+    nseCookieAt = Date.now();
+  }
+  return fetchJson(url, { headers: { 'User-Agent': UA, Accept: 'application/json', Cookie: nseCookies, Referer: 'https://www.nseindia.com/' } });
+}
+async function nseQuote(sym) {
+  if (INDEX_NAME[sym]) {
+    const j = await nseFetchJson(`https://www.nseindia.com/api/equity-stockIndices?index=${encodeURIComponent(INDEX_NAME[sym])}`);
+    const row = (j.data || []).find((x) => x.index === INDEX_NAME[sym]) || (j.data || [])[0];
+    if (!row) throw new Error('nse index not found');
+    return { price: row.last, prevClose: row.previousClose, open: row.open, high: row.dayHigh, low: row.dayLow, asOf: Math.floor(Date.now() / 1000), source: 'NSE website' };
+  }
+  const j = await nseFetchJson(`https://www.nseindia.com/api/quote-equity?symbol=${encodeURIComponent(sym)}`);
+  const p = j.priceInfo || {};
+  if (p.lastPrice == null) throw new Error('nse quote empty');
+  return { price: p.lastPrice, prevClose: p.previousClose, open: p.open, high: p.intraDayHighLow?.max, low: p.intraDayHighLow?.min, asOf: Math.floor(Date.now() / 1000), source: 'NSE website' };
+}
+
+/* ================= Dhan (real-time, free API token) ================= */
+let scripMap = null, scripAt = 0;
+function parseCsvLine(line) {
+  const out = []; let cur = '', q = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (q) { if (ch === '"') { if (line[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+    else if (ch === '"') q = true;
+    else if (ch === ',') { out.push(cur); cur = ''; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+async function ensureScripMap() {
+  if (scripMap && Date.now() - scripAt < 12 * 3600 * 1000) return scripMap;
+  const res = await fetch('https://images.dhan.co/api-data/api-scrip-master.csv', { headers: { 'User-Agent': UA } });
+  if (!res.ok) throw new Error('scrip master HTTP ' + res.status);
+  const text = await res.text();
+  const map = new Map();
+  const lines = text.split(/\r?\n/);
+  for (let i = 1; i < lines.length; i++) {
+    const c = parseCsvLine(lines[i]);
+    // cols: 0 EXCH_ID, 1 SEGMENT, 2 SECURITY_ID, 3 INSTRUMENT_NAME, 4 EXPIRY_CODE, 5 TRADING_SYMBOL, 15 SM_SYMBOL_NAME
+    const seg = c[1], id = c[2], sym = (c[5] || '').trim().toUpperCase();
+    if (!sym || !id) continue;
+    if (seg === 'NSE_EQ' && !map.has(sym)) map.set(sym, { id, segment: 'NSE_EQ' });
+    else if ((seg === 'IDX_I' || seg === 'NSE_IDX') && !map.has(sym)) map.set(sym, { id, segment: seg });
+  }
+  scripMap = map; scripAt = Date.now();
+  return map;
+}
+async function dhanPost(endpoint, payload, timeoutMs = 15000) {
+  const j = await fetchJson('https://api.dhan.co/v2' + endpoint, {
+    method: 'POST',
+    headers: { 'access-token': DHAN.accessToken, 'client-id': DHAN.clientId, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ ...payload, dhanClientId: DHAN.clientId }),
+  }, timeoutMs);
+  if (j.status && j.status !== 'success') throw new Error('dhan: ' + (j.remarks || j.status));
+  return j.data ?? j;
+}
+function pickNum(...vals) { for (const v of vals) { const n = Number(v); if (Number.isFinite(n)) return n; } return undefined; }
+function parseDhanQuote(data, segment, id) {
+  const node = data?.[segment]?.[String(id)] || data?.[segment]?.[id];
+  if (!node) return null;
+  const o = node.ohlc || node;
+  return {
+    price: pickNum(node.last_price, node.lastPrice, node.ltp, o.close),
+    prevClose: pickNum(node.prev_close, node.previous_close, node.prevClose),
+    open: pickNum(o.open), high: pickNum(o.high), low: pickNum(o.low),
+    volume: pickNum(node.volume, o.volume),
+    asOf: pickNum(node.timestamp, node.exchange_time) || Math.floor(Date.now() / 1000),
+    source: 'Dhan (real-time)',
+  };
+}
+async function dhanQuotes(symbols) {
+  const map = await ensureScripMap();
+  const bySeg = {}; const idBySym = {};
+  for (const s of symbols) {
+    const e = map.get(s.toUpperCase());
+    if (!e) continue;
+    (bySeg[e.segment] ||= []).push(Number(e.id));
+    idBySym[s.toUpperCase()] = e;
+  }
+  const out = {};
+  if (!Object.keys(bySeg).length) return out;
+  const data = await dhanPost('/marketfeed/ohlc', bySeg);
+  for (const s of symbols) {
+    const e = idBySym[s.toUpperCase()]; if (!e) continue;
+    const q = parseDhanQuote(data, e.segment, e.id);
+    if (q && q.price != null) out[s.toUpperCase()] = q;
+  }
+  return out;
+}
+function aggCandles(cs, n) {
+  const out = [];
+  for (let i = 0; i < cs.length; i += n) {
+    const g = cs.slice(i, i + n);
+    out.push({ t: g[0].t, o: g[0].o, h: Math.max(...g.map((x) => x.h)), l: Math.min(...g.map((x) => x.l)), c: g[g.length - 1].c, v: g.reduce((a, x) => a + x.v, 0) });
+  }
+  return out;
+}
+async function dhanCandles(sym, tf) {
+  const map = await ensureScripMap();
+  const e = map.get(sym.toUpperCase());
+  if (!e) throw new Error('symbol not in Dhan scrip master: ' + sym);
+  const fmt = (d) => d.toISOString().slice(0, 10);
+  const now = new Date();
+  let data, candles = [];
+  const toArr = (d) => {
+    const root = Array.isArray(d?.open) ? d : (d?.data && Array.isArray(d.data.open) ? d.data : null);
+    if (!root) return null;
+    return root.open.map((_, i) => ({ t: Number(root.timestamp?.[i]) || 0, o: root.open[i], h: root.high[i], l: root.low[i], c: root.close[i], v: root.volume?.[i] || 0 }));
+  };
+  if (tf === '1D' || tf === '1W' || tf === '1M') {
+    const from = new Date(now - (tf === '1D' ? 400 : 2500) * 864e5);
+    data = await dhanPost('/charts/historical', { securityId: e.id, exchangeSegment: e.segment, instrument: 'EQUITY', expiryCode: 0, oi: false, fromDate: fmt(from), toDate: fmt(now) });
+    candles = toArr(data) || [];
+    if (tf === '1W') candles = aggCandles(candles, 5);
+    if (tf === '1M') candles = aggCandles(candles, 21);
+  } else {
+  const ivMap = { '1m': [1, 1], '2m': null, '3m': [1, 3], '5m': [5, 1], '15m': [15, 1], '30m': [15, 2], '1H': [60, 1], '4H': [60, 4] };
+    const spec = ivMap[tf];
+    if (!spec) throw new Error('unsupported tf for Dhan: ' + tf);
+    const from = new Date(now - 10 * 864e5);
+    data = await dhanPost('/charts/intraday', { securityId: e.id, exchangeSegment: e.segment, instrument: 'EQUITY', interval: spec[0], oi: false, fromDate: fmt(from), toDate: fmt(now) });
+    candles = toArr(data) || [];
+    if (spec[1] > 1) candles = aggCandles(candles, spec[1]);
+  }
+  candles = candles.filter((c) => c.t > 0).sort((a, b) => a.t - b.t);
+  return { candles, source: 'Dhan (real-time feed)', asOf: candles.length ? candles[candles.length - 1].t : undefined };
+}
+
+/* Run async fn over items with bounded concurrency (quote fan-out). */
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) { const i = next++; out[i] = await fn(items[i], i); }
+  }));
+  return out;
+}
+
+/* ================= Indian-Stock-Market-API (ISM) provider =================
+ * Ported from https://github.com/0xramm/Indian-Stock-Market-API (MIT, v3.0):
+ * Yahoo crumb handshake + v7 batch quote + v10 quoteSummary detail + search.
+ * Same underlying Yahoo data (delayed ~15 min) — its wins: ONE batch call for
+ * many symbols, company-name search, rich detail for the watchlist card.
+ * Original project also vendored in indian-stock-api/ (run it standalone too). */
+let crumbCache = { crumb: null, cookie: '', expiresAt: 0 };
+async function getYahooCrumb(force = false) {
+  if (!force && crumbCache.crumb && Date.now() < crumbCache.expiresAt) return crumbCache;
+  const cookieRes = await fetch('https://fc.yahoo.com', { headers: { 'User-Agent': UA } });
+  const setCookies = typeof cookieRes.headers.getSetCookie === 'function' ? cookieRes.headers.getSetCookie() : [cookieRes.headers.get('set-cookie') || ''];
+  const cookie = setCookies.filter(Boolean).map((c) => String(c).split(';')[0]).join('; ');
+  const crumbRes = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', { headers: { 'User-Agent': UA, Cookie: cookie } });
+  const crumb = (await crumbRes.text()).trim();
+  crumbCache = { crumb, cookie, expiresAt: Date.now() + 50 * 60 * 1000 };
+  return crumbCache;
+}
+async function yahooAuthed(buildUrl) {
+  let { crumb, cookie } = await getYahooCrumb();
+  let res = await fetch(buildUrl(crumb), { headers: { 'User-Agent': UA, Cookie: cookie, Accept: 'application/json' } });
+  if (res.status === 401) {
+    ({ crumb, cookie } = await getYahooCrumb(true));
+    res = await fetch(buildUrl(crumb), { headers: { 'User-Agent': UA, Cookie: cookie, Accept: 'application/json' } });
+  }
+  return res;
+}
+const yRaw = (f) => (f && typeof f === 'object' ? f.raw ?? null : f ?? null);
+const ISM_CACHE = { 'indian oil': 'IOC', ioc: 'IOC', reliance: 'RELIANCE', 'reliance industries': 'RELIANCE', tcs: 'TCS', 'tata consultancy': 'TCS', infosys: 'INFY', infy: 'INFY', 'hdfc bank': 'HDFCBANK', hdfc: 'HDFCBANK', 'icici bank': 'ICICIBANK', icici: 'ICICIBANK', itc: 'ITC', 'bharti airtel': 'BHARTIARTL', airtel: 'BHARTIARTL', sbi: 'SBIN', 'state bank': 'SBIN', wipro: 'WIPRO', 'hindustan unilever': 'HINDUNILVR', hul: 'HINDUNILVR', maruti: 'MARUTI', 'maruti suzuki': 'MARUTI', 'asian paints': 'ASIANPAINT', 'bajaj finance': 'BAJFINANCE', titan: 'TITAN', 'larsen toubro': 'LT', lt: 'LT', ongc: 'ONGC', ntpc: 'NTPC', 'power grid': 'POWERGRID', 'coal india': 'COALINDIA', adani: 'ADANIENT', 'adani enterprises': 'ADANIENT', 'sun pharma': 'SUNPHARMA', 'dr reddy': 'DRREDDY', cipla: 'CIPLA', mahindra: 'M&M', 'm&m': 'M&M' };
+function ismSearchCache(query) {
+  const q = query.toLowerCase().trim(); const out = [];
+  if (Object.prototype.hasOwnProperty.call(ISM_CACHE, q)) return [{ symbol: ISM_CACHE[q], company_name: query, source: 'cache' }];
+  for (const [k, sym] of Object.entries(ISM_CACHE)) if (q.includes(k) || k.includes(q)) out.push({ symbol: sym, company_name: k.replace(/\b\w/g, (c) => c.toUpperCase()), source: 'cache' });
+  return out;
+}
+async function ismSearchPorted(query) {
+  const [nseResults, yahooResults] = await Promise.all([
+    (async () => { try { const j = await nseFetchJson(`https://www.nseindia.com/api/search/autocomplete?q=${encodeURIComponent(query)}`); return (j.symbols || []).filter((i) => i.result_sub_type === 'equity' || i.result_sub_type == null).map((i) => ({ symbol: (i.symbol || '').replace(/\.(NS|BO)$/, ''), company_name: i.symbol_info || i.symbol, source: 'nse_api' })); } catch { return []; } })(),
+    (async () => { try { const j = await fetchJson(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=15`, { headers: { 'User-Agent': UA } }); return (j.quotes || []).filter((q) => q.symbol && (q.symbol.endsWith('.NS') || q.symbol.endsWith('.BO'))).map((q) => ({ symbol: q.symbol.replace(/\.(NS|BO)$/, ''), company_name: q.longname || q.shortname || q.symbol, source: 'yahoo' })); } catch { return []; } })(),
+  ]);
+  const seen = new Set(); const results = [];
+  for (const r of [...nseResults, ...ismSearchCache(query), ...yahooResults]) {
+    if (r.symbol && !seen.has(r.symbol)) { seen.add(r.symbol); results.push(r); }
+  }
+  return results.slice(0, 15);
+}
+function ismQuoteField(q) {
+  return { price: q.regularMarketPrice ?? null, prevClose: q.regularMarketPreviousClose ?? null, open: q.regularMarketOpen ?? null, high: q.regularMarketDayHigh ?? null, low: q.regularMarketDayLow ?? null, volume: q.regularMarketVolume ?? null, asOf: q.regularMarketTime ?? null, companyName: q.longName || q.shortName || null, source: 'ISM/Yahoo (delayed)' };
+}
+function yahooQuoteOut(q, sym, source) {
+  const price = q.regularMarketPrice ?? null;
+  if (price == null) return null;
+  const prevClose = q.regularMarketPreviousClose ?? null;
+  return {
+    price, prevClose,
+    change: prevClose != null ? price - prevClose : null,
+    changePct: prevClose ? (price - prevClose) / prevClose * 100 : null,
+    open: q.regularMarketOpen ?? null, high: q.regularMarketDayHigh ?? null, low: q.regularMarketDayLow ?? null,
+    volume: q.regularMarketVolume ?? null, asOf: q.regularMarketTime ?? null,
+    companyName: q.longName || q.shortName || null, source,
+  };
+}
+async function ismQuotesPorted(symbols, sourceLabel = 'ISM/Yahoo (delayed)') {
+  const out = {};
+  for (let off = 0; off < symbols.length; off += 120) {
+    const chunk = symbols.slice(off, off + 120);
+    const tickers = chunk.map(yahooTicker);
+    const res = await yahooAuthed((crumb) => `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(tickers.join(','))}&crumb=${encodeURIComponent(crumb)}`);
+    if (!res.ok) throw new Error('ism batch HTTP ' + res.status);
+    const data = await res.json();
+    const byTicker = {};
+    for (const q of data?.quoteResponse?.result || []) byTicker[q.symbol] = q;
+    chunk.forEach((s, i) => { const q = byTicker[tickers[i]]; const o = q && yahooQuoteOut(q, s, sourceLabel); if (o) out[s] = o; });
+  }
+  const missing = symbols.filter((s) => !out[s] && !s.includes('.'));
+  if (missing.length && missing.length <= 40) {
+    try {
+      const bt = missing.map((s) => s + '.BO');
+      const r2 = await yahooAuthed((crumb) => `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${encodeURIComponent(bt.join(','))}&crumb=${encodeURIComponent(crumb)}`);
+      if (r2.ok) {
+        const d2 = await r2.json();
+        for (const q of d2?.quoteResponse?.result || []) {
+          const sym = q.symbol.replace(/\.BO$/, '');
+          const o = yahooQuoteOut(q, sym, sourceLabel);
+          if (o && !out[sym] && missing.includes(sym)) out[sym] = o;
+        }
+      }
+    } catch { /* best effort */ }
+  }
+  return out;
+}
+async function ismDetailPorted(sym) {
+  const ticker = yahooTicker(sym);
+  const modules = 'price,summaryDetail,defaultKeyStatistics,assetProfile';
+  const res = await yahooAuthed((crumb) => `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(ticker)}?modules=${modules}&crumb=${encodeURIComponent(crumb)}`);
+  if (!res.ok) return null;
+  const result = (await res.json())?.quoteSummary?.result?.[0];
+  if (!result) return null;
+  const { price = {}, summaryDetail = {}, defaultKeyStatistics = {}, assetProfile = {} } = result;
+  if (yRaw(price.regularMarketPrice) === null) return null;
+  return {
+    symbol: sym, companyName: price.longName || price.shortName || sym, currency: price.currency || 'INR',
+    price: yRaw(price.regularMarketPrice), prevClose: yRaw(price.regularMarketPreviousClose),
+    open: yRaw(price.regularMarketOpen) ?? yRaw(summaryDetail.open), high: yRaw(price.regularMarketDayHigh), low: yRaw(price.regularMarketDayLow),
+    yearHigh: yRaw(summaryDetail.fiftyTwoWeekHigh), yearLow: yRaw(summaryDetail.fiftyTwoWeekLow),
+    volume: yRaw(price.regularMarketVolume), marketCap: yRaw(price.marketCap) ?? yRaw(summaryDetail.marketCap),
+    peRatio: yRaw(summaryDetail.trailingPE),
+    dividendYield: yRaw(summaryDetail.dividendYield) !== null ? yRaw(summaryDetail.dividendYield) * 100 : null,
+    bookValue: yRaw(defaultKeyStatistics.bookValue), eps: yRaw(defaultKeyStatistics.trailingEps),
+    sector: assetProfile.sector || 'N/A', industry: assetProfile.industry || 'N/A',
+    asOf: yRaw(price.regularMarketTime), source: 'ISM/Yahoo (delayed)',
+  };
+}
+
+/* ---- Standalone-original bridge: prefer the unmodified repo running locally
+ * (node indian-stock-api/run-local.mjs on :8787, or wrangler dev). The ported
+ * implementations above remain as automatic fallback when it's unreachable. ---- */
+const ISM_BASE = (process.env.ISM_BASE || 'http://127.0.0.1:8787').replace(/\/+$/, '');
+let ismProbe = { at: 0, ok: false };
+async function ismStandaloneUp() {
+  if (Date.now() - ismProbe.at < 30000) return ismProbe.ok;
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 900);
+    const r = await fetch(ISM_BASE + '/', { signal: ctl.signal });
+    clearTimeout(t);
+    ismProbe = { at: Date.now(), ok: r.ok };
+  } catch { ismProbe = { at: Date.now(), ok: false }; }
+  return ismProbe.ok;
+}
+async function ismFetchJson(path) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 15000);
+  try {
+    const r = await fetch(ISM_BASE + path, { signal: ctl.signal });
+    if (!r.ok) throw new Error('ISM HTTP ' + r.status);
+    return await r.json();
+  } finally { clearTimeout(t); }
+}
+const ISM_INDICES = new Set(['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX']);
+async function ismSearch(query) {
+  if (await ismStandaloneUp()) {
+    try {
+      const j = await ismFetchJson('/search?q=' + encodeURIComponent(query));
+      const results = (j.results || []).map((r) => ({ symbol: r.symbol, company_name: r.company_name, source: 'ism-original' })).filter((r) => r.symbol);
+      if (results.length) return results.slice(0, 15);
+    } catch { /* fall back to port */ }
+  }
+  return ismSearchPorted(query);
+}
+async function ismQuotes(symbols) {
+  if (await ismStandaloneUp()) {
+    try {
+      const normal = symbols.filter((s) => !ISM_INDICES.has(s));
+      const out = {};
+      for (let off = 0; off < normal.length; off += 300) {
+        const chunk = normal.slice(off, off + 300);
+        const j = await ismFetchJson('/stock/list?symbols=' + encodeURIComponent(chunk.join(',')) + '&res=num');
+        for (const st of (j.stocks || [])) {
+          if (st.error || st.last_price == null) continue;
+          const price = Number(st.last_price);
+          const chg = Number(st.change);
+          const pct = Number(st.percent_change);
+          out[String(st.symbol).toUpperCase()] = {
+            price, prevClose: Number.isFinite(chg) ? price - chg : null,
+            change: Number.isFinite(chg) ? chg : null,
+            changePct: Number.isFinite(pct) ? pct : (Number.isFinite(chg) && price - chg ? chg / (price - chg) * 100 : null),
+            open: null, high: null, low: null,
+            volume: st.volume ?? null, marketCap: st.market_cap ?? null, peRatio: st.pe_ratio ?? null,
+            asOf: Math.floor(Date.now() / 1000),
+            companyName: st.company_name || null, source: 'ISM original (delayed)',
+          };
+        }
+      }
+      const missing = symbols.filter((s) => !out[s]);
+      if (missing.length) Object.assign(out, await ismQuotesPorted(missing, 'ISM/Yahoo (delayed)'));
+      return out;
+    } catch { /* fall back to port */ }
+  }
+  return ismQuotesPorted(symbols);
+}
+async function ismDetail(sym) {
+  if (await ismStandaloneUp()) {
+    try {
+      const j = await ismFetchJson('/stock?symbol=' + encodeURIComponent(sym) + '&res=num');
+      const d = j.data || {};
+      const num = (v) => (typeof v === 'number' ? v : (v == null || v === 'N/A' ? null : Number(v)));
+      return {
+        symbol: j.symbol || sym, companyName: d.company_name || sym, currency: d.currency || 'INR',
+        price: num(d.last_price), prevClose: num(d.previous_close), open: num(d.open),
+        high: num(d.day_high), low: num(d.day_low), yearHigh: num(d.year_high), yearLow: num(d.year_low),
+        volume: num(d.volume), marketCap: num(d.market_cap), peRatio: num(d.pe_ratio),
+        dividendYield: num(d.dividend_yield), bookValue: num(d.book_value), eps: num(d.earnings_per_share),
+        sector: d.sector || 'N/A', industry: d.industry || 'N/A',
+        asOf: d.last_update ? Math.floor(Date.parse(d.last_update) / 1000) || null : null,
+        source: 'ISM original (delayed)',
+      };
+    } catch { /* fall back to port */ }
+  }
+  return ismDetailPorted(sym);
+}
+
+/* ================= routes ================= */
+async function handleQuotes(res, url) {
+  const t0 = Date.now();
+  const raw = (url.searchParams.get('symbols') || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+  const symbols = [...new Set(raw)].slice(0, 600);
+  if (!symbols.length) return json(res, 400, { error: 'no symbols' });
+  // 1) Dhan — real-time, if configured. Missing symbols fall through individually.
+  if (dhanConfigured) {
+    try {
+      const quotes = await dhanQuotes(symbols);
+      const missing = symbols.filter((s) => !quotes[s]);
+      await mapLimit(missing, 6, async (s) => { try { quotes[s] = await nseQuote(s); } catch { /* yahoo below */ } });
+      await mapLimit(symbols.filter((s) => !quotes[s]), 6, async (s) => {
+        try { const y = await yahooCandlesAny(yahooTicker(s), '1d', '1d'); const last = y.candles[y.candles.length - 1]; if (last) quotes[s] = { price: y.price ?? last.c, prevClose: y.prevClose ?? last.o, open: last.o, high: last.h, low: last.l, volume: last.v, asOf: y.asOf, source: 'Yahoo (delayed)' }; } catch { /* skip */ }
+      });
+      return json(res, 200, { provider: 'dhan', at: Date.now(), ms: Date.now() - t0, quotes, missing: symbols.filter((s) => !quotes[s]) });
+    } catch (e) { /* fall through to ISM/NSE/Yahoo */ }
+  }
+  // 2) ISM batch: one /stock/list call per 300 symbols (standalone original) +
+  //    Yahoo v7 batch for indices & stragglers (delayed ~15 min, exchange rule).
+  const quotes = {}; let ismOk = false;
+  try {
+    const ism = await ismQuotes(symbols);
+    for (const [s, q] of Object.entries(ism)) { quotes[s] = q; ismOk = true; }
+  } catch { /* fall through */ }
+  // 3) NSE website per remaining symbol (best effort — often 403s, hence fallback).
+  let nseOk = false;
+  const afterIsm = symbols.filter((s) => !quotes[s]);
+  await mapLimit(afterIsm, 6, async (s) => { try { quotes[s] = await nseQuote(s); nseOk = true; } catch { /* next */ } });
+  // 4) Yahoo chart per remaining symbol (delayed but reliable), 6-way parallel.
+  await mapLimit(symbols.filter((s) => !quotes[s]), 6, async (s) => {
+    try { const y = await yahooCandlesAny(yahooTicker(s), '1d', '1d'); const last = y.candles[y.candles.length - 1]; if (last) quotes[s] = { price: y.price ?? last.c, prevClose: y.prevClose ?? last.o, open: last.o, high: last.h, low: last.l, volume: last.v, asOf: y.asOf, source: 'Yahoo (delayed)' }; } catch { /* skip */ }
+  });
+  json(res, 200, { provider: ismOk ? 'ism' : nseOk ? 'nse' : 'yahoo', at: Date.now(), ms: Date.now() - t0, quotes, missing: symbols.filter((s) => !quotes[s]) });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://localhost');
+  try {
+    if (url.pathname === '/api/chart') {
+      const ticker = url.searchParams.get('ticker') || 'RELIANCE.NS';
+      const interval = url.searchParams.get('interval') || '5m';
+      const range = url.searchParams.get('range') || '5d';
+      const target = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&range=${range}&includePrePost=false`;
+      const upstream = await fetch(target, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+      res.writeHead(upstream.status, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=30' });
+      return res.end(await upstream.text());
+    }
+    if (url.pathname === '/api/candles') {
+      const sym = (url.searchParams.get('symbol') || 'RELIANCE').toUpperCase().replace(/\.(NS|BO)$/, '');
+      const tf = url.searchParams.get('tf') || '5m';
+      try {
+        const r = await realCandles(sym, tf);
+        return json(res, 200, { symbol: sym, tf, source: r.source, price: r.price, prevClose: r.prevClose, asOf: r.asOf, candles: r.candles });
+      } catch (e) {
+        return json(res, 502, { error: `No live candles for ${sym} ${tf}: ${String(e.message || e)}` });
+      }
+    }
+    if (url.pathname === '/api/provider') {
+      return json(res, 200, { dhanConfigured, ism: true, ismStandalone: await ismStandaloneUp(), ismBase: ISM_BASE, quotes: dhanConfigured ? 'dhan' : 'ism→nse→yahoo', candles: dhanConfigured ? 'dhan→yahoo' : 'yahoo (real, no demo fallback)' });
+    }
+    if (url.pathname === '/api/ism/search') {
+      const q = url.searchParams.get('q') || '';
+      return json(res, 200, { status: 'success', query: q, results: await ismSearch(q) });
+    }
+    if (url.pathname === '/api/ism/stock') {
+      const sym = (url.searchParams.get('symbol') || 'RELIANCE').toUpperCase().replace(/\.(NS|BO)$/, '');
+      const d = await ismDetail(sym);
+      if (!d) return json(res, 404, { status: 'error', message: 'No data for ' + sym });
+      return json(res, 200, d);
+    }
+    if (url.pathname === '/api/quotes') return handleQuotes(res, url);
+    if (url.pathname === '/api/candles/dhan') {
+      if (!dhanConfigured) return json(res, 503, { error: 'Dhan not configured — set DHAN_CLIENT_ID / DHAN_ACCESS_TOKEN in .env' });
+      const sym = (url.searchParams.get('symbol') || 'RELIANCE').toUpperCase();
+      const tf = url.searchParams.get('tf') || '5m';
+      return json(res, 200, await dhanCandles(sym, tf));
+    }
+  } catch (e) {
+    return json(res, 502, { error: String(e.message || e) });
+  }
+  const rel = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
+  const file = path.normalize(path.join(ROOT, rel));
+  if (!file.startsWith(ROOT)) { res.writeHead(403); return res.end('forbidden'); }
+  fs.readFile(file, (err, data) => {
+    if (err) { res.writeHead(404); return res.end('not found'); }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
+    res.end(data);
+  });
+});
+
+server.listen(PORT, () => console.log(`MarketViewer -> http://localhost:${PORT}  (Dhan real-time: ${dhanConfigured ? 'ON' : 'off — add .env for no-delay quotes'})`));
