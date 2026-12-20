@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>MarketViewer — Charts</title>
 <link rel="icon" href="data:," />
 <!-- Once a webpage loads, it has the same speed as a installed app.
@@ -28,6 +28,8 @@
   <div class="tf-group" id="tf-group" role="tablist" aria-label="Timeframe">
     <button data-tf="1m">1m</button><button data-tf="2m">2m</button><button data-tf="3m">3m</button><button data-tf="5m" class="on">5m</button><button data-tf="15m">15m</button><button data-tf="30m">30m</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button>
   </div>
+  <div class="tb-strip" id="tb-strip">
+  <button id="wl-drawer-btn" type="button" class="mobile-only" title="Open watchlist" aria-controls="side-panel" aria-expanded="false">☰ Watchlist</button>
   <div class="tb-group">
     <button id="ind-toggle" type="button" title="Indicators">◫ Indicators ▾</button>
     <button id="portfolio-top" type="button" title="Open paper-trading portfolio">💼 Portfolio</button>
@@ -58,8 +60,6 @@
     <button id="remove-indicators" type="button">Remove all indicators</button>
     <p class="hint">Plus any Pine scripts from the Pine Editor.</p>
   </div>
-  <div class="spacer"></div>
-  <div id="ltp-box" class="ltp-box" title="Last traded price — live tick stream into the chart"><span id="ltp-price">—</span><span id="ltp-chg"></span></div>
   <div class="layout-picker" id="layout-group" aria-label="Number of charts">
     <label>Charts <select id="layout-count" aria-label="Number of charts"><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
     <label>Gap <input id="layout-gap" type="range" min="0" max="24" value="4" aria-label="Space between charts"></label>
@@ -143,6 +143,9 @@
   </div>
   <button id="shot-btn" type="button" title="Download chart PNG">📷</button>
   <button id="fs-btn" type="button" title="Fullscreen chart">⛶</button>
+  </div>
+  <div class="spacer"></div>
+  <div id="ltp-box" class="ltp-box" title="Last traded price — live tick stream into the chart"><span id="ltp-price">—</span><span id="ltp-chg"></span></div>
   <span id="source-badge" class="badge">…</span>
 </header>
 
@@ -297,7 +300,7 @@ plot(slow, "Slow EMA", color.red)
     </div>
   </main>
   <div id="splitter-v" class="splitter-v" title="Drag to resize watchlist" role="separator" aria-label="Resize watchlist"></div>
-  <aside class="side">
+  <aside class="side" id="side-panel">
     <div class="side-title">
       <select id="wl-list-select" aria-label="Watchlist"></select>
       <span class="side-title-btns">
@@ -305,6 +308,7 @@ plot(slow, "Slow EMA", color.red)
         <button id="wl-rename" type="button" title="Rename watchlist" aria-label="Rename watchlist">Rename</button>
         <button id="wl-delete" type="button" title="Delete watchlist" aria-label="Delete watchlist">Delete</button>
         <button id="wl-export" type="button" title="Export this list as TXT (TradingView format)">Export</button>
+        <button id="wl-drawer-close" type="button" class="mobile-only" title="Close watchlist" aria-label="Close watchlist">✕</button>
       </span>
     </div>
     <div class="wl-controls">
@@ -362,6 +366,8 @@ plot(slow, "Slow EMA", color.red)
     </div>
   </aside>
 </div>
+
+<div id="wl-backdrop" class="wl-backdrop" hidden></div>
 
 <div id="fund-modal" class="modal" hidden>
   <div class="modal-card fundamentals-card" role="dialog" aria-modal="true" aria-labelledby="fund-title">

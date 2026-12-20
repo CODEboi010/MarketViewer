@@ -1471,7 +1471,9 @@
         );
         tbody.appendChild(tr);
       }
-      table.append(thead, tbody); sec.append(h, table); host.appendChild(sec);
+      table.append(thead, tbody);
+      const wrap = document.createElement('div'); wrap.className = 'pf-table-wrap cal-wrap'; wrap.appendChild(table);
+      sec.append(h, wrap); host.appendChild(sec);
     }
   }
   async function loadCalendar(force = false) {
@@ -1641,6 +1643,55 @@
     const row = e.target.closest('.wl-row'); if (!row) return;
     if (e.target.closest('.wl-x')) { watchlist.remove(row.dataset.sym); refreshWlSelect(); return; }
     loadSymbol(row.dataset.sym, state.tf);
+    if (isMobileLayout()) setWlDrawer(false);
+  });
+
+  /* ---------------- mobile layout: watchlist drawer + panel dismissal (Feature 11) ---------------- */
+  const mobileMQ = window.matchMedia('(max-width: 820px), (max-height: 500px)');
+  const isMobileLayout = () => mobileMQ.matches;
+  const topPanelSelectors = ['#ind-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel'];
+  function closeTopPanels(except) {
+    for (const sel of topPanelSelectors) {
+      if (sel === except) continue;
+      const p = $(sel); if (p) p.hidden = true;
+    }
+  }
+  function setWlDrawer(open) {
+    const on = open == null ? !document.body.classList.contains('wl-open') : !!open;
+    document.body.classList.toggle('wl-open', on);
+    const bd = $('#wl-backdrop'); if (bd) bd.hidden = !on;
+    const btn = $('#wl-drawer-btn'); if (btn) { btn.classList.toggle('on', on); btn.setAttribute('aria-expanded', String(on)); }
+    if (on) closeTopPanels();
+    return on;
+  }
+  $('#wl-drawer-btn')?.addEventListener('click', () => setWlDrawer());
+  $('#wl-drawer-close')?.addEventListener('click', () => setWlDrawer(false));
+  $('#wl-backdrop')?.addEventListener('click', () => setWlDrawer(false));
+  // Any topbar dropdown opening (button, keyboard, context menu) closes the drawer.
+  if (typeof MutationObserver === 'function') {
+    const panelObserver = new MutationObserver(() => {
+      if (topPanelSelectors.some((sel) => !$(sel)?.hidden)) setWlDrawer(false);
+    });
+    for (const sel of topPanelSelectors) {
+      const el = $(sel); if (el) panelObserver.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+    }
+  }
+  if (mobileMQ.addEventListener) mobileMQ.addEventListener('change', () => { if (!mobileMQ.matches) setWlDrawer(false); });
+  // Tapping outside the topbar dismisses open dropdown panels and the search popup.
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.topbar')) {
+      closeTopPanels();
+      const sp = $('#search-popup'); if (sp && !sp.hidden) sp.hidden = true;
+      return;
+    }
+    // Interacting with another topbar control closes the mobile watchlist drawer.
+    if (document.body.classList.contains('wl-open') && !e.target.closest('.ind-panel') && !e.target.closest('#wl-drawer-btn')) setWlDrawer(false);
+  }, true);
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (topPanelSelectors.some((sel) => !$(sel)?.hidden)) closeTopPanels();
+    const sp = $('#search-popup'); if (sp && !sp.hidden) sp.hidden = true;
+    if (document.body.classList.contains('wl-open')) setWlDrawer(false);
   });
   function capToast() {
     refreshWlSelect();
@@ -2618,7 +2669,7 @@
     const panel = $('#layouts-panel');
     panel.hidden = !panel.hidden;
     $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#templates-panel').hidden = true; $('#export-panel').hidden = true;
-    if (!panel.hidden) { renderLayoutsList(); $('#layout-name').focus(); }
+    if (!panel.hidden) { renderLayoutsList(); if (!isMobileLayout()) $('#layout-name').focus(); }
   });
   $('#layout-save').addEventListener('click', () => {
     const name = $('#layout-name').value.trim() || prompt('Layout name:', 'My Layout');
@@ -2808,6 +2859,8 @@
     deleteTemplate: (name) => deleteCustomTemplate(name),
     buildExport: (kind, format) => buildExport(kind, format),
     exportData: (kind, format) => exportData(kind, format),
+    isMobile: () => isMobileLayout(),
+    watchlistDrawer: (open) => setWlDrawer(open),
     setTheme: (opts = {}) => {
       if (opts.chartTheme && AM.chartThemes?.[opts.chartTheme]) state.chartTheme = opts.chartTheme;
       if (opts.uiTheme === 'light' || opts.uiTheme === 'dark') state.uiTheme = opts.uiTheme;

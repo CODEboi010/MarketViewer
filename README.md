@@ -166,6 +166,21 @@ exchange-grade real time without authenticated Dhan credentials.
 - Open via the **Export ▾** topbar button or chart context menu → **Export
   chart data (CSV/JSON)**
 
+### Mobile and small screens
+
+- Below 820 px (or on short screens under 500 px tall, such as phones in
+  landscape) the interface switches to a compact touch layout: a three-row
+  topbar with a swipeable action strip, a scrollable drawing rail, and a
+  horizontally scrollable chart toolbar
+- The watchlist becomes a slide-up drawer opened from **☰ Watchlist** (tap a
+  row, the backdrop, ✕, or press `Escape` to close)
+- Indicators, Settings, Layouts, Templates, and Export panels open as bottom
+  sheets; tapping outside or pressing `Escape` dismisses them
+- Modals go full-screen on phones, tables scroll inside their own containers,
+  and forms use 16 px inputs to prevent iOS zoom-on-focus
+- Safe-area insets are respected on notched devices, and the chart keeps
+  pinch-zoom and one-finger pan
+
 ### Layouts
 
 - 1 through 12 chart panes

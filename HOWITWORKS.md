@@ -612,6 +612,26 @@ Then open the app and check:
 - `http://localhost:5173/api/provider` returns JSON.
 - `MARKETVIEWER.panes()` returns the active panes.
 
+## 19.1 Responsive layout
+
+`style.css` contains the mobile rules under
+`@media (max-width: 820px), (max-height: 500px)`; `app.js` mirrors the same
+query with `matchMedia` (`isMobileLayout()`).
+
+- The topbar action buttons live in `#tb-strip`. On desktop the strip is
+  `display: contents`, so its children behave like direct topbar items. On
+  mobile it becomes a single horizontally scrollable row.
+- The watchlist drawer is a body class (`wl-open`) plus a backdrop; the
+  `#wl-drawer-btn`/`#wl-drawer-close` buttons toggle it via `setWlDrawer()`. A
+  `MutationObserver` closes the drawer whenever a topbar panel opens.
+- Dropdown panels switch to fixed bottom sheets with their own scrolling, and
+  a document-level `pointerdown` handler closes them (and the search popup)
+  when the tap lands outside the topbar.
+- Modals are full-screen on phones (`max-width: 560px`), wide tables scroll
+  inside `.pf-table-wrap`, and inputs are forced to 16 px to stop iOS zoom.
+- The chart keeps its pointer-event handling (pan, pinch, axis drags); the
+  layout only changes around it.
+
 ## 20. Honest limitations
 
 MarketViewer is a chart viewer, not a broker terminal. It does not place
