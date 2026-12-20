@@ -259,4 +259,9 @@ TradingView widget toggle, console-verified at each step.
 - **Formatting:** Indian-numbering compact currency (Cr/L/B/T), percentages with signed growth coloring, ratio formatting, and `—` for every missing metric.
 - **Safety:** modal content is built from text nodes; website links use `noopener noreferrer`; results are cached per symbol for the session.
 - **Verified live:** `RELIANCE` returned market cap ₹16.86 T, P/E 20.50, ROE 8.76%, recommendation `strong_buy`; browser modal rendered 33 metric cells and 5 sections, closed via × and Escape, and reopened from cache; 0 console errors.
+## Iter 31 — Feature 3: More technical indicators
+- **Engine:** added Parabolic SAR (Wilder, step/max step), OBV, CCI, ATR, and SMA 200 to `indicators.js`; exported `psar`, `obv`, and `cci` in the public toolbox.
+- **Chart:** added price-pane rendering for SMA 200 and dotted Parabolic SAR; sub-panes now support stacked built-in oscillators instead of only one, and auto-scaled sub-panes include their guide lines in the range calculation.
+- **UI:** added five new indicator checkboxes, legend labels, and full settings support (periods, step/max step, ±100 CCI thresholds, colors, widths); numeric inputs accept decimals for step/max step and negative values for oversold thresholds.
+- **Verified:** math smoke test produced finite values for all five indicators; browser test enabled all five at once (SMA 200 177 bars, PSAR 375, ATR 363, OBV 376, CCI 357), rendered ATR/OBV/CCI sub-panes, opened PSAR settings, then removed all five cleanly with 0 console errors.
 <!-- NEXT -->

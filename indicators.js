@@ -189,6 +189,61 @@ window.AM = window.AM || {};
     return { tenkan, kijun, spanA, spanB };
   }
 
+  // Parabolic SAR (Wilder) — dots that flip above/below price on trend changes
+  function psar(candles, step, maxStep) {
+    const n = candles.length, out = new Array(n).fill(NaN);
+    if (n < 2) return out;
+    let up = candles[1].c >= candles[0].c;
+    let af = step, ep = up ? candles[0].h : candles[0].l;
+    let sar = up ? candles[0].l : candles[0].h;
+    for (let i = 1; i < n; i++) {
+      sar = sar + af * (ep - sar);
+      if (up) {
+        if (candles[i].l < sar) { up = false; sar = ep; ep = candles[i].l; af = step; }
+        else {
+          if (candles[i].h > ep) { ep = candles[i].h; af = Math.min(maxStep, af + step); }
+          sar = Math.min(sar, candles[i - 1].l, candles[i].l);
+        }
+      } else {
+        if (candles[i].h > sar) { up = true; sar = ep; ep = candles[i].h; af = step; }
+        else {
+          if (candles[i].l < ep) { ep = candles[i].l; af = Math.min(maxStep, af + step); }
+          sar = Math.max(sar, candles[i - 1].h, candles[i].h);
+        }
+      }
+      out[i] = sar;
+    }
+    return out;
+  }
+
+  // On-Balance Volume — cumulative signed volume
+  function obv(candles) {
+    const out = new Array(candles.length).fill(NaN);
+    let acc = 0;
+    for (let i = 0; i < candles.length; i++) {
+      if (i > 0) {
+        if (candles[i].c > candles[i - 1].c) acc += candles[i].v;
+        else if (candles[i].c < candles[i - 1].c) acc -= candles[i].v;
+      }
+      out[i] = acc;
+    }
+    return out;
+  }
+
+  // Commodity Channel Index (Lambert): (TP − SMA(TP)) / (0.015 × mean deviation)
+  function cci(candles, period) {
+    const n = candles.length, out = new Array(n).fill(NaN);
+    const tp = candles.map((c) => (c.h + c.l + c.c) / 3);
+    const ma = sma(tp, period);
+    for (let i = period - 1; i < n; i++) {
+      let md = 0;
+      for (let j = i - period + 1; j <= i; j++) md += Math.abs(tp[j] - ma[i]);
+      md /= period;
+      out[i] = md === 0 ? 0 : (tp[i] - ma[i]) / (0.015 * md);
+    }
+    return out;
+  }
+
   // Floor pivots from the previous calendar day (each bar uses its prior day)
   function pivots(candles) {
     const out = { pp: [], r1: [], s1: [], r2: [], s2: [] };
@@ -234,12 +289,17 @@ window.AM = window.AM || {};
     if (enabled.stoch) r.stoch = stochastic(candles, I.stoch?.k || 14, I.stoch?.smooth || 3, I.stoch?.d || 3);
     if (enabled.adx)   r.adx = adx(candles, I.adx?.period || P.rsiPeriod);
     if (enabled.macd)  r.macd = macd(cl, I.macd?.fast || P.macdFast, I.macd?.slow || P.macdSlow, I.macd?.signal || P.macdSignal);
+    if (enabled.sma200) r.sma200 = sma(cl, I.sma200?.period || 200);
+    if (enabled.psar)  r.psar = psar(candles, I.psar?.step || 0.02, I.psar?.max || 0.2);
+    if (enabled.atr)   r.atr = atr(candles, I.atr?.period || 14);
+    if (enabled.obv)   r.obv = obv(candles);
+    if (enabled.cci)   r.cci = cci(candles, I.cci?.period || 20);
     memoKey = key; memoVersion = version; memoResult = r;
     return r;
   };
 
   // Public toolbox for your own indicators (see below)
-  AM.indicators = { sma, ema, rsi, macd, vwap, supertrend, bollinger, stochastic, adx, ichimoku, pivots, atr };
+  AM.indicators = { sma, ema, rsi, macd, vwap, supertrend, bollinger, stochastic, adx, ichimoku, pivots, atr, psar, obv, cci };
 
   /* --------------------------------------------------------------------------
    *  YOUR CUSTOM INDICATOR GOES HERE — example (uncomment, tweak, enjoy):

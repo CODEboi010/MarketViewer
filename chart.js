@@ -24,6 +24,7 @@ window.AM = window.AM || {};
     pp: '#f5c542', piv: 'rgba(245,197,66,0.5)', compare: '#ffd54f', drawing: '#4fc3f7',
     line: '#2962ff', hlc: 'rgba(41,98,255,0.16)', baseUp: 'rgba(38,166,154,0.24)', baseDn: 'rgba(239,83,80,0.24)',
     baseLine: '#787b86',
+    sma200: '#f06292', psar: '#66bb6a',
   };
   const fmtP = (v) => v >= 10000 ? v.toLocaleString('en-IN', { maximumFractionDigits: 1 }) : v.toFixed(2);
 
@@ -473,6 +474,15 @@ window.AM = window.AM || {};
       this._line(this.series.emaSlow, start, end, y, ip.ema?.slowColor || COL.emaSlow, ip.ema?.width || 1.4);
       this._line(this.series.vwap, start, end, y, ip.vwap?.color || COL.vwap, ip.vwap?.width || 1.2);
       this._line(this.series.supertrend, start, end, y, ip.st?.color || COL.st, ip.st?.width || 1.2, [5, 4]);
+      this._line(this.series.sma200, start, end, y, ip.sma200?.color || COL.sma200, ip.sma200?.width || 1.5);
+      if (Array.isArray(this.series.psar)) {
+        ctx.fillStyle = ip.psar?.color || COL.psar;
+        for (let i = start; i < end; i++) {
+          const v = this.series.psar[i]; if (!Number.isFinite(v)) continue;
+          const x = this.xOf(i, start);
+          ctx.beginPath(); ctx.arc(x, y(v), 1.9, 0, Math.PI * 2); ctx.fill();
+        }
+      }
       if (this.series.bb) {
         this._line(this.series.bb.upper, start, end, y, ip.bb?.color || COL.bb, ip.bb?.width || 1.1);
         this._line(this.series.bb.lower, start, end, y, ip.bb?.color || COL.bb, ip.bb?.width || 1.1);
@@ -518,6 +528,7 @@ window.AM = window.AM || {};
         if (sub.scale !== '0-100') {
           mn2 = Infinity; mx2 = -Infinity;
           for (const pl of sub.plots) for (let i = start; i < end; i++) { const v = pl.data?.[i]; if (Number.isFinite(v)) { mn2 = Math.min(mn2, v); mx2 = Math.max(mx2, v); } }
+          for (const lv of (sub.lines || [])) if (Number.isFinite(lv)) { mn2 = Math.min(mn2, lv); mx2 = Math.max(mx2, lv); }
           if (!Number.isFinite(mn2)) continue;
           const pd = (mx2 - mn2) * 0.08 || 1; mn2 -= pd; mx2 += pd;
         }

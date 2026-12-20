@@ -144,6 +144,15 @@ Built-in indicators:
 - ADX
 - MACD histogram
 - Volume
+- SMA 200
+- Parabolic SAR (dots with step / max step settings)
+- ATR (Average True Range)
+- OBV (On-Balance Volume)
+- CCI (Commodity Channel Index with ±100 guide lines)
+
+Multiple built-in oscillators can now be stacked in separate sub-panes at the
+same time (for example RSI + ATR + OBV). Each sub-pane has its own scale, guide
+lines, label, and resizable height.
 
 Every active indicator has an eye toggle, delete control, and settings gear.
 Depending on the indicator, settings include lengths, factors, thresholds,

@@ -400,13 +400,21 @@
       if (H.has('stoch')) delete series.stoch;
       if (H.has('adx')) delete series.adx;
       if (H.has('macd')) delete series.macd;
+      if (H.has('sma200')) delete series.sma200;
+      if (H.has('psar')) delete series.psar;
+      if (H.has('atr')) delete series.atr;
+      if (H.has('obv')) delete series.obv;
+      if (H.has('cci')) delete series.cci;
     }
     if (p === activePane()) {
       series.panes = [];
       const ip = state.indPrefs;
       if (state.enabled.rsi && series.rsi) series.panes.push({ label: 'RSI', lines: [ip.rsi?.oversold ?? 30, ip.rsi?.overbought ?? 70], scale: '0-100', plots: [{ data: series.rsi, color: ip.rsi?.color || '#ab47bc' }] });
-      else if (state.enabled.stoch && series.stoch) series.panes.push({ label: 'Stochastic', lines: [20, 80], scale: '0-100', plots: [{ data: series.stoch.k, color: ip.stoch?.kColor || '#4fc3f7' }, { data: series.stoch.d, color: ip.stoch?.dColor || '#ff8a65' }] });
-      else if (state.enabled.adx && series.adx) series.panes.push({ label: 'ADX', lines: [25], scale: '0-100', plots: [{ data: series.adx, color: ip.adx?.color || '#26a69a' }] });
+      if (state.enabled.stoch && series.stoch) series.panes.push({ label: 'Stochastic', lines: [20, 80], scale: '0-100', plots: [{ data: series.stoch.k, color: ip.stoch?.kColor || '#4fc3f7' }, { data: series.stoch.d, color: ip.stoch?.dColor || '#ff8a65' }] });
+      if (state.enabled.adx && series.adx) series.panes.push({ label: 'ADX', lines: [25], scale: '0-100', plots: [{ data: series.adx, color: ip.adx?.color || '#26a69a' }] });
+      if (state.enabled.atr && series.atr) series.panes.push({ label: 'ATR', lines: [], plots: [{ data: series.atr, color: ip.atr?.color || '#ffb74d' }] });
+      if (state.enabled.obv && series.obv) series.panes.push({ label: 'OBV', lines: [], plots: [{ data: series.obv, color: ip.obv?.color || '#4fc3f7' }] });
+      if (state.enabled.cci && series.cci) series.panes.push({ label: 'CCI', lines: [ip.cci?.overbought ?? 100, ip.cci?.oversold ?? -100], plots: [{ data: series.cci, color: ip.cci?.color || '#26a69a' }] });
       // Pine scripts: overlay plots on the price pane, the rest get their own sub-pane
       series.pineOverlay = [];
       for (const sc of (state.pineEnabled ? state.pineScripts : [])) {
@@ -1665,8 +1673,13 @@
   $('#ctp-close').addEventListener('click', () => { $('#chart-tools-panel').hidden = true; state.toolsPanelMode = ''; });
 
   /* indicator legend (eye toggles, TV-style) */
-  const IND_LABELS = { ema: 'EMA 20/50', vwap: 'VWAP', st: 'Supertrend', bb: 'Bollinger Bands', ich: 'Ichimoku', piv: 'Pivots', rsi: 'RSI', stoch: 'Stochastic', adx: 'ADX', macd: 'MACD' };
+  const IND_LABELS = { ema: 'EMA 20/50', vwap: 'VWAP', st: 'Supertrend', bb: 'Bollinger Bands', ich: 'Ichimoku', piv: 'Pivots', sma200: 'SMA 200', psar: 'Parabolic SAR', rsi: 'RSI', stoch: 'Stochastic', adx: 'ADX', macd: 'MACD', atr: 'ATR', obv: 'OBV', cci: 'CCI' };
   const IND_SETTING_FIELDS = {
+    sma200: [['period', 'Length', 'number', 200], ['color', 'Line color', 'color', '#f06292'], ['width', 'Line width', 'number', 1.5]],
+    psar: [['step', 'Step (AF)', 'number', 0.02], ['max', 'Max step', 'number', 0.2], ['color', 'Dot color', 'color', '#66bb6a']],
+    atr: [['period', 'Length', 'number', 14], ['color', 'Pane color', 'color', '#ffb74d']],
+    obv: [['color', 'Pane color', 'color', '#4fc3f7']],
+    cci: [['period', 'Length', 'number', 20], ['overbought', 'Overbought line', 'number', 100], ['oversold', 'Oversold line', 'number', -100], ['color', 'Pane color', 'color', '#26a69a']],
     ema: [['fast', 'Fast length', 'number', 20], ['slow', 'Slow length', 'number', 50], ['fastColor', 'Fast color', 'color', '#26a69a'], ['slowColor', 'Slow color', 'color', '#ef5350'], ['width', 'Line width', 'number', 1.4]],
     vwap: [['color', 'Line color', 'color', '#ab47bc'], ['width', 'Line width', 'number', 1.2]],
     st: [['period', 'ATR length', 'number', 10], ['factor', 'Factor', 'number', 3], ['color', 'Line color', 'color', '#ff9800'], ['width', 'Line width', 'number', 1.2]],
@@ -1695,7 +1708,13 @@
         const input = document.createElement('input');
         input.type = type; input.dataset.indKey = key; input.dataset.indField = field;
         input.value = prefs[field] ?? fallback;
-        if (type === 'number') { input.min = field === 'width' ? '0.5' : '1'; input.max = field === 'factor' || field === 'mult' ? '10' : '500'; input.step = field === 'width' || field === 'factor' || field === 'mult' ? '0.1' : '1'; }
+        if (type === 'number') {
+          const frac = field === 'width' || field === 'factor' || field === 'mult';
+          const tiny = field === 'step' || field === 'max';
+          input.min = field === 'width' ? '0.5' : tiny ? '0.01' : field === 'oversold' ? '-500' : '1';
+          input.max = frac || tiny ? '10' : '500';
+          input.step = tiny ? '0.01' : frac ? '0.1' : '1';
+        }
         row.append(document.createTextNode(label), input); panel.appendChild(row);
       }
     }
