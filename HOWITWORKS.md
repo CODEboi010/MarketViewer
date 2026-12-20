@@ -204,6 +204,28 @@ The detail card can display company name, price, previous close, open, high,
 low, volume, market cap, P/E, dividend yield, book value, EPS, sector,
 industry, and 52-week range when the provider supplies them.
 
+## 6.1 Market news
+
+The sidebar news panel follows the active pane symbol and calls:
+
+```text
+GET /api/news?symbol=RELIANCE
+```
+
+The server searches Google News RSS for a company-aware query such as
+`Reliance Industries India`. If that provider fails, it falls back to Yahoo
+Finance search news. Each result is normalized to a title, publisher, link,
+and Unix publication time.
+
+The client:
+
+- Displays up to 12 headlines
+- Uses text nodes for titles and metadata rather than injecting article HTML
+- Opens links with `noopener noreferrer`
+- Caches each symbol for five minutes
+- Aborts an old news request when the active symbol changes
+- Shows a truthful empty or unavailable state instead of placeholder headlines
+
 ## 7. Client caching and request control
 
 `data.js` uses three protections:

@@ -595,6 +595,7 @@
     paintBadge();
     paintWlDetail(p.symbol);
     loadIsmDetail(p.symbol);
+    loadNews(p.symbol);
     recomputePane(p);
   }
   /* Pane split weights (persisted) + drag splitters */
@@ -684,6 +685,7 @@
         paintBadge();
         paintWlDetail(p.symbol);
         loadIsmDetail(p.symbol);
+        loadNews(p.symbol);
         if (state.toolsPanelMode) renderToolsPanel();
         $('#symbol-input').value = p.symbol;
         document.title = `${p.symbol} ${p.tf} · MarketViewer`;
@@ -934,6 +936,58 @@
       screener.textContent = `Open ${sym} on Screener.in ↗`;
     }
   }
+  const newsCache = new Map();
+  let newsAbort = null, newsSeq = 0;
+  function newsTime(ts) {
+    if (!ts) return '';
+    const d = new Date(ts * 1000);
+    if (!Number.isFinite(d.getTime())) return '';
+    return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: state.tz || 'Asia/Kolkata' });
+  }
+  function renderNews(sym, payload) {
+    const host = $('#news-list'), status = $('#news-status');
+    if (!host || !status) return;
+    host.innerHTML = '';
+    const items = Array.isArray(payload?.news) ? payload.news : [];
+    status.textContent = items.length
+      ? `${payload.source || 'Market news'} · ${items.length} headline${items.length === 1 ? '' : 's'}`
+      : `No headlines found for ${sym}`;
+    if (!items.length) {
+      const empty = document.createElement('p'); empty.className = 'hint'; empty.textContent = 'Try Refresh or select another symbol.'; host.appendChild(empty); return;
+    }
+    for (const item of items) {
+      const link = document.createElement('a');
+      link.className = 'news-item'; link.href = item.link; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      const title = document.createElement('span'); title.className = 'news-item-title'; title.textContent = item.title;
+      const meta = document.createElement('span'); meta.className = 'news-item-meta';
+      meta.textContent = [item.publisher, newsTime(item.providerPublishTime)].filter(Boolean).join(' · ');
+      link.append(title, meta); host.appendChild(link);
+    }
+  }
+  async function loadNews(sym, force = false) {
+    const host = $('#news-list'), status = $('#news-status');
+    if (!host || !status || !sym || !location.protocol.startsWith('http')) return;
+    const cached = newsCache.get(sym);
+    if (!force && cached && Date.now() - cached.at < 5 * 60 * 1000) { renderNews(sym, cached.payload); return; }
+    const seq = ++newsSeq;
+    if (newsAbort) newsAbort.abort();
+    newsAbort = new AbortController();
+    status.textContent = `Loading ${sym} headlines…`;
+    host.innerHTML = '';
+    try {
+      const r = await fetch('/api/news?symbol=' + encodeURIComponent(sym), { signal: newsAbort.signal });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('news HTTP ' + r.status));
+      if (seq !== newsSeq) return;
+      newsCache.set(sym, { at: Date.now(), payload: j });
+      renderNews(sym, j);
+    } catch (e) {
+      if (e.name === 'AbortError' || seq !== newsSeq) return;
+      status.textContent = 'News unavailable';
+      host.innerHTML = '';
+      const empty = document.createElement('p'); empty.className = 'hint'; empty.textContent = e.message || 'Try Refresh later.'; host.appendChild(empty);
+    }
+  }
 
   /* ---------------- watchlist ---------------- */
   const watchlist = new AM.Watchlist($('#wl-list'), {});
@@ -1029,6 +1083,7 @@
     const p = activePane();
     if (p) loadPane(p, p.symbol, p.tf);
   });
+  $('#news-refresh')?.addEventListener('click', () => loadNews(activePane()?.symbol, true));
   $('#wl-list-select').addEventListener('change', (e) => {
     watchlist.setActiveList(e.target.value);
     refreshWlSelect();

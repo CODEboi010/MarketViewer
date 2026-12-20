@@ -37,6 +37,8 @@ assistance. The project is openly described as being made by me and AI.
 
 - **Yahoo Finance chart and quote endpoints** — delayed candle and quote
   fallback data.
+- **Google News RSS** — real market-news search for the sidebar headlines,
+  with Yahoo Finance search as a fallback.
 - **NSE India** — best-effort Indian exchange quote and search fallback.
 - **DhanHQ API** — optional authenticated real-time quotes and candles when a
   user supplies their own Dhan credentials.

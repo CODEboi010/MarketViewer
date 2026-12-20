@@ -466,6 +466,45 @@ async function ismDetail(sym) {
   return ismDetailPorted(sym);
 }
 
+/* ================= Market news ================= */
+const NEWS_QUERY = { NIFTY: 'Nifty 50 India', BANKNIFTY: 'Nifty Bank India', FINNIFTY: 'Nifty Financial Services India', SENSEX: 'BSE Sensex India', RELIANCE: 'Reliance Industries India', TCS: 'Tata Consultancy Services India', HDFCBANK: 'HDFC Bank India', INFY: 'Infosys India' };
+function decodeXml(s) {
+  return String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n)));
+}
+function xmlTag(block, tag) {
+  const m = String(block).match(new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
+  return decodeXml(m?.[1] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+async function googleNews(sym) {
+  const query = NEWS_QUERY[sym] || `${sym} India stock`;
+  const r = await fetch(`https://news.google.com/rss/search?q=${encodeURIComponent(query)}&hl=en-IN&gl=IN&ceid=IN:en`, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml' } });
+  if (!r.ok) throw new Error('Google News HTTP ' + r.status);
+  const text = await r.text();
+  const news = [...text.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map((m) => {
+    const block = m[1];
+    const published = Date.parse(xmlTag(block, 'pubDate'));
+    return { title: xmlTag(block, 'title'), publisher: xmlTag(block, 'source') || 'Google News', link: xmlTag(block, 'link'), providerPublishTime: Number.isFinite(published) ? Math.floor(published / 1000) : null };
+  }).filter((n) => n.title && /^https?:\/\//i.test(n.link)).slice(0, 12);
+  return { symbol: sym, source: 'Google News RSS', news };
+}
+async function yahooNews(sym) {
+  const query = NEWS_QUERY[sym] || sym;
+  const j = await fetchJson(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query)}&newsCount=12&quotesCount=0`, {
+    headers: { 'User-Agent': UA, Accept: 'application/json' },
+  });
+  const news = (j.news || []).map((n) => ({
+    title: String(n.title || '').trim(),
+    publisher: String(n.publisher || 'Yahoo Finance').trim(),
+    link: String(n.link || '').trim(),
+    providerPublishTime: Number(n.providerPublishTime) || null,
+  })).filter((n) => n.title && /^https?:\/\//i.test(n.link)).slice(0, 12);
+  return { symbol: sym, source: 'Yahoo Finance search', news };
+}
+async function marketNews(sym) {
+  try { return await googleNews(sym); }
+  catch { return yahooNews(sym); }
+}
+
 /* ================= routes ================= */
 async function handleQuotes(res, url) {
   const t0 = Date.now();
@@ -536,6 +575,11 @@ const server = http.createServer(async (req, res) => {
       const d = await ismDetail(sym);
       if (!d) return json(res, 404, { status: 'error', message: 'No data for ' + sym });
       return json(res, 200, d);
+    }
+    if (url.pathname === '/api/news') {
+      const sym = (url.searchParams.get('symbol') || 'NIFTY').toUpperCase().replace(/\.(NS|BO)$/, '');
+      try { return json(res, 200, await marketNews(sym)); }
+      catch (e) { return json(res, 502, { error: `No news for ${sym}: ${String(e.message || e)}`, symbol: sym, news: [] }); }
     }
     if (url.pathname === '/api/quotes') return handleQuotes(res, url);
     if (url.pathname === '/api/candles/dhan') {

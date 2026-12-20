@@ -247,4 +247,10 @@ TradingView widget toggle, console-verified at each step.
 - **Interaction test:** 4 panes loaded 376 candles each; Reset view returned every pane to offset `0`, spacing `9`, and automatic scale; EMA settings opened with five fields; network captured 37 requests with 0 failures.
 - **Stress test:** all 12 panes loaded 376 candles each with 0 visible data errors and 0 console errors, then the layout was restored to one pane.
 - **Repository:** changes were committed and pushed to `https://github.com/CODEboi010/MarketViewer`; working tree is clean and tracks `origin/main`.
+## Iter 29 — Feature 1: Market news panel
+- **Server:** added `GET /api/news?symbol=SYMBOL`; it searches Google News RSS with company-aware queries and falls back to Yahoo Finance search news. Results are normalized to title, publisher, link, and publication time.
+- **UI:** added a resizable sidebar news box under the stock-information card with a refresh button, loading/empty/error states, and publisher/time metadata.
+- **Safety:** titles and metadata are inserted as text nodes; links open with `noopener noreferrer`; stale requests are aborted; each symbol is cached for five minutes.
+- **Verified live:** `RELIANCE` returned 12 Google News headlines; the browser rendered 12 items; refresh kept 12; all links are external and safe; 0 console errors; 0 failed network requests.
+- **Docs:** README, HOWITWORKS, and ABOUT updated.
 <!-- NEXT -->

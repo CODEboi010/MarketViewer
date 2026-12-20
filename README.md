@@ -193,6 +193,15 @@ Drawings support:
   information when the provider returns it
 - Screener.in link for the selected symbol
 
+### Market news
+
+- Real headline panel for the active symbol
+- Google News RSS search with Yahoo Finance search fallback
+- Publisher and publication time
+- Refresh button and five-minute client cache
+- Headlines open in a new tab
+- No generated or placeholder news
+
 ### Alerts
 
 Price alerts can be created from the toolbar or chart controls. When an alert
@@ -339,6 +348,7 @@ editing source files.
 | `GET /api/quotes?symbols=RELIANCE,TCS` | Batch real quotes |
 | `GET /api/ism/search?q=reliance` | Company/symbol search |
 | `GET /api/ism/stock?symbol=RELIANCE` | Stock detail data |
+| `GET /api/news?symbol=RELIANCE` | Real market headlines |
 | `GET /api/chart?ticker=RELIANCE.NS&interval=5m&range=5d` | Yahoo chart proxy |
 
 All market-data failures are returned to the UI rather than replaced with
