@@ -352,7 +352,13 @@ TradingView widget toggle, console-verified at each step.
 ## Iter 45 - Larger news panel
 - **News panel enlarged:** width 350 -> 480px (capped to the viewport), max height 72vh -> 82vh (720px cap), headline list 340 -> 560px, roomier item padding, and 13px headline / 11px meta text.
 - **Verified:** panel renders 480x633 with 12 real headlines and a scrollable list; no horizontal overflow; 0 console errors.
-## Iter 46 - Portfolio sheets imported as watchlists; larger watchlists
+## Iter 46 - Calendar-style market news modal
+- **News is now a full modal** like the economic calendar (opened from the News button): header with source, symbol and headline count; toolbar with headline search, source filter, sort (newest / oldest / by source) and Refresh; scrollable card list.
+- **Cards:** source image, headline linking to the article, publisher linking to its website, domain, and IST publication time. Images use an article thumbnail when the feed supplies one, otherwise the publisher favicon derived from the RSS source URL; a colored initial is shown if the image fails.
+- **Server:** `/api/news` items now include `publisherUrl` (Google News `<source url>`, Yahoo link origin) and `image` (media:content / enclosure / Yahoo thumbnail).
+- **Filters run client-side** over the cached payload, so switching source/sort/search is instant; empty states distinguish "no headlines" from "no matches".
+- **Verified in Chrome:** 12 real headlines rendered, 12/12 source images loaded, source list populated from publishers, search "reliance" narrowed 12 -> 11, source links point at the publisher (indianexpress.com) and headlines at the articles.
+## Iter 47 - Portfolio sheets imported as watchlists; larger watchlists
 - **Watchlist cap raised:** 500 -> 1000 symbols per list (`watchlist.js`), and the `/api/quotes` batch limit 600 -> 1200 (`server.mjs`) so a full poll covers every symbol; toast, config comments and README updated. Needed because the portfolio sheet has 845 stock rows.
 - **Data import:** read the private Google Sheet through the user's logged-in Chrome (gviz HTML view of the STOCKS and MF stock tabs), resolved company names to NSE symbols with Yahoo search (variant retries for long names, name-similarity matching), and created two watchlists in the running app: STOCKS (794 symbols) and MF STOCKS (484 symbols). The existing 325-symbol My Watchlist was left untouched. 28 stock names and 2 fund-holding names could not be resolved and were skipped.
 - **Verified:** both lists show the expected counts in the watchlist selector, rows render sorted A-Z, and real quotes populate (e.g. ABB 7507.50, ACC 1076.00); no console errors.
