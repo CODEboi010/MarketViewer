@@ -139,6 +139,35 @@ input:focus, textarea:focus, select:focus { border-color: #2962ff; box-shadow: 0
 .fund-profile a { color: #2962ff; text-decoration: none; }
 .fund-profile a:hover { text-decoration: underline; }
 .fund-note { font-size: 11px; color: #9598a1; }
+
+/* paper portfolio */
+.portfolio-card { width: min(900px, 96vw); }
+.pf-toolbar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; padding: 10px 16px; border-bottom: 1px solid #e0e3eb; background: #fbfcfe; }
+.pf-toolbar .mini-input { width: 112px; }
+.pf-toolbar select { padding: 5px 8px; border: 1px solid #d1d4dc; border-radius: 4px; background: #fff; }
+.pf-exec { background: #2962ff; color: #fff; border-color: #2962ff; padding: 6px 12px; font-size: 13px; }
+.pf-exec:hover { background: #1e53e5; }
+.pf-reset { color: #f23645; border: 1px solid #f3c1c5; padding: 6px 10px; font-size: 13px; }
+.pf-reset:hover { background: #fdecee; }
+.pf-body { overflow: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+.pf-summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.pf-card { border: 1px solid #e0e3eb; border-radius: 6px; padding: 8px 10px; background: #fbfcfe; min-width: 0; }
+.pf-card-label { font-size: 11px; color: #787b86; }
+.pf-card-value { font: 700 13.5px ui-monospace, Consolas, monospace; margin-top: 2px; overflow-wrap: anywhere; }
+.pf-table-wrap { overflow-x: auto; border: 1px solid #e0e3eb; border-radius: 6px; }
+.pf-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.pf-table th { text-align: right; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: #787b86; padding: 7px 9px; background: #f7f8fa; border-bottom: 1px solid #e0e3eb; white-space: nowrap; }
+.pf-table th:first-child, .pf-table td:first-child { text-align: left; }
+.pf-table td { padding: 7px 9px; border-bottom: 1px solid #f0f3fa; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pf-table tr:last-child td { border-bottom: none; }
+.pf-table .pf-sym { font-weight: 700; }
+.pf-table .pf-buy { color: #089981; font-weight: 700; }
+.pf-table .pf-sell { color: #f23645; font-weight: 700; }
+.pf-sell-btn { padding: 2px 8px; font-size: 11px; border: 1px solid #d1d4dc; border-radius: 4px; }
+.pf-sell-btn:hover { background: #fdecee; border-color: #f23645; color: #f23645; }
+.pf-empty { padding: 12px; font-size: 12px; color: #787b86; }
+.pf-actions { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pf-actions h4 { margin: 0; font-size: 13px; }
 .perf-hud { position: absolute; left: 10px; bottom: 30px; z-index: 16; font: 11px ui-monospace, Consolas, monospace; color: #7ee2a8; background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 5px; pointer-events: none; }
 #tv-host { position: absolute; inset: 0; }
 #tv-host[hidden] { display: none; }

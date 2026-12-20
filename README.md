@@ -170,6 +170,17 @@ all panes.
 - Sound buzzer, toast, optional browser notifications, and a trigger history
 - Indicator alerts use the timeframe active when the alert was created
 
+### Paper portfolio
+
+- Virtual portfolio with ₹10,00,000 starting capital
+- Buy and sell NSE symbols at the live quote (or at a custom fill price)
+- Average-cost holdings with live valuation, unrealized and realized P&L
+- Summary cards for equity, cash, holdings value, invested amount, and total return
+- One-click **Sell** prefill from any holding row
+- Validation for insufficient paper cash and overselling
+- Trade history and full reset, saved in browser localStorage only
+- Clearly labelled as paper trading — no real orders are placed
+
 ### Drawings
 
 The drawing palette includes:

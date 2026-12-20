@@ -30,6 +30,7 @@
   </div>
   <div class="tb-group">
     <button id="ind-toggle" type="button" title="Indicators">◫ Indicators ▾</button>
+    <button id="portfolio-top" type="button" title="Open paper-trading portfolio">💼 Portfolio</button>
     <button id="alert-top" type="button" title="Create a price alert on the active chart symbol">🔔 Alert</button>
     <button id="replay-toggle" type="button" title="Bar replay">↺ Replay</button>
     <button id="undo-btn" type="button" title="Undo drawing (Ctrl+Z)">↩</button>
@@ -315,6 +316,27 @@ plot(slow, "Slow EMA", color.red)
       <button id="fund-close" class="modal-close" type="button" aria-label="Close fundamentals">×</button>
     </div>
     <div id="fund-body" class="fund-body"><p class="hint">Loading…</p></div>
+  </div>
+</div>
+
+<div id="pf-modal" class="modal" hidden>
+  <div class="modal-card portfolio-card" role="dialog" aria-modal="true" aria-labelledby="pf-title">
+    <div class="modal-head">
+      <div>
+        <div id="pf-title" class="modal-title">Paper portfolio</div>
+        <div id="pf-sub" class="modal-sub"></div>
+      </div>
+      <button id="pf-close" class="modal-close" type="button" aria-label="Close portfolio">×</button>
+    </div>
+    <div class="pf-toolbar">
+      <input id="pf-sym" class="mini-input" placeholder="Symbol" aria-label="Trade symbol" list="symbol-suggestions">
+      <select id="pf-side" aria-label="Trade side"><option value="buy">Buy</option><option value="sell">Sell</option></select>
+      <input id="pf-qty" class="mini-input" type="number" min="1" step="1" placeholder="Qty" aria-label="Quantity">
+      <input id="pf-price" class="mini-input" type="number" min="0" step="any" placeholder="Price (blank = LTP)" aria-label="Trade price">
+      <button id="pf-exec" type="button" class="pf-exec">Execute paper trade</button>
+      <button id="pf-reset" type="button" class="pf-reset" title="Reset portfolio to starting capital">Reset</button>
+    </div>
+    <div id="pf-body" class="pf-body"></div>
   </div>
 </div>
 

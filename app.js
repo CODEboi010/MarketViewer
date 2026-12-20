@@ -953,6 +953,7 @@
       checkAlerts(sym, q.price);
       applyQuoteToPanes(sym, q);
     }
+    if (!$('#pf-modal')?.hidden) renderPortfolio();
   }
   /* REAL quotes only. Visible watchlist rows + chart panes every quotePollMs;
      the whole watchlist (up to 500 symbols) on a slower fullQuotePollMs cadence. */
@@ -1221,6 +1222,183 @@
   }
   function closeFundamentals() { const m = $('#fund-modal'); if (m) m.hidden = true; }
 
+  /* ---------------- paper portfolio ---------------- */
+  const PF_KEY = 'am-fast-portfolio-v1';
+  const PF_START = 1000000;
+  function loadPortfolio() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PF_KEY));
+      if (raw && Array.isArray(raw.trades)) {
+        return {
+          startingCash: Number(raw.startingCash) > 0 ? Number(raw.startingCash) : PF_START,
+          trades: raw.trades.filter((t) => t && t.sym && (t.side === 'buy' || t.side === 'sell') && Number.isFinite(+t.qty) && Number.isFinite(+t.price)),
+        };
+      }
+    } catch { /* ignore */ }
+    return { startingCash: PF_START, trades: [] };
+  }
+  let portfolio = loadPortfolio();
+  function savePortfolio() { try { localStorage.setItem(PF_KEY, JSON.stringify(portfolio)); } catch { /* ignore */ } }
+  function pfLtp(sym) {
+    const rec = watchlist.prices.get(sym);
+    if (rec?.price != null && Number.isFinite(rec.price)) return rec.price;
+    const p = panes.find((x) => x.symbol === sym);
+    const c = p?.info?.price ?? p?.candles?.slice(-1)[0]?.c;
+    return c != null && Number.isFinite(c) ? c : null;
+  }
+  function pfMoney(n) {
+    const v = Number(n) || 0;
+    return `${v < 0 ? '-₹' : '₹'}${Math.abs(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+  function pfCompute() {
+    const pos = new Map();
+    let cash = portfolio.startingCash, realized = 0;
+    for (const t of portfolio.trades) {
+      const qty = +t.qty, price = +t.price, val = qty * price;
+      if (t.side === 'buy') {
+        cash -= val;
+        const x = pos.get(t.sym) || { sym: t.sym, qty: 0, cost: 0 };
+        x.qty += qty; x.cost += val; pos.set(t.sym, x);
+      } else {
+        cash += val;
+        const x = pos.get(t.sym); if (!x) continue;
+        const q = Math.min(qty, x.qty), avg = x.qty ? x.cost / x.qty : 0;
+        realized += (price - avg) * q;
+        x.qty -= q; x.cost -= avg * q;
+        if (x.qty <= 1e-9) pos.delete(t.sym);
+      }
+    }
+    const rows = [];
+    let invested = 0, value = 0;
+    for (const x of pos.values()) {
+      const avg = x.qty ? x.cost / x.qty : 0;
+      const ltp = pfLtp(x.sym) ?? avg;
+      const val = x.qty * ltp, pnl = val - x.cost;
+      invested += x.cost; value += val;
+      rows.push({ sym: x.sym, qty: x.qty, avg, ltp, value: val, pnl, pnlPct: x.cost ? pnl / x.cost * 100 : 0 });
+    }
+    rows.sort((a, b) => b.value - a.value);
+    const equity = cash + value;
+    return {
+      cash, invested, value, unrealized: value - invested, realized, equity,
+      totalReturn: equity - portfolio.startingCash,
+      totalReturnPct: (equity - portfolio.startingCash) / portfolio.startingCash * 100,
+      rows,
+    };
+  }
+  function pfCard(label, value, cls = '') {
+    const card = document.createElement('div'); card.className = 'pf-card';
+    const l = document.createElement('div'); l.className = 'pf-card-label'; l.textContent = label;
+    const v = document.createElement('div'); v.className = 'pf-card-value' + (cls ? ' ' + cls : ''); v.textContent = value;
+    card.append(l, v); return card;
+  }
+  function pfSectionTitle(text) {
+    const wrap = document.createElement('div'); wrap.className = 'pf-actions';
+    const h = document.createElement('h4'); h.textContent = text; wrap.appendChild(h); return wrap;
+  }
+  function renderPortfolio() {
+    const body = $('#pf-body'); if (!body) return;
+    const s = pfCompute();
+    const sub = $('#pf-sub');
+    if (sub) sub.textContent = `Virtual starting capital ${pfMoney(portfolio.startingCash)} · saved locally in this browser · no real orders are placed`;
+    body.innerHTML = '';
+    const summary = document.createElement('div'); summary.className = 'pf-summary';
+    const upDown = (v) => (v > 0 ? 'fund-up' : v < 0 ? 'fund-dn' : '');
+    summary.append(
+      pfCard('Equity', pfMoney(s.equity)),
+      pfCard('Cash', pfMoney(s.cash)),
+      pfCard('Holdings value', pfMoney(s.value)),
+      pfCard('Invested', pfMoney(s.invested)),
+      pfCard('Unrealized P&L', pfMoney(s.unrealized), upDown(s.unrealized)),
+      pfCard('Realized P&L', pfMoney(s.realized), upDown(s.realized)),
+      pfCard('Total return', `${pfMoney(s.totalReturn)} (${s.totalReturnPct >= 0 ? '+' : ''}${s.totalReturnPct.toFixed(2)}%)`, upDown(s.totalReturn)),
+    );
+    body.appendChild(summary);
+
+    body.appendChild(pfSectionTitle(`Holdings (${s.rows.length})`));
+    const hWrap = document.createElement('div'); hWrap.className = 'pf-table-wrap';
+    if (!s.rows.length) {
+      const empty = document.createElement('div'); empty.className = 'pf-empty';
+      empty.textContent = 'No open positions yet. Use the form above to place a paper trade.';
+      hWrap.appendChild(empty);
+    } else {
+      const table = document.createElement('table'); table.className = 'pf-table';
+      const thead = document.createElement('thead');
+      thead.innerHTML = '<tr><th>Symbol</th><th>Qty</th><th>Avg cost</th><th>LTP</th><th>Value</th><th>P&amp;L</th><th>P&amp;L %</th><th></th></tr>';
+      const tbody = document.createElement('tbody');
+      for (const r of s.rows) {
+        const tr = document.createElement('tr');
+        const td = (text, cls = '') => { const c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; };
+        tr.append(td(r.sym, 'pf-sym'), td(String(r.qty)), td(AM.fmtPrice(r.avg)), td(AM.fmtPrice(r.ltp)), td(pfMoney(r.value)), td(pfMoney(r.pnl), upDown(r.pnl)), td(`${r.pnl >= 0 ? '+' : ''}${r.pnlPct.toFixed(2)}%`, upDown(r.pnl)));
+        const act = document.createElement('td');
+        const sell = document.createElement('button'); sell.type = 'button'; sell.className = 'pf-sell-btn'; sell.textContent = 'Sell';
+        sell.addEventListener('click', () => {
+          $('#pf-sym').value = r.sym; $('#pf-side').value = 'sell'; $('#pf-qty').value = String(r.qty); $('#pf-price').value = ''; $('#pf-qty').focus();
+        });
+        act.appendChild(sell); tr.appendChild(act); tbody.appendChild(tr);
+      }
+      table.append(thead, tbody); hWrap.appendChild(table);
+    }
+    body.appendChild(hWrap);
+
+    const trades = portfolio.trades.slice(-25).reverse();
+    body.appendChild(pfSectionTitle(`Recent paper trades (${portfolio.trades.length})`));
+    const tWrap = document.createElement('div'); tWrap.className = 'pf-table-wrap';
+    if (!trades.length) {
+      const empty = document.createElement('div'); empty.className = 'pf-empty'; empty.textContent = 'No paper trades yet.';
+      tWrap.appendChild(empty);
+    } else {
+      const table = document.createElement('table'); table.className = 'pf-table';
+      const thead = document.createElement('thead');
+      thead.innerHTML = '<tr><th>Time</th><th>Side</th><th>Symbol</th><th>Qty</th><th>Price</th><th>Value</th></tr>';
+      const tbody = document.createElement('tbody');
+      for (const t of trades) {
+        const tr = document.createElement('tr');
+        const td = (text, cls = '') => { const c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; };
+        tr.append(
+          td(new Date(t.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })),
+          td(t.side === 'buy' ? 'BUY' : 'SELL', t.side === 'buy' ? 'pf-buy' : 'pf-sell'),
+          td(t.sym, 'pf-sym'), td(String(t.qty)), td(AM.fmtPrice(+t.price)), td(pfMoney(+t.qty * +t.price)),
+        );
+        tbody.appendChild(tr);
+      }
+      table.append(thead, tbody); tWrap.appendChild(table);
+    }
+    body.appendChild(tWrap);
+  }
+  function openPortfolio() {
+    const modal = $('#pf-modal'); if (!modal) return;
+    modal.hidden = false;
+    const symInp = $('#pf-sym');
+    if (symInp && !symInp.value) symInp.value = activePane()?.symbol || '';
+    renderPortfolio();
+  }
+  function closePortfolio() { const m = $('#pf-modal'); if (m) m.hidden = true; }
+  function pfExecuteTrade() {
+    const sym = ($('#pf-sym')?.value || '').trim().toUpperCase().replace(/\.(NS|BO)$/, '');
+    const side = $('#pf-side')?.value === 'sell' ? 'sell' : 'buy';
+    const qty = Math.floor(Number($('#pf-qty')?.value));
+    if (!sym) { showToast('Enter a symbol'); return; }
+    if (!Number.isFinite(qty) || qty <= 0) { showToast('Enter a quantity greater than 0'); return; }
+    const typed = parseFloat($('#pf-price')?.value);
+    const ltp = pfLtp(sym);
+    const price = Number.isFinite(typed) && typed > 0 ? typed : ltp;
+    if (!Number.isFinite(price) || price <= 0) { showToast(`No live price for ${sym} — enter a trade price`); return; }
+    const s = pfCompute();
+    if (side === 'buy') {
+      const cost = qty * price;
+      if (cost > s.cash + 1e-6) { showToast(`Not enough paper cash: need ${pfMoney(cost)}, have ${pfMoney(s.cash)}`); return; }
+    } else {
+      const held = s.rows.find((r) => r.sym === sym);
+      if (!held || held.qty < qty) { showToast(`You only hold ${held ? held.qty : 0} share(s) of ${sym}`); return; }
+    }
+    portfolio.trades.push({ id: Date.now() + Math.random(), sym, side, qty, price, at: Date.now() });
+    savePortfolio();
+    $('#pf-qty').value = ''; $('#pf-price').value = '';
+    renderPortfolio();
+    showToast(`${side === 'buy' ? '🟢 Bought' : '🔴 Sold'} ${qty} ${sym} @ ${AM.fmtPrice(price)} (paper)`);
+  }
+
   /* ---------------- watchlist ---------------- */
   const watchlist = new AM.Watchlist($('#wl-list'), {});
   watchlist.render();
@@ -1320,6 +1498,16 @@
   $('#fund-close')?.addEventListener('click', closeFundamentals);
   $('#fund-modal')?.addEventListener('click', (e) => { if (e.target === $('#fund-modal')) closeFundamentals(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#fund-modal')?.hidden) closeFundamentals(); });
+  $('#portfolio-top')?.addEventListener('click', openPortfolio);
+  $('#pf-close')?.addEventListener('click', closePortfolio);
+  $('#pf-modal')?.addEventListener('click', (e) => { if (e.target === $('#pf-modal')) closePortfolio(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#pf-modal')?.hidden) closePortfolio(); });
+  $('#pf-exec')?.addEventListener('click', pfExecuteTrade);
+  $('#pf-reset')?.addEventListener('click', () => {
+    if (!confirm('Reset the paper portfolio to starting capital and delete all paper trades?')) return;
+    portfolio = { startingCash: PF_START, trades: [] };
+    savePortfolio(); renderPortfolio(); showToast('Paper portfolio reset');
+  });
   $('#wl-list-select').addEventListener('change', (e) => {
     watchlist.setActiveList(e.target.value);
     refreshWlSelect();
@@ -2081,6 +2269,8 @@
     alerts: () => alerts,
     alertHistory: () => alertHistory,
     checkAlerts,
+    portfolio: () => portfolio,
+    pfCompute,
     clearCache: () => AM.clearCache(),
   };
 

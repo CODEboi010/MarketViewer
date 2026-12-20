@@ -270,4 +270,10 @@ TradingView widget toggle, console-verified at each step.
 - **UI:** added an alert-condition selector to the chart toolbar with dynamic value input (defaults 70/30 for RSI, hidden for cross conditions) and validation. Alert rows and history now describe each condition and show trigger details.
 - **Safety:** alert rows and history are rendered with text nodes instead of HTML interpolation.
 - **Verified live:** RSI default value 70 populated; cross-condition input hidden; created RSI, EMA-cross, and day-change alerts; day-change alert fired at +0.16% vs +0.11% threshold; RSI-cross alert fired at RSI 24.7; history rendered both triggers with labels and timestamps; 0 console errors.
+## Iter 33 — Feature 5: Portfolio and paper trading
+- **Model:** added a localStorage-backed paper portfolio (`am-fast-portfolio-v1`) with ₹10,00,000 virtual starting capital and an append-only trade log.
+- **Execution:** market-price or custom-price buy/sell with validation for insufficient paper cash, zero quantity, missing symbols, and overselling; toast confirmations and one-click Sell prefill from holdings.
+- **Accounting:** average-cost holdings, live LTP from watchlist quotes or pane data, equity, cash, holdings value, invested amount, unrealized P&L, realized P&L, and total return.
+- **UI:** added a `💼 Portfolio` toolbar button and responsive modal with summary cards, holdings table, recent trades table, and Reset. The modal refreshes when quotes update without disturbing the trade form.
+- **Verified live:** buying 10 RELIANCE at market produced ₹9,87,540 cash and ₹12,460 holdings; selling 4 left qty 6 and ₹9,92,524 cash; overselling and over-budget buys were rejected with clear toasts; a TCS 5@100 → 2@120 round trip realized ₹40 profit with avg cost 100 and cash ₹9,99,740; Reset restored ₹10,00,000; 0 console errors.
 <!-- NEXT -->
