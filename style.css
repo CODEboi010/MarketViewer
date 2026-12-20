@@ -92,8 +92,12 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .settings-panel .alerts-history-clear { align-self: auto; }
 .settings-panel #alerts-list, .settings-panel #alerts-history { max-height: 200px; overflow-y: auto; }
 .settings-panel textarea { width: 100%; resize: vertical; }
-.ind-panel.news-panel { left: 330px; width: 350px; max-height: min(72vh, 540px); }
-.news-panel .news-list { max-height: 340px; }
+.ind-panel.news-panel { left: 330px; width: min(480px, calc(100vw - 24px)); max-height: min(82vh, 720px); }
+.news-panel .news-title { font-size: 14px; }
+.news-panel .news-list { max-height: 560px; }
+.news-panel .news-item { padding: 8px 9px; }
+.news-panel .news-item-title { font-size: 13px; }
+.news-panel .news-item-meta { font-size: 11px; }
 .ind-panel.layouts-panel { left: auto; right: 300px; width: 290px; }
 .ind-panel.templates-panel { left: auto; right: 190px; width: 360px; max-height: min(78vh, 640px); overflow-y: auto; }
 .templates-list { display: flex; flex-direction: column; gap: 5px; }

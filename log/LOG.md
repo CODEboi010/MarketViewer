@@ -349,4 +349,7 @@ TradingView widget toggle, console-verified at each step.
 - **Watchlist & sidebar:** Import watchlist (paste + file upload) moved from the sidebar into Settings, and a Stock info height slider (90-360px) mirrors the drag handle for the detail card below the watchlist.
 - **Verified live:** settings sections and controls present at 780x820; chart type changes from the panel; custom colors applied to the palette, legend and persisted storage and restored on reset; stock-info slider sets the CSS variable and persists; import added a symbol; alert add/remove/clear-all/history tab/clear history worked; News panel loads 12 real headlines and closes other panels; alert button opens the section; mobile bottom sheets for Settings and News at 390x844 with no overflow; dark UI clean; 0 console errors.
 - **Docs:** README and HOWITWORKS updated.
+## Iter 45 - Larger news panel
+- **News panel enlarged:** width 350 -> 480px (capped to the viewport), max height 72vh -> 82vh (720px cap), headline list 340 -> 560px, roomier item padding, and 13px headline / 11px meta text.
+- **Verified:** panel renders 480x633 with 12 real headlines and a scrollable list; no horizontal overflow; 0 console errors.
 <!-- NEXT -->
