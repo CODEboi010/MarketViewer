@@ -233,7 +233,7 @@ window.AM = window.AM || {};
       const list = parseSymbols(Array.isArray(symbols) ? symbols.join(' ') : symbols);
       let changed = false;
       for (const s of list) {
-        if (this.symbols.length >= 500) { this.capped = true; break; }   // hard cap: keeps storage/DOM sane
+        if (this.symbols.length >= 1000) { this.capped = true; break; }   // hard cap: keeps storage/DOM sane
         if (!this.symbols.includes(s)) { this.symbols.push(s); if (!this.prices.has(s)) this.prices.set(s, emptyEntry()); changed = true; }
       }
       if (changed) { this._save(); this.render(); }

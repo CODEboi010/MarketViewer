@@ -13,7 +13,7 @@ window.AM_CONFIG = {
   tickMs: 1500,                       // DEPRECATED (was: simulated last-bar wiggle) — no simulated ticks any more
   watchlistTickMs: 900,               // DEPRECATED (was: simulated watchlist wiggle) — no simulated ticks any more
   quotePollMs: 3000,                  // real quote polling for visible watchlist rows + chart panes
-  fullQuotePollMs: 15000,             // refresh the WHOLE watchlist (up to 500 symbols) from the real quote chain
+  fullQuotePollMs: 15000,             // refresh the WHOLE watchlist (up to 1000 symbols) from the real quote chain
   cacheTtlMs: 30_000,                 // candle cache lifetime (kills refetch storms)
   maxCandles: 1000,                   // cap fetched bars — more bars = slower math
   showPerfHud: true,                  // FPS / render-ms overlay (bottom-left)

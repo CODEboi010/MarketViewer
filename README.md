@@ -301,7 +301,7 @@ Drawings support:
 
 - Multiple named watchlists
 - Create, rename, switch, and delete watchlists
-- Up to 20 lists and 500 symbols per list
+- Up to 20 lists and 1000 symbols per list
 - Import pasted symbols (from the **⚙ Settings** panel)
 - Upload `.txt` or `.csv` (from the **⚙ Settings** panel)
 - TradingView-style symbols such as `NSE:RELIANCE`

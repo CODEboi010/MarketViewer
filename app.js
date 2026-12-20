@@ -939,7 +939,7 @@
     if (!$('#pf-modal')?.hidden) renderPortfolio();
   }
   /* REAL quotes only. Visible watchlist rows + chart panes every quotePollMs;
-     the whole watchlist (up to 500 symbols) on a slower fullQuotePollMs cadence. */
+     the whole watchlist (up to 1000 symbols) on a slower fullQuotePollMs cadence. */
   let lastFullPollAt = 0;
   async function pollQuotes(forceFull = false) {
     if (state.engine === 'tv' || document.hidden) return;
@@ -1029,35 +1029,89 @@
     }
   }
   const newsCache = new Map();
-  let newsAbort = null, newsSeq = 0;
+  let newsAbort = null, newsSeq = 0, newsCurrent = null;
   function newsTime(ts) {
     if (!ts) return '';
     const d = new Date(ts * 1000);
     if (!Number.isFinite(d.getTime())) return '';
     return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: state.tz || 'Asia/Kolkata' });
   }
+  function newsDomain(item) {
+    try { return new URL(item.publisherUrl || item.link).hostname.replace(/^www\./, ''); } catch { return ''; }
+  }
+  function newsImage(item) {
+    if (item.image) return item.image;
+    const dom = newsDomain(item);
+    return dom ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(dom)}&sz=64` : '';
+  }
   function renderNews(sym, payload) {
-    const host = $('#news-list'), status = $('#news-status');
+    const host = $('#news-body'), status = $('#news-sub');
     if (!host || !status) return;
-    host.innerHTML = '';
+    newsCurrent = { sym, payload };
     const items = Array.isArray(payload?.news) ? payload.news : [];
+    const sel = $('#news-source');
+    if (sel) {
+      const prev = sel.value;
+      const sources = [...new Set(items.map((n) => n.publisher).filter(Boolean))].sort();
+      sel.innerHTML = '';
+      const all = document.createElement('option'); all.value = 'ALL'; all.textContent = 'All sources'; sel.appendChild(all);
+      for (const s of sources) { const o = document.createElement('option'); o.value = s; o.textContent = s; sel.appendChild(o); }
+      sel.value = sources.includes(prev) ? prev : 'ALL';
+    }
     status.textContent = items.length
-      ? `${payload.source || 'Market news'} · ${items.length} headline${items.length === 1 ? '' : 's'}`
+      ? `${payload.source || 'Market news'} · ${sym} · ${items.length} headline${items.length === 1 ? '' : 's'}`
       : `No headlines found for ${sym}`;
+    paintNews();
+  }
+  function paintNews() {
+    const host = $('#news-body'); if (!host || !newsCurrent) return;
+    const all = Array.isArray(newsCurrent.payload?.news) ? newsCurrent.payload.news : [];
+    const qtext = ($('#news-search')?.value || '').trim().toLowerCase();
+    const src = $('#news-source')?.value || 'ALL';
+    const sort = $('#news-sort')?.value || 'newest';
+    let items = all.filter((n) => (src === 'ALL' || n.publisher === src)
+      && (!qtext || String(n.title).toLowerCase().includes(qtext) || String(n.publisher || '').toLowerCase().includes(qtext)));
+    if (sort === 'oldest') items = items.slice().sort((a, b) => (a.providerPublishTime || 0) - (b.providerPublishTime || 0));
+    else if (sort === 'source') items = items.slice().sort((a, b) => String(a.publisher).localeCompare(String(b.publisher)) || (b.providerPublishTime || 0) - (a.providerPublishTime || 0));
+    else items = items.slice().sort((a, b) => (b.providerPublishTime || 0) - (a.providerPublishTime || 0));
+    host.innerHTML = '';
     if (!items.length) {
-      const empty = document.createElement('p'); empty.className = 'hint'; empty.textContent = 'Try Refresh or select another symbol.'; host.appendChild(empty); return;
+      const empty = document.createElement('p'); empty.className = 'hint';
+      empty.textContent = all.length ? 'No headlines match these filters.' : 'Try Refresh or select another symbol.';
+      host.appendChild(empty); return;
     }
     for (const item of items) {
-      const link = document.createElement('a');
-      link.className = 'news-item'; link.href = item.link; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      const title = document.createElement('span'); title.className = 'news-item-title'; title.textContent = item.title;
-      const meta = document.createElement('span'); meta.className = 'news-item-meta';
-      meta.textContent = [item.publisher, newsTime(item.providerPublishTime)].filter(Boolean).join(' · ');
-      link.append(title, meta); host.appendChild(link);
+      const card = document.createElement('article'); card.className = 'news-card-item';
+      const thumb = document.createElement('div'); thumb.className = 'news-thumb';
+      thumb.textContent = (item.publisher || '?').trim().charAt(0).toUpperCase();
+      const img = newsImage(item);
+      if (img) {
+        const im = document.createElement('img'); im.loading = 'lazy'; im.alt = ''; im.referrerPolicy = 'no-referrer';
+        im.src = img; im.addEventListener('error', () => im.remove());
+        thumb.appendChild(im);
+      }
+      const main = document.createElement('div'); main.className = 'news-main';
+      const title = document.createElement('a');
+      title.className = 'news-card-title'; title.href = item.link; title.target = '_blank'; title.rel = 'noopener noreferrer'; title.textContent = item.title;
+      const meta = document.createElement('div'); meta.className = 'news-card-meta';
+      if (item.publisherUrl) {
+        const srcLink = document.createElement('a'); srcLink.className = 'news-source-link'; srcLink.href = item.publisherUrl;
+        srcLink.target = '_blank'; srcLink.rel = 'noopener noreferrer'; srcLink.textContent = item.publisher || newsDomain(item);
+        meta.appendChild(srcLink);
+      } else { const s = document.createElement('span'); s.textContent = item.publisher || 'News'; meta.appendChild(s); }
+      const dom = newsDomain(item);
+      if (dom) { const dd = document.createElement('span'); dd.textContent = dom; meta.appendChild(dd); }
+      const t = newsTime(item.providerPublishTime);
+      if (t) { const tt = document.createElement('span'); tt.textContent = t; meta.appendChild(tt); }
+      main.append(title, meta);
+      card.append(thumb, main);
+      host.appendChild(card);
     }
   }
+  function openNews() { const m = $('#news-modal'); if (!m) return; m.hidden = false; loadNews(activePane()?.symbol); }
+  function closeNews() { const m = $('#news-modal'); if (m) m.hidden = true; }
   async function loadNews(sym, force = false) {
-    const host = $('#news-list'), status = $('#news-status');
+    const host = $('#news-body'), status = $('#news-sub');
     if (!host || !status || !sym || !location.protocol.startsWith('http')) return;
     const cached = newsCache.get(sym);
     if (!force && cached && Date.now() - cached.at < 5 * 60 * 1000) { renderNews(sym, cached.payload); return; }
@@ -1564,6 +1618,13 @@
     if (p) loadPane(p, p.symbol, p.tf);
   });
   $('#news-refresh')?.addEventListener('click', () => loadNews(activePane()?.symbol, true));
+  $('#news-top')?.addEventListener('click', openNews);
+  $('#news-close')?.addEventListener('click', closeNews);
+  $('#news-modal')?.addEventListener('click', (e) => { if (e.target === $('#news-modal')) closeNews(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#news-modal')?.hidden) closeNews(); });
+  $('#news-search')?.addEventListener('input', paintNews);
+  $('#news-source')?.addEventListener('change', paintNews);
+  $('#news-sort')?.addEventListener('change', paintNews);
   $('#wl-fund-btn')?.addEventListener('click', () => openFundamentals(activePane()?.symbol));
   $('#fund-close')?.addEventListener('click', closeFundamentals);
   $('#fund-modal')?.addEventListener('click', (e) => { if (e.target === $('#fund-modal')) closeFundamentals(); });
@@ -1623,7 +1684,7 @@
   /* ---------------- mobile layout: watchlist drawer + panel dismissal (Feature 11) ---------------- */
   const mobileMQ = window.matchMedia('(max-width: 820px), (max-height: 500px)');
   const isMobileLayout = () => mobileMQ.matches;
-  const topPanelSelectors = ['#ind-panel', '#news-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel'];
+  const topPanelSelectors = ['#ind-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel'];
   function closeTopPanels(except) {
     for (const sel of topPanelSelectors) {
       if (sel === except) continue;
@@ -1669,7 +1730,7 @@
   });
   function capToast() {
     refreshWlSelect();
-    if (watchlist.capped) showToast('Watchlist capped at 500 symbols. Only visible rows repaint/poll, so it stays smooth — scroll to refresh off-screen rows.');
+    if (watchlist.capped) showToast('Watchlist capped at 1000 symbols. Only visible rows repaint/poll, so it stays smooth — scroll to refresh off-screen rows.');
   }
   $('#wl-add-form')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -2671,7 +2732,6 @@
 
   /* ---- topbar panels, chart settings, ranges, clock ---- */
   $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; closeTopPanels('#ind-panel'); });
-  $('#news-top').addEventListener('click', () => { $('#news-panel').hidden = !$('#news-panel').hidden; closeTopPanels('#news-panel'); });
   $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; closeTopPanels('#settings-panel'); });
   $('#alert-top').addEventListener('click', () => {
     $('#settings-panel').hidden = false; closeTopPanels('#settings-panel');

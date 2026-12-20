@@ -510,7 +510,12 @@ async function googleNews(sym) {
   const news = [...text.matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi)].map((m) => {
     const block = m[1];
     const published = Date.parse(xmlTag(block, 'pubDate'));
-    return { title: xmlTag(block, 'title'), publisher: xmlTag(block, 'source') || 'Google News', link: xmlTag(block, 'link'), providerPublishTime: Number.isFinite(published) ? Math.floor(published / 1000) : null };
+    const srcTag = block.match(/<source\b([^>]*)>([\s\S]*?)<\/source>/i);
+    const publisherUrl = decodeXml(srcTag?.[1]?.match(/url=["']([^"']+)["']/i)?.[1] || '');
+    const image = block.match(/<media:content\b[^>]*url=["']([^"']+)["']/i)?.[1]
+      || block.match(/<enclosure\b[^>]*url=["']([^"']+)["']/i)?.[1]
+      || block.match(/<media:thumbnail\b[^>]*url=["']([^"']+)["']/i)?.[1] || null;
+    return { title: xmlTag(block, 'title'), publisher: xmlTag(block, 'source') || 'Google News', publisherUrl, image, link: xmlTag(block, 'link'), providerPublishTime: Number.isFinite(published) ? Math.floor(published / 1000) : null };
   }).filter((n) => n.title && /^https?:\/\//i.test(n.link)).slice(0, 12);
   return { symbol: sym, source: 'Google News RSS', news };
 }
@@ -519,9 +524,12 @@ async function yahooNews(sym) {
   const j = await fetchJson(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query)}&newsCount=12&quotesCount=0`, {
     headers: { 'User-Agent': UA, Accept: 'application/json' },
   });
+  const origin = (link) => { try { return new URL(link).origin; } catch { return ''; } };
   const news = (j.news || []).map((n) => ({
     title: String(n.title || '').trim(),
     publisher: String(n.publisher || 'Yahoo Finance').trim(),
+    publisherUrl: origin(n.link),
+    image: n.thumbnail?.resolutions?.slice(-1)[0]?.url || null,
     link: String(n.link || '').trim(),
     providerPublishTime: Number(n.providerPublishTime) || null,
   })).filter((n) => n.title && /^https?:\/\//i.test(n.link)).slice(0, 12);
@@ -622,7 +630,7 @@ async function economicCalendar(from, to) {
 async function handleQuotes(res, url) {
   const t0 = Date.now();
   const raw = (url.searchParams.get('symbols') || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
-  const symbols = [...new Set(raw)].slice(0, 600);
+  const symbols = [...new Set(raw)].slice(0, 1200);
   if (!symbols.length) return json(res, 400, { error: 'no symbols' });
   // 1) Dhan — real-time, if configured. Missing symbols fall through individually.
   if (dhanConfigured) {
