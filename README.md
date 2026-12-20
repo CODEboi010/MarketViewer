@@ -149,6 +149,23 @@ exchange-grade real time without authenticated Dhan credentials.
 - Open via the **Templates ▾** topbar button or chart context menu →
   **Chart templates…**
 
+### Data export
+
+- Export active-pane chart data as CSV or JSON: OHLCV bars plus enabled
+  indicator columns (EMA fast/slow, VWAP, Supertrend, SMA 200, PSAR, RSI, ADX,
+  ATR, OBV, CCI, Bollinger Bands, Stochastic, MACD, Ichimoku, and Pivots)
+- Chart CSV includes UTC and selected-timezone timestamps; JSON includes
+  symbol, timeframe, timezone, provider source, bar count, chart type, theme,
+  enabled indicators, candles, and aligned indicator series (warm-up gaps are
+  empty cells in CSV and `null` in JSON)
+- Export the active watchlist as CSV or JSON with symbol, name, last price,
+  previous close, change, change %, and quote timestamp where available
+- Export the paper portfolio as Holdings CSV, Trades CSV, or a combined JSON
+  document with starting cash, summary, holdings, and trade log
+- Files are generated locally in the browser; no data is uploaded
+- Open via the **Export ▾** topbar button or chart context menu → **Export
+  chart data (CSV/JSON)**
+
 ### Layouts
 
 - 1 through 12 chart panes
@@ -464,6 +481,8 @@ MARKETVIEWER.setTheme({ chartTheme: 'slate', uiTheme: 'dark', accent: '#7c4dff' 
 MARKETVIEWER.templates();
 MARKETVIEWER.applyTemplate('swing');
 MARKETVIEWER.saveTemplate('My setup');
+MARKETVIEWER.buildExport('chart', 'csv');
+MARKETVIEWER.exportData('chart', 'json');
 MARKETVIEWER.clearCache();
 ```
 

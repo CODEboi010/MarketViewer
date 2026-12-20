@@ -1980,6 +1980,183 @@
     else el.requestFullscreen?.();
   });
 
+  /* ---------------- CSV / JSON data export (Feature 10) ---------------- */
+  function exportDateStamp() { return new Date().toISOString().slice(0, 10); }
+  function sanitizeFile(s) { return String(s || '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'export'; }
+  function fmtExportTime(tSec, tz) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+      }).formatToParts(new Date(tSec * 1000));
+      const m = {}; for (const p of parts) m[p.type] = p.value;
+      return `${m.year}-${m.month}-${m.day} ${m.hour}:${m.minute}:${m.second}`;
+    } catch { return new Date(tSec * 1000).toISOString().replace('T', ' ').slice(0, 19); }
+  }
+  function csvCell(v) {
+    if (v == null) return '';
+    if (typeof v === 'number') return Number.isFinite(v) ? String(v) : '';
+    let s = String(v);
+    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;   // neutralize spreadsheet formula injection in text cells
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function toCsv(headers, rows) {
+    return [headers.map(csvCell).join(','), ...rows.map((r) => r.map(csvCell).join(','))].join('\r\n') + '\r\n';
+  }
+  const CHART_SERIES_COLUMNS = [
+    ['emaFast', 'ema_fast'], ['emaSlow', 'ema_slow'], ['vwap', 'vwap'], ['supertrend', 'supertrend'],
+    ['sma200', 'sma200'], ['psar', 'psar'], ['rsi', 'rsi'], ['adx', 'adx'], ['atr', 'atr'], ['obv', 'obv'], ['cci', 'cci'],
+  ];
+  const CHART_SERIES_GROUPS = [
+    ['bb', { mid: 'bb_mid', upper: 'bb_upper', lower: 'bb_lower' }],
+    ['stoch', { k: 'stoch_k', d: 'stoch_d' }],
+    ['macd', { line: 'macd_line', signal: 'macd_signal', hist: 'macd_hist' }],
+    ['ichimoku', { tenkan: 'ichimoku_tenkan', kijun: 'ichimoku_kijun', spanA: 'ichimoku_span_a', spanB: 'ichimoku_span_b' }],
+    ['pivots', { pp: 'pivot_pp', r1: 'pivot_r1', s1: 'pivot_s1', r2: 'pivot_r2', s2: 'pivot_s2' }],
+  ];
+  function chartSeriesColumns(series) {
+    const cols = [];
+    if (!series) return cols;
+    for (const [key, name] of CHART_SERIES_COLUMNS) if (Array.isArray(series[key])) cols.push({ key: name, data: series[key] });
+    for (const [key, map] of CHART_SERIES_GROUPS) {
+      const g = series[key]; if (!g) continue;
+      for (const [sub, name] of Object.entries(map)) if (Array.isArray(g[sub])) cols.push({ key: name, data: g[sub] });
+    }
+    return cols;
+  }
+  function buildChartExport(format) {
+    const p = activePane(); if (!p) return null;
+    const eff = effCandlesFor(p);
+    if (!eff.length) return null;
+    const series = state.lastSeries || {};
+    const cols = chartSeriesColumns(series);
+    const tz = state.tz || 'Asia/Kolkata';
+    const base = `${sanitizeFile(p.symbol)}-${sanitizeFile(p.tf)}-${exportDateStamp()}`;
+    if (format === 'csv') {
+      const headers = ['time_utc', 'time_local', 'open', 'high', 'low', 'close', 'volume', ...cols.map((c) => c.key)];
+      const rows = eff.map((c, i) => [
+        new Date(c.t * 1000).toISOString(), fmtExportTime(c.t, tz), c.o, c.h, c.l, c.c, c.v,
+        ...cols.map((col) => { const v = col.data[i]; return Number.isFinite(v) ? v : null; }),
+      ]);
+      return { filename: `${base}.csv`, mime: 'text/csv;charset=utf-8', content: toCsv(headers, rows) };
+    }
+    const candles = eff.map((c) => ({ t: c.t, time: new Date(c.t * 1000).toISOString(), o: c.o, h: c.h, l: c.l, c: c.c, v: c.v }));
+    const jsonSeries = {};
+    for (const col of cols) jsonSeries[col.key] = eff.map((_, i) => { const v = col.data[i]; return Number.isFinite(v) ? v : null; });
+    const doc = {
+      app: 'MarketViewer', exportedAt: new Date().toISOString(), symbol: p.symbol, timeframe: p.tf, timezone: tz,
+      source: p.info?.source || null, bars: eff.length,
+      replay: state.replay.on && p === activePane() ? { index: state.replay.idx } : null,
+      chartType: p.chart?.type || 'candles', theme: { chart: state.chartTheme, accent: state.accent },
+      indicators: Object.keys(state.enabled).filter((k) => state.enabled[k]),
+      candles, series: jsonSeries,
+    };
+    return { filename: `${base}.json`, mime: 'application/json;charset=utf-8', content: JSON.stringify(doc, null, 2) + '\n' };
+  }
+  function watchlistExportRows() {
+    return watchlist.symbols.map((sym) => {
+      const rec = watchlist.prices.get(sym) || {};
+      const price = Number.isFinite(rec.price) ? rec.price : null;
+      const prevClose = Number.isFinite(rec.prevClose) ? rec.prevClose : (Number.isFinite(rec.prev) ? rec.prev : null);
+      const change = price != null && prevClose != null ? price - prevClose : null;
+      const changePct = change != null && prevClose ? (change / prevClose) * 100 : null;
+      return {
+        symbol: sym, name: CFG.symbolNames?.[sym] || '', price, prevClose, change, changePct,
+        updatedAt: rec.realAt ? new Date(rec.realAt).toISOString() : null,
+      };
+    });
+  }
+  function buildWatchlistExport(format) {
+    const list = watchlist._activeList?.() || { name: 'Watchlist' };
+    const rows = watchlistExportRows();
+    const base = `watchlist-${sanitizeFile(list.name || 'watchlist')}-${exportDateStamp()}`;
+    if (format === 'csv') {
+      const headers = ['symbol', 'name', 'price', 'prev_close', 'change', 'change_pct', 'updated_at'];
+      return { filename: `${base}.csv`, mime: 'text/csv;charset=utf-8', content: toCsv(headers, rows.map((r) => [r.symbol, r.name, r.price, r.prevClose, r.change, r.changePct, r.updatedAt || ''])) };
+    }
+    const doc = { app: 'MarketViewer', exportedAt: new Date().toISOString(), watchlist: list.name || 'Watchlist', count: rows.length, symbols: rows };
+    return { filename: `${base}.json`, mime: 'application/json;charset=utf-8', content: JSON.stringify(doc, null, 2) + '\n' };
+  }
+  function portfolioExportData() {
+    const calc = pfCompute();
+    return {
+      startingCash: portfolio.startingCash,
+      summary: {
+        cash: calc.cash, invested: calc.invested, holdingsValue: calc.value, unrealizedPnl: calc.unrealized,
+        realizedPnl: calc.realized, equity: calc.equity, totalReturn: calc.totalReturn, totalReturnPct: calc.totalReturnPct,
+      },
+      holdings: calc.rows.map((r) => ({ symbol: r.sym, quantity: r.qty, avgCost: r.avg, ltp: r.ltp, marketValue: r.value, unrealizedPnl: r.pnl, unrealizedPnlPct: r.pnlPct })),
+      trades: portfolio.trades.map((t) => ({ id: t.id, at: t.at, time: new Date(t.at).toISOString(), symbol: t.sym, side: t.side, quantity: +t.qty, price: +t.price, value: +t.qty * +t.price })),
+    };
+  }
+  function buildPortfolioExport(kind) {
+    const data = portfolioExportData();
+    const stamp = exportDateStamp();
+    const tz = state.tz || 'Asia/Kolkata';
+    if (kind === 'json') {
+      const doc = { app: 'MarketViewer', exportedAt: new Date().toISOString(), type: 'paper-portfolio', startingCash: data.startingCash, summary: data.summary, holdings: data.holdings, trades: data.trades };
+      return { filename: `portfolio-${stamp}.json`, mime: 'application/json;charset=utf-8', content: JSON.stringify(doc, null, 2) + '\n' };
+    }
+    if (kind === 'trades') {
+      const headers = ['id', 'time_utc', 'time_local', 'symbol', 'side', 'quantity', 'price', 'value'];
+      const rows = data.trades.map((t) => [String(t.id), t.time, fmtExportTime(t.at / 1000, tz), t.symbol, t.side, t.quantity, t.price, t.value]);
+      return { filename: `portfolio-trades-${stamp}.csv`, mime: 'text/csv;charset=utf-8', content: toCsv(headers, rows) };
+    }
+    const headers = ['symbol', 'quantity', 'avg_cost', 'ltp', 'market_value', 'unrealized_pnl', 'unrealized_pnl_pct'];
+    const rows = data.holdings.map((h) => [h.symbol, h.quantity, h.avgCost, h.ltp, h.marketValue, h.unrealizedPnl, h.unrealizedPnlPct]);
+    return { filename: `portfolio-holdings-${stamp}.csv`, mime: 'text/csv;charset=utf-8', content: toCsv(headers, rows) };
+  }
+  function buildExport(kind, format) {
+    if (kind === 'chart') return buildChartExport(format);
+    if (kind === 'watchlist') return buildWatchlistExport(format);
+    if (kind === 'portfolio') return buildPortfolioExport(format);
+    return null;
+  }
+  function downloadFile(filename, content, mime) {
+    const blob = new Blob([content], { type: mime || 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename; a.style.display = 'none';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+  function exportData(kind, format) {
+    const built = buildExport(kind, format);
+    if (!built) { showToast(kind === 'chart' ? 'No chart data loaded to export' : 'Nothing to export'); return null; }
+    downloadFile(built.filename, built.content, built.mime);
+    showToast(`Exported ${built.filename}`);
+    return { filename: built.filename, bytes: new Blob([built.content]).size, mime: built.mime };
+  }
+  function renderExportPanel() {
+    const p = activePane();
+    const effN = p ? effCandlesFor(p).length : 0;
+    const ct = $('#exp-chart-title'), cs = $('#exp-chart-sub');
+    if (ct) ct.textContent = p ? `Chart data · ${p.symbol} ${p.tf}` : 'Chart data';
+    if (cs) cs.textContent = effN ? `${effN} bars · OHLCV${state.replay.on ? ' · replay view' : ''}` : 'No data loaded';
+    const list = watchlist._activeList?.();
+    const wt = $('#exp-wl-title'), ws = $('#exp-wl-sub');
+    if (wt) wt.textContent = `Watchlist · ${list?.name || 'Watchlist'}`;
+    if (ws) ws.textContent = `${watchlist.symbols.length} symbols · quotes where available`;
+    const calc = pfCompute();
+    const ps = $('#exp-pf-sub'); if (ps) ps.textContent = `${calc.rows.length} holding${calc.rows.length === 1 ? '' : 's'} · ${portfolio.trades.length} trade${portfolio.trades.length === 1 ? '' : 's'}`;
+    ['#exp-chart-csv', '#exp-chart-json'].forEach((s) => { const b = $(s); if (b) b.disabled = !effN; });
+    ['#exp-wl-csv', '#exp-wl-json'].forEach((s) => { const b = $(s); if (b) b.disabled = !watchlist.symbols.length; });
+  }
+  function setExportPanel(open) {
+    const panel = $('#export-panel'); if (!panel) return;
+    panel.hidden = open == null ? !panel.hidden : !open;
+    if (!panel.hidden) {
+      $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#templates-panel').hidden = true;
+      renderExportPanel();
+    }
+  }
+  $('#export-btn')?.addEventListener('click', () => setExportPanel());
+  $('#export-panel')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-export]'); if (!btn) return;
+    const [kind, format] = btn.dataset.export.split(':');
+    exportData(kind, format);
+  });
+
   /* ---------------- console tweaking API ---------------- */
   /* ---- right-click context menu + table/object-tree panel + indicator legend ---- */
   function createAlert(sym, price, opts = {}) {
@@ -2027,11 +2204,13 @@
       { label: 'Object tree', checked: state.toolsPanelMode === 'tree', fn: () => toggleToolsPanel('tree') },
       { label: 'Chart templates…', fn: () => setTemplatesPanel(true) },
       { label: 'Chart template: Default', fn: applyDefaultTemplate },
+      { label: 'Export chart data (CSV)', fn: () => exportData('chart', 'csv') },
+      { label: 'Export chart data (JSON)', fn: () => exportData('chart', 'json') },
       { sep: true },
       { label: `Remove ${chart.drawings.length} drawing${chart.drawings.length === 1 ? '' : 's'}`, disabled: !chart.drawings.length, fn: () => { chart.setDrawings([]); applyDrawings(pane.symbol, [], pane); } },
       { label: `Remove ${enabledCount} indicator${enabledCount === 1 ? '' : 's'}`, disabled: !enabledCount, fn: removeAllIndicators },
       { sep: true },
-      { label: 'Settings…', fn: () => { $('#settings-panel').hidden = false; $('#ind-panel').hidden = true; } },
+      { label: 'Settings…', fn: () => { $('#settings-panel').hidden = false; $('#ind-panel').hidden = true; $('#templates-panel').hidden = true; $('#export-panel').hidden = true; } },
     ];
     menu.innerHTML = '';
     for (const it of items) {
@@ -2131,7 +2310,7 @@
     const panel = $('#templates-panel'); if (!panel) return;
     panel.hidden = open == null ? !panel.hidden : !open;
     if (!panel.hidden) {
-      $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true;
+      $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#export-panel').hidden = true;
       renderTemplatesList();
     }
   }
@@ -2438,7 +2617,7 @@
   $('#layouts-btn').addEventListener('click', () => {
     const panel = $('#layouts-panel');
     panel.hidden = !panel.hidden;
-    $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#templates-panel').hidden = true;
+    $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#templates-panel').hidden = true; $('#export-panel').hidden = true;
     if (!panel.hidden) { renderLayoutsList(); $('#layout-name').focus(); }
   });
   $('#layout-save').addEventListener('click', () => {
@@ -2467,8 +2646,8 @@
   });
 
   /* ---- topbar panels, chart settings, ranges, clock ---- */
-  $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; $('#settings-panel').hidden = true; $('#templates-panel').hidden = true; });
-  $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; $('#ind-panel').hidden = true; $('#templates-panel').hidden = true; });
+  $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; $('#settings-panel').hidden = true; $('#templates-panel').hidden = true; $('#export-panel').hidden = true; });
+  $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; $('#ind-panel').hidden = true; $('#templates-panel').hidden = true; $('#export-panel').hidden = true; });
   $('#alert-top').addEventListener('click', () => {
     const inp = $('#alert-price'); inp.focus(); inp.select();
     showToast('Enter a price, then Add alert — symbol: ' + (activePane()?.symbol || '—'));
@@ -2627,6 +2806,8 @@
     applyTemplate: (idOrName) => applyChartTemplate(idOrName),
     saveTemplate: (name) => saveCurrentTemplate(name),
     deleteTemplate: (name) => deleteCustomTemplate(name),
+    buildExport: (kind, format) => buildExport(kind, format),
+    exportData: (kind, format) => exportData(kind, format),
     setTheme: (opts = {}) => {
       if (opts.chartTheme && AM.chartThemes?.[opts.chartTheme]) state.chartTheme = opts.chartTheme;
       if (opts.uiTheme === 'light' || opts.uiTheme === 'dark') state.uiTheme = opts.uiTheme;

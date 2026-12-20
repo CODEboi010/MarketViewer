@@ -483,6 +483,26 @@ MarketViewer uses browser localStorage for:
 
 These are browser-profile-local. They are not sent to the server.
 
+## 14.1 Data export
+
+The Export panel builds downloads entirely in the browser:
+
+- `buildChartExport(format)` uses the active pane's effective candles (so a
+  replay view exports only the bars visible in replay), reads `state.lastSeries`
+  for indicator values, and emits either CSV (`time_utc`, `time_local`, OHLCV,
+  and one column per available indicator series) or a JSON document with
+  metadata, candles, and aligned series. Non-finite warm-up values become empty
+  CSV cells and `null` in JSON.
+- `buildWatchlistExport(format)` exports every symbol in the active watchlist
+  with the latest real quote values from `watchlist.prices`; missing quotes stay
+  empty/`null`.
+- `buildPortfolioExport(kind)` uses `pfCompute()` and the paper trade log to
+  produce Holdings CSV, Trades CSV, or a combined JSON document.
+- CSV text cells are quoted when needed and text starting with `=`, `+`, `-`,
+  `@`, tab, or carriage return is prefixed with `'` to prevent spreadsheet
+  formula injection.
+- `exportData(kind, format)` triggers a local Blob download and shows a toast.
+
 ## 15. Pine execution
 
 `pine.js` dynamically imports:

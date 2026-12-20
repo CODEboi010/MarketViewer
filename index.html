@@ -80,6 +80,23 @@
     <div class="row"><input id="template-name" maxlength="40" placeholder="Template name…" aria-label="Template name"><button id="template-save" type="button">Save current</button></div>
     <p class="hint">Saves chart type, active indicators, chart theme, and chart settings.</p>
   </div>
+  <button id="export-btn" type="button" title="Export data as CSV or JSON">Export ▾</button>
+  <div id="export-panel" class="ind-panel export-panel" hidden>
+    <div class="set-title">Export data</div>
+    <p class="hint">Downloads real data currently loaded in this browser. Files are generated locally.</p>
+    <div class="exp-section">
+      <div class="exp-head"><span class="exp-title" id="exp-chart-title">Chart data</span><span class="exp-sub" id="exp-chart-sub"></span></div>
+      <div class="exp-actions"><button type="button" data-export="chart:csv" id="exp-chart-csv">CSV</button><button type="button" data-export="chart:json" id="exp-chart-json">JSON</button></div>
+    </div>
+    <div class="exp-section">
+      <div class="exp-head"><span class="exp-title" id="exp-wl-title">Watchlist</span><span class="exp-sub" id="exp-wl-sub"></span></div>
+      <div class="exp-actions"><button type="button" data-export="watchlist:csv" id="exp-wl-csv">CSV</button><button type="button" data-export="watchlist:json" id="exp-wl-json">JSON</button></div>
+    </div>
+    <div class="exp-section">
+      <div class="exp-head"><span class="exp-title">Portfolio</span><span class="exp-sub" id="exp-pf-sub"></span></div>
+      <div class="exp-actions"><button type="button" data-export="portfolio:holdings" id="exp-pf-holdings">Holdings CSV</button><button type="button" data-export="portfolio:trades" id="exp-pf-trades">Trades CSV</button><button type="button" data-export="portfolio:json" id="exp-pf-json">JSON</button></div>
+    </div>
+  </div>
   <div class="tf-group" id="engine-group" role="tablist" aria-label="Chart engine">
     <button data-engine="canvas" class="on">My chart</button><button data-engine="tv">TradingView</button>
   </div>
