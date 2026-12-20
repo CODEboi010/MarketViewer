@@ -240,4 +240,11 @@ TradingView widget toggle, console-verified at each step.
 - **Renamed:** project directory `askmarkets-fast` → `MarketViewer`; branded documentation files `OPTIMIZE-ASKMARKETS.md` → `OPTIMIZE-MARKETVIEWER.md`.
 - **Compatibility:** retained existing `am-fast-*` localStorage keys so drawings, alerts, watchlists, layouts, Pine scripts, and chart settings remain available after the rebrand.
 - **Verified live:** page title and header both show `MarketViewer`; project folder is present under the new name; server listeners are active on ports `5173` and `8787`; 0 browser console errors, 0 visible data-error overlays; chart harness remains `27/27`.
+## Iter 28 — GitHub-connected server and final debug loop
+- **Runtime:** started `Start-MarketViewer.cmd`; main server is listening on `5173` and the standalone ISM adapter on `8787`.
+- **API checks:** `/` returned `200`, `/api/provider` returned `200`, `/api/candles?symbol=RELIANCE&tf=5m` returned `200` with real candles, and the ISM root returned `200`.
+- **Browser smoke test:** title/header show `MarketViewer`; one pane loaded 376 candles; source badge showed `Yahoo feed · delayed feed`; there were 0 visible data-error overlays and 0 console errors.
+- **Interaction test:** 4 panes loaded 376 candles each; Reset view returned every pane to offset `0`, spacing `9`, and automatic scale; EMA settings opened with five fields; network captured 37 requests with 0 failures.
+- **Stress test:** all 12 panes loaded 376 candles each with 0 visible data errors and 0 console errors, then the layout was restored to one pane.
+- **Repository:** changes were committed and pushed to `https://github.com/CODEboi010/MarketViewer`; working tree is clean and tracks `origin/main`.
 <!-- NEXT -->
