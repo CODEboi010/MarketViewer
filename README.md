@@ -93,7 +93,7 @@ delayed:
 - **Dhan (real-time):** authenticated broker data when configured.
 - **ISM original (delayed):** the standalone Indian-Stock-Market-API adapter.
 - **ISM/Yahoo (delayed):** the built-in ISM-compatible Yahoo implementation.
-- **NSE website:** best-effort NSE quote fallback.
+- **NSE website:** best-effort NSE quote fallback (no API key; NSE's WAF often blocks server-side requests).
 - **Yahoo (delayed):** Yahoo Finance fallback.
 - **Live data unavailable:** all real sources failed; use Retry.
 

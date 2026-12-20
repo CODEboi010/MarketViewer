@@ -332,4 +332,11 @@ TradingView widget toggle, console-verified at each step.
 - **Stale cache:** static files had no cache headers, so a browser could keep an old `chart.js` after a plain reload. `server.mjs` now sends `Cache-Control: no-cache` for static assets (server restarted).
 - **Verified:** at offset 365 the oldest bars now sit on the right with empty space on the left; offsets of +/-5000 show an empty grid with moving extrapolated time labels and a stable price axis; all chart types (candles, hollow, bars, line, area, baseline, columns, Heikin Ashi, Renko) render at empty offsets with sub-pane indicators and 0 console errors.
 - **Docs:** HOWITWORKS updated.
+## Iter 43 - NSE website provider repair
+- **Host fix:** `www.nseindia.com` now redirects API traffic to `www.nseindia.in`, and the `.com` host resets programmatic requests (`ERR_HTTP2_STREAM_ERROR`). `nseFetchJson` now uses the `.in` host first with a `.com` fallback and per-host cookie sessions.
+- **Index quotes:** the old `equity-stockIndices` endpoint returns 404 on the current site. Index quotes now come from `/api/allIndices` (index, last, previousClose, open, high, low), cached for 10 s so a batch poll costs one upstream request.
+- **Circuit breaker:** a failed NSE attempt skips NSE for 60 s so a blocked WAF never adds latency to every quote poll.
+- **Verified live:** with ISM temporarily bypassed, `/api/quotes?symbols=NIFTY,BANKNIFTY` returned NSE-sourced quotes (NIFTY 25728.55 prevClose 25660.25, BANKNIFTY 63909.6 prevClose 63579.75, provider "nse", fresh timestamps); equity quotes fell back to Yahoo as expected. Earlier the same day, `/api/allIndices`, `/api/marketStatus`, pre-open and gainers endpoints answered 200 JSON from the `.in` host.
+- **Known limit:** NSE `quote-equity` (stock quotes) is WAF-blocked for server-side clients (403), and after repeated requests Akamai temporarily blocks the whole IP (all endpoints 403). NSE therefore stays a best-effort fallback; Dhan (free token) remains the real-time option.
+- **Docs:** README and HOWITWORKS updated.
 <!-- NEXT -->

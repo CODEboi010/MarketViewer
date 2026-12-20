@@ -121,24 +121,51 @@ async function realCandles(sym, tf, signal) {
 }
 
 /* ================= NSE website (best-effort, cookie session) ================= */
+// nseindia.com now redirects API traffic to nseindia.in, and the .in host
+// answers while the .com host resets many programmatic requests. Try .in
+// first, fall back to .com. No API key or account is involved.
+const NSE_HOSTS = ['https://www.nseindia.in', 'https://www.nseindia.com'];
+let nseHost = NSE_HOSTS[0];
 let nseCookies = '', nseCookieAt = 0;
-async function nseFetchJson(url) {
-  if (!nseCookies || Date.now() - nseCookieAt > 5 * 60 * 1000) {
-    const home = await fetch('https://www.nseindia.com/', { headers: { 'User-Agent': UA, Accept: 'text/html' } });
-    const set = typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : [home.headers.get('set-cookie') || ''];
-    nseCookies = set.filter(Boolean).map((c) => c.split(';')[0]).join('; ');
-    nseCookieAt = Date.now();
+let nseDownUntil = 0;   // circuit breaker: NSE unreachable/blocked -> skip for 60s
+async function nseHomeCookies(host) {
+  const home = await fetch(host + '/', { headers: { 'User-Agent': UA, Accept: 'text/html' } });
+  const set = typeof home.headers.getSetCookie === 'function' ? home.headers.getSetCookie() : [home.headers.get('set-cookie') || ''];
+  return set.filter(Boolean).map((c) => c.split(';')[0]).join('; ');
+}
+async function nseFetchJson(path, timeoutMs = 15000) {
+  let lastErr;
+  for (const host of [nseHost, ...NSE_HOSTS.filter((h) => h !== nseHost)]) {
+    try {
+      if (host !== nseHost || !nseCookies || Date.now() - nseCookieAt > 5 * 60 * 1000) {
+        nseCookies = await nseHomeCookies(host); nseCookieAt = Date.now();
+      }
+      const j = await fetchJson(host + path, { headers: { 'User-Agent': UA, Accept: 'application/json', Cookie: nseCookies, Referer: host + '/' } }, timeoutMs);
+      nseHost = host;
+      return j;
+    } catch (e) { lastErr = e; nseCookies = ''; }
   }
-  return fetchJson(url, { headers: { 'User-Agent': UA, Accept: 'application/json', Cookie: nseCookies, Referer: 'https://www.nseindia.com/' } });
+  nseDownUntil = Date.now() + 60000;
+  throw lastErr;
+}
+// allIndices carries every NSE index with last/prevClose/OHLC. 10s cache so a
+// batch quote poll for NIFTY + BANKNIFTY + ... costs one upstream request.
+let nseIdxCache = { at: 0, data: null };
+async function nseIndices() {
+  if (nseIdxCache.data && Date.now() - nseIdxCache.at < 10000) return nseIdxCache.data;
+  const j = await nseFetchJson('/api/allIndices');
+  nseIdxCache = { at: Date.now(), data: j.data || [] };
+  return nseIdxCache.data;
 }
 async function nseQuote(sym) {
   if (INDEX_NAME[sym]) {
-    const j = await nseFetchJson(`https://www.nseindia.com/api/equity-stockIndices?index=${encodeURIComponent(INDEX_NAME[sym])}`);
-    const row = (j.data || []).find((x) => x.index === INDEX_NAME[sym]) || (j.data || [])[0];
-    if (!row) throw new Error('nse index not found');
-    return { price: row.last, prevClose: row.previousClose, open: row.open, high: row.dayHigh, low: row.dayLow, asOf: Math.floor(Date.now() / 1000), source: 'NSE website' };
+    const rows = await nseIndices();
+    const want = INDEX_NAME[sym];
+    const row = rows.find((x) => x.index === want || x.indexSymbol === want);
+    if (!row || row.last == null) throw new Error('nse index not found');
+    return { price: row.last, prevClose: row.previousClose, open: row.open, high: row.high, low: row.low, asOf: Math.floor(Date.now() / 1000), source: 'NSE website' };
   }
-  const j = await nseFetchJson(`https://www.nseindia.com/api/quote-equity?symbol=${encodeURIComponent(sym)}`);
+  const j = await nseFetchJson('/api/quote-equity?symbol=' + encodeURIComponent(sym));
   const p = j.priceInfo || {};
   if (p.lastPrice == null) throw new Error('nse quote empty');
   return { price: p.lastPrice, prevClose: p.previousClose, open: p.open, high: p.intraDayHighLow?.max, low: p.intraDayHighLow?.min, asOf: Math.floor(Date.now() / 1000), source: 'NSE website' };
@@ -303,7 +330,7 @@ function ismSearchCache(query) {
 }
 async function ismSearchPorted(query) {
   const [nseResults, yahooResults] = await Promise.all([
-    (async () => { try { const j = await nseFetchJson(`https://www.nseindia.com/api/search/autocomplete?q=${encodeURIComponent(query)}`); return (j.symbols || []).filter((i) => i.result_sub_type === 'equity' || i.result_sub_type == null).map((i) => ({ symbol: (i.symbol || '').replace(/\.(NS|BO)$/, ''), company_name: i.symbol_info || i.symbol, source: 'nse_api' })); } catch { return []; } })(),
+    (async () => { try { const j = await nseFetchJson(`/api/search/autocomplete?q=${encodeURIComponent(query)}`); return (j.symbols || []).filter((i) => i.result_sub_type === 'equity' || i.result_sub_type == null).map((i) => ({ symbol: (i.symbol || '').replace(/\.(NS|BO)$/, ''), company_name: i.symbol_info || i.symbol, source: 'nse_api' })); } catch { return []; } })(),
     (async () => { try { const j = await fetchJson(`https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(query)}&quotesCount=15`, { headers: { 'User-Agent': UA } }); return (j.quotes || []).filter((q) => q.symbol && (q.symbol.endsWith('.NS') || q.symbol.endsWith('.BO'))).map((q) => ({ symbol: q.symbol.replace(/\.(NS|BO)$/, ''), company_name: q.longname || q.shortname || q.symbol, source: 'yahoo' })); } catch { return []; } })(),
   ]);
   const seen = new Set(); const results = [];
@@ -609,17 +636,19 @@ async function handleQuotes(res, url) {
       return json(res, 200, { provider: 'dhan', at: Date.now(), ms: Date.now() - t0, quotes, missing: symbols.filter((s) => !quotes[s]) });
     } catch (e) { /* fall through to ISM/NSE/Yahoo */ }
   }
+  const quotes = {}; let ismOk = false, nseOk = false;
   // 2) ISM batch: one /stock/list call per 300 symbols (standalone original) +
   //    Yahoo v7 batch for indices & stragglers (delayed ~15 min, exchange rule).
-  const quotes = {}; let ismOk = false;
   try {
-    const ism = await ismQuotes(symbols);
+    const ism = await ismQuotes(symbols.filter((s) => !quotes[s]));
     for (const [s, q] of Object.entries(ism)) { quotes[s] = q; ismOk = true; }
   } catch { /* fall through */ }
-  // 3) NSE website per remaining symbol (best effort — often 403s, hence fallback).
-  let nseOk = false;
-  const afterIsm = symbols.filter((s) => !quotes[s]);
-  await mapLimit(afterIsm, 6, async (s) => { try { quotes[s] = await nseQuote(s); nseOk = true; } catch { /* next */ } });
+  // 3) NSE website per remaining symbol (best effort - NSE's WAF often blocks
+  //    server-side requests; the breaker stops retrying every poll).
+  if (Date.now() >= nseDownUntil) {
+    const afterIsm = symbols.filter((s) => !quotes[s]);
+    await mapLimit(afterIsm, 6, async (s) => { try { quotes[s] = await nseQuote(s); nseOk = true; } catch { /* next */ } });
+  }
   // 4) Yahoo chart per remaining symbol (delayed but reliable), 6-way parallel.
   await mapLimit(symbols.filter((s) => !quotes[s]), 6, async (s) => {
     try { const y = await yahooCandlesAny(yahooTicker(s), '1d', '1d'); const last = y.candles[y.candles.length - 1]; if (last) quotes[s] = { price: y.price ?? last.c, prevClose: y.prevClose ?? last.o, open: last.o, high: last.h, low: last.l, volume: last.v, asOf: y.asOf, source: 'Yahoo (delayed)' }; } catch { /* skip */ }

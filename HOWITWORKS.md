@@ -172,6 +172,13 @@ standalone ISM /stock/list
   → Yahoo daily quote for remaining symbols
 ```
 
+The NSE website provider uses a cookie session against `www.nseindia.in`
+(`www.nseindia.com` redirects API traffic there and resets many programmatic
+requests). Index quotes come from `/api/allIndices`; stock quotes use
+`/api/quote-equity`, which NSE's WAF frequently rejects with 403 for
+server-side clients. A 60-second circuit breaker stops retrying NSE on every
+poll after a failure. No API key or account is involved.
+
 The server limits fan-out concurrency so a large watchlist does not create an
 unbounded request storm. The client polls visible chart/watchlist symbols
 frequently and refreshes the complete watchlist less often.
