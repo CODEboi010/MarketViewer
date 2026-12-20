@@ -14,6 +14,7 @@ window.AM = window.AM || {};
 (function (AM) {
   const LS_KEY = 'am-fast-watchlist-v1';
   const LS_KEY2 = 'am-fast-watchlists-v2';   // multi-list storage {activeId, lists:[{id,name,symbols}]}
+  const LS_SORT = 'am-fast-wl-sort-v1';
 
   function parseSymbols(text) {
     const seen = new Set(); const out = [];
@@ -38,8 +39,42 @@ window.AM = window.AM || {};
       this._loadLists();
       this.prices = new Map();   // sym -> { price, prev, prevClose, hist:[], realAt, meta }
       this.rows = new Map();     // sym -> { row, priceEl, chgEl, chgPctEl, sparkCtx }
+      this.filterText = '';
+      try { this.sortMode = localStorage.getItem(LS_SORT) || 'manual'; } catch (e) { this.sortMode = 'manual'; }
+      this._resortTimer = null;
       this.symbols.forEach((s) => this.prices.set(s, emptyEntry()));
       this.render();
+    }
+    setFilter(text) { this.filterText = String(text || '').trim().toUpperCase(); this.render(); }
+    setSort(mode) {
+      this.sortMode = mode || 'manual';
+      try { localStorage.setItem(LS_SORT, this.sortMode); } catch (e) {}
+      this.render();
+    }
+    _isPriceSort() { return ['priceDesc', 'priceAsc', 'gainers', 'losers'].includes(this.sortMode); }
+    _displaySymbols() {
+      const q = this.filterText;
+      const list = q ? this.symbols.filter((s) => s.includes(q)) : this.symbols.slice();
+      const mode = this.sortMode || 'manual';
+      if (mode === 'manual') return list;
+      if (mode === 'az') return list.sort((a, b) => a.localeCompare(b));
+      if (mode === 'za') return list.sort((a, b) => b.localeCompare(a));
+      const metric = (s) => {
+        const p = this.prices.get(s);
+        if (!p || p.price == null || !Number.isFinite(p.price)) return null;
+        if (mode === 'priceDesc' || mode === 'priceAsc') return p.price;
+        const ref = p.prevClose ?? p.prev;
+        return ref ? ((p.price - ref) / ref) * 100 : null;
+      };
+      const dir = (mode === 'priceAsc' || mode === 'losers') ? 1 : -1;
+      return list.sort((a, b) => {
+        const va = metric(a), vb = metric(b);
+        if (va == null && vb == null) return a.localeCompare(b);
+        if (va == null) return 1;
+        if (vb == null) return -1;
+        if (va === vb) return a.localeCompare(b);
+        return (va - vb) * dir;
+      });
     }
 
     _activeList() { return this.lists.find((l) => l.id === this.activeId) || this.lists[0]; }
@@ -101,7 +136,8 @@ window.AM = window.AM || {};
       this.el.innerHTML = '';
       this.rows.clear();
       const frag = document.createDocumentFragment();
-      for (const sym of this.symbols) {
+      const visible = this._displaySymbols();
+      for (const sym of visible) {
         const row = document.createElement('button');
         row.className = 'wl-row'; row.dataset.sym = sym; row.type = 'button';
         row.innerHTML = `<span class="wl-sym">${sym}</span><canvas class="wl-spark" width="46" height="15" aria-hidden="true"></canvas><span class="wl-right"><span class="wl-price">—</span><span class="wl-chg"></span></span><span class="wl-x" title="Remove">×</span>`;
@@ -111,8 +147,13 @@ window.AM = window.AM || {};
         });
         frag.appendChild(row);
       }
+      if (!visible.length) {
+        const empty = document.createElement('div'); empty.className = 'wl-empty hint';
+        empty.textContent = this.symbols.length ? `No symbols match “${this.filterText}”.` : 'This watchlist is empty.';
+        frag.appendChild(empty);
+      }
       this.el.appendChild(frag);
-      this.symbols.forEach((s) => this._paint(s));
+      visible.forEach((s) => this._paint(s));
       // Visibility tracking: only on-screen rows repaint on ticks (IO is cheap,
       // no layout reads). This is what makes 500-symbol lists stay smooth.
       if (this._io) this._io.disconnect();
@@ -125,7 +166,7 @@ window.AM = window.AM || {};
     }
 
     visibleSymbols() {
-      return this.symbols.filter((s) => this.rows.get(s)?.row._visible !== false);
+      return [...this.rows.keys()].filter((s) => this.rows.get(s)?.row._visible !== false);
     }
 
     _paint(sym, force = false) {
@@ -183,6 +224,9 @@ window.AM = window.AM || {};
       if (real) p.realAt = Date.now();
       this._pushHist(p);
       this._paint(sym);
+      if (this._isPriceSort() && !this._resortTimer) {
+        this._resortTimer = setTimeout(() => { this._resortTimer = null; if (this._isPriceSort()) this.render(); }, 5000);
+      }
     }
 
     add(symbols) {

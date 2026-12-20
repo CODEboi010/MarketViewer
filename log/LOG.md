@@ -280,4 +280,9 @@ TradingView widget toggle, console-verified at each step.
 - **Server:** added `GET /api/calendar` proxying the TradingView economic calendar for India + US (7 days back to 14 days ahead), normalizing importance to low/medium/high and trimming to title, country, date, actual, forecast, previous, unit, period, and source; US low-impact noise is dropped while all India events are kept; 10-minute cache.
 - **UI:** added a `📅 Calendar` toolbar button and modal with country, importance, and upcoming-only filters; events grouped by IST day with time, country badge, importance dot, title, reporting period/source, and actual/forecast/previous values.
 - **Verified live:** API returned 173 events (22 India) from 2026-12-13 to 2027-01-03; browser rendered 16 day groups and 173 rows; India filter showed 22 IN-only rows; high-only showed 9 US rows; upcoming-only showed 5; refresh worked; 0 console errors.
+## Iter 35 — Feature 7: Watchlist sorting and filtering
+- **Watchlist engine:** added `setFilter`, `setSort`, and `_displaySymbols`; render now draws only matching symbols, shows an empty-match message, and `visibleSymbols` returns only rendered rows.
+- **Sort modes:** Manual, Symbol A–Z, Symbol Z–A, Price descending/ascending, Top gainers, and Top losers; missing prices always sort last. Price-based sorts throttle a re-sort every 5 seconds as quotes update.
+- **UI:** added a filter input and sort dropdown under the watchlist header; the sort mode persists in `am-fast-wl-sort-v1`.
+- **Verified live:** filtering `BA` returned only matching symbols (BANKNIFTY, HDFCBANK, BAJAJ, AXISBANK); `ZZZZ` showed the empty-match message; A–Z/Z–A, price ↑/↓, gainers (SBIN +2.70%), and losers (AXISBANK −1.70%) were all correctly ordered; sort persisted and manual order restored; 0 console errors.
 <!-- NEXT -->

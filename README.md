@@ -219,6 +219,13 @@ Drawings support:
 
 ### Watchlists
 
+- A search box filters symbols instantly; an empty-match state is shown instead of a blank list
+- Sort modes: Manual, Symbol A–Z, Symbol Z–A, Price ↓, Price ↑, Top gainers, Top losers
+- Price-based sorts re-order automatically as live quotes arrive (throttled every 5 seconds)
+- Rows without a live price sort to the bottom
+- The chosen sort mode is saved locally; the filter is session-only
+- Only rendered rows are painted and polled, so filtering also reduces quote work
+
 - Multiple named watchlists
 - Create, rename, switch, and delete watchlists
 - Up to 20 lists and 500 symbols per list

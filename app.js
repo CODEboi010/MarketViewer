@@ -1486,6 +1486,7 @@
   /* ---------------- watchlist ---------------- */
   const watchlist = new AM.Watchlist($('#wl-list'), {});
   watchlist.render();
+  { const sortSel = $('#wl-sort'); if (sortSel) sortSel.value = watchlist.sortMode || 'manual'; }
 
   /* multi-list controls + symbol suggestions */
   function refreshWlSelect() {
@@ -1654,6 +1655,8 @@
     e.target.value = '';
   });
   $('#wl-export').addEventListener('click', () => watchlist.exportTxt());
+  $('#wl-filter')?.addEventListener('input', (e) => watchlist.setFilter(e.target.value));
+  $('#wl-sort')?.addEventListener('change', (e) => watchlist.setSort(e.target.value));
 
   /* ---------------- toolbar wiring ---------------- */
   $('#symbol-form').addEventListener('submit', (e) => {

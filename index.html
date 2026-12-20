@@ -263,6 +263,18 @@ plot(slow, "Slow EMA", color.red)
         <button id="wl-export" type="button" title="Export this list as TXT (TradingView format)">Export</button>
       </span>
     </div>
+    <div class="wl-controls">
+      <input id="wl-filter" class="wl-filter" type="search" placeholder="Filter symbols…" aria-label="Filter watchlist symbols" autocomplete="off">
+      <select id="wl-sort" aria-label="Sort watchlist" title="Sort watchlist">
+        <option value="manual">Manual</option>
+        <option value="az">Symbol A–Z</option>
+        <option value="za">Symbol Z–A</option>
+        <option value="priceDesc">Price ↓</option>
+        <option value="priceAsc">Price ↑</option>
+        <option value="gainers">Top gainers</option>
+        <option value="losers">Top losers</option>
+      </select>
+    </div>
     <div class="wl-head"><span class="wl-h-sym">Symbol</span><span class="wl-h-last">Last</span><span class="wl-h-chg">Chg%</span></div>
     <div id="wl-list" class="wl-list"></div>
     <div id="wl-detail" class="wl-detail">
