@@ -111,11 +111,28 @@ exchange-grade real time without authenticated Dhan credentials.
   and `1M`
 - Regular, logarithmic, and percent price scales
 - Automatic or manual price scaling
-- Grid, last-price line, volume pane, legend, timezone, and dark/light chart
-  settings
+- Grid, last-price line, volume pane, legend, timezone, and theme settings
 - PNG screenshot and fullscreen chart
 - Thin internal price-axis and time-axis separators
 - Crosshair and synchronized time position across multi-pane layouts
+
+### Theme customization
+
+- Five chart themes — **Midnight**, **Slate**, **Graphite**, **Daylight**, and
+  **Paper** — each with its own background, pane gap, grid, text, up/down
+  candle, volume, axis, crosshair, and last-price colors
+- Separate interface chrome theme (Light or Dark) independent of the chart
+  theme; dark chrome restyles the top bars, sidebars, panels, menus, modals,
+  tables, and inputs
+- Accent color presets (Blue, Violet, Emerald, Amber, Rose) plus a custom color
+  picker; the accent recolors active controls, links, focus rings, and the
+  chart's HLC/area line
+- Legend OHLC values and compare percentages follow the active chart palette
+- Preferences persist in `am-fast-chartsize-v1`; legacy `theme: 'dark'|'light'`
+  values migrate automatically, and named layouts save and restore chart
+  theme, interface theme, and accent
+- Open via the **⚙** topbar button → **Theme & appearance**; **Reset** returns
+  to Midnight + Light + Blue
 
 ### Layouts
 
@@ -127,7 +144,7 @@ exchange-grade real time without authenticated Dhan credentials.
 - Pane gaps, column widths, row heights, sidebar width, axis width, and sidebar
   section heights are resizable and persisted
 - Named layouts can save and restore pane symbols, timeframe, indicators,
-  chart type, and chart settings
+  chart type, chart settings, and theme (chart theme, interface theme, accent)
 
 ### Indicators
 
@@ -427,6 +444,8 @@ MARKETVIEWER.chart();
 MARKETVIEWER.alerts();
 MARKETVIEWER.pollQuotes();
 MARKETVIEWER.runPineFromEditor();
+MARKETVIEWER.theme();
+MARKETVIEWER.setTheme({ chartTheme: 'slate', uiTheme: 'dark', accent: '#7c4dff' });
 MARKETVIEWER.clearCache();
 ```
 

@@ -76,8 +76,26 @@
   </div>
   <button id="settings-toggle" type="button" title="Chart settings">⚙</button>
   <div id="settings-panel" class="ind-panel settings-panel" hidden>
-    <div class="set-title">Chart settings</div>
-    <label><input type="checkbox" id="set-dark" checked> Black chart background</label>
+    <div class="set-title">Theme &amp; appearance</div>
+    <div class="theme-grid" id="theme-grid" role="radiogroup" aria-label="Chart theme"></div>
+    <div class="theme-row">
+      <span class="theme-label">Interface</span>
+      <div class="seg-control" id="ui-theme-seg" role="group" aria-label="Interface theme">
+        <button type="button" data-ui-theme="light" class="on" aria-pressed="true">☀ Light</button>
+        <button type="button" data-ui-theme="dark" aria-pressed="false">☾ Dark</button>
+      </div>
+      <span class="theme-label theme-accent-label">Accent</span>
+      <div class="accent-swatches" id="accent-swatches" role="group" aria-label="Accent color">
+        <button type="button" class="accent-swatch on" data-accent="#2962ff" style="--sw:#2962ff" title="Blue" aria-label="Blue accent"></button>
+        <button type="button" class="accent-swatch" data-accent="#7c4dff" style="--sw:#7c4dff" title="Violet" aria-label="Violet accent"></button>
+        <button type="button" class="accent-swatch" data-accent="#059669" style="--sw:#059669" title="Emerald" aria-label="Emerald accent"></button>
+        <button type="button" class="accent-swatch" data-accent="#d97706" style="--sw:#d97706" title="Amber" aria-label="Amber accent"></button>
+        <button type="button" class="accent-swatch" data-accent="#e11d48" style="--sw:#e11d48" title="Rose" aria-label="Rose accent"></button>
+        <label class="accent-custom" title="Custom accent color"><input type="color" id="accent-custom" value="#2962ff" aria-label="Custom accent color"></label>
+      </div>
+      <button type="button" id="theme-reset" class="theme-reset" title="Reset theme to defaults">Reset</button>
+    </div>
+    <div class="set-title theme-chart-title">Chart settings</div>
     <label><input type="checkbox" id="set-grid" checked> Grid lines</label>
     <label><input type="checkbox" id="set-lastline" checked> Last price line</label>
      <label><input type="checkbox" id="set-volume" checked> Volume pane</label>

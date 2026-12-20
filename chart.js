@@ -26,6 +26,49 @@ window.AM = window.AM || {};
     baseLine: '#787b86',
     sma200: '#f06292', psar: '#66bb6a',
   };
+  const CHART_THEMES = {
+    midnight: {
+      label: 'Midnight', light: false, bg: '#000000', gap: '#1e222d', grid: 'rgba(255,255,255,0.07)', text: '#9aa4b2',
+      up: '#26a69a', down: '#ef5350', volUp: 'rgba(38,166,154,0.45)', volDn: 'rgba(239,83,80,0.45)',
+      last: '#f5c542', lastText: '#111111', baseUp: 'rgba(38,166,154,0.24)', baseDn: 'rgba(239,83,80,0.24)', baseLine: '#787b86',
+      subGrid: 'rgba(255,255,255,0.18)', axis: 'rgba(180,186,198,.28)', crosshair: 'rgba(255,255,255,0.35)',
+      hoverBg: '#2a2e35', hoverText: '#ffffff', pillText: '#0b0e11',
+    },
+    slate: {
+      label: 'Slate', light: false, bg: '#0f172a', gap: '#1e293b', grid: 'rgba(148,163,184,0.10)', text: '#94a3b8',
+      up: '#2dd4bf', down: '#fb7185', volUp: 'rgba(45,212,191,0.42)', volDn: 'rgba(251,113,133,0.42)',
+      last: '#fbbf24', lastText: '#111827', baseUp: 'rgba(45,212,191,0.22)', baseDn: 'rgba(251,113,133,0.22)', baseLine: '#94a3b8',
+      subGrid: 'rgba(148,163,184,0.20)', axis: 'rgba(148,163,184,0.30)', crosshair: 'rgba(226,232,240,0.35)',
+      hoverBg: '#334155', hoverText: '#f8fafc', pillText: '#0f172a',
+    },
+    graphite: {
+      label: 'Graphite', light: false, bg: '#181a20', gap: '#232733', grid: 'rgba(255,255,255,0.06)', text: '#a1a7b3',
+      up: '#00c896', down: '#ff4d6a', volUp: 'rgba(0,200,150,0.42)', volDn: 'rgba(255,77,106,0.42)',
+      last: '#ffd166', lastText: '#181a20', baseUp: 'rgba(0,200,150,0.22)', baseDn: 'rgba(255,77,106,0.22)', baseLine: '#a1a7b3',
+      subGrid: 'rgba(255,255,255,0.16)', axis: 'rgba(180,186,198,0.26)', crosshair: 'rgba(255,255,255,0.33)',
+      hoverBg: '#2d3340', hoverText: '#ffffff', pillText: '#181a20',
+    },
+    daylight: {
+      label: 'Daylight', light: true, bg: '#ffffff', gap: '#eef0f4', grid: 'rgba(19,23,34,0.08)', text: '#787b86',
+      up: '#089981', down: '#f23645', volUp: 'rgba(8,153,129,0.32)', volDn: 'rgba(242,54,69,0.32)',
+      last: '#2962ff', lastText: '#ffffff', baseUp: 'rgba(8,153,129,0.22)', baseDn: 'rgba(242,54,69,0.22)', baseLine: '#787b86',
+      subGrid: 'rgba(19,23,34,0.16)', axis: 'rgba(120,123,134,0.34)', crosshair: 'rgba(19,23,34,0.35)',
+      hoverBg: '#e0e3eb', hoverText: '#131722', pillText: '#0b0e11',
+    },
+    paper: {
+      label: 'Paper', light: true, bg: '#f7f2e8', gap: '#e7ddcb', grid: 'rgba(80,65,45,0.10)', text: '#6b6257',
+      up: '#0f8a6c', down: '#c2413a', volUp: 'rgba(15,138,108,0.30)', volDn: 'rgba(194,65,58,0.30)',
+      last: '#b45309', lastText: '#ffffff', baseUp: 'rgba(15,138,108,0.20)', baseDn: 'rgba(194,65,58,0.20)', baseLine: '#8a7f70',
+      subGrid: 'rgba(80,65,45,0.18)', axis: 'rgba(107,98,87,0.32)', crosshair: 'rgba(60,50,35,0.35)',
+      hoverBg: '#e7dcc8', hoverText: '#2c2418', pillText: '#1f1a12',
+    },
+  };
+  function resolveChartTheme(name, accent) {
+    const key = name === 'dark' ? 'midnight' : name === 'light' ? 'daylight' : (CHART_THEMES[name] ? name : 'midnight');
+    const p = Object.assign({}, COL, CHART_THEMES[key], { name: key });
+    if (/^#[0-9a-f]{6}$/i.test(accent || '')) p.line = accent;
+    return p;
+  }
   const fmtP = (v) => v >= 10000 ? v.toLocaleString('en-IN', { maximumFractionDigits: 1 }) : v.toFixed(2);
 
   class FastChart {
@@ -57,7 +100,8 @@ window.AM = window.AM || {};
       this.subFrac = null;          // resizable sub-pane height fraction (drag pane boundary)
       this._resizeDrag = null;
       this.onResize = opts.onResize || null;
-      this.theme = opts.theme || 'dark';   // 'dark' (black bg) | 'light' (white bg)
+      this.theme = opts.theme || 'midnight';   // 'midnight' | 'slate' | 'graphite' | 'daylight' | 'paper' (legacy 'dark'/'light' also accepted)
+      this.accent = opts.accent || null;
       this.showGrid = true;
       this.showLastLine = true;
       this.onDrawingDrag = opts.onDrawingDrag || null;  // live-sync while dragging an anchor
@@ -93,6 +137,7 @@ window.AM = window.AM || {};
       this.dirty = true;
     }
 
+    palette() { return resolveChartTheme(this.theme, this.accent); }
     setData(candles, series) {
       this.candles = candles || []; this.series = series || {}; this.dirty = true;
       this._timeMap = new Map();
@@ -316,10 +361,10 @@ window.AM = window.AM || {};
       const t0 = performance.now();
       const { ctx, W, H } = this;
       this.dirty = false;
-      const light = this.theme === 'light';
-      const GRID = light ? 'rgba(19,23,34,0.08)' : COL.grid;
-      const TXT = light ? '#787b86' : COL.text;
-      ctx.fillStyle = light ? '#ffffff' : '#000000';
+      const PAL = this.palette();
+      const GRID = PAL.grid;
+      const TXT = PAL.text;
+      ctx.fillStyle = PAL.bg;
       ctx.fillRect(0, 0, W, H);
       const bars = this.bars();
       const n = bars.length;
@@ -383,14 +428,14 @@ window.AM = window.AM || {};
       if (!useTicks && this.showVolume) for (let i = start; i < effEnd; i++) {
         const c = bars[i], x = this.xOf(i, start);
          const vh = vmax ? Math.min(1, c.v / vmax) * volH : 0;
-        ctx.fillStyle = c.c >= c.o ? COL.volUp : COL.volDn;
+        ctx.fillStyle = c.c >= c.o ? PAL.volUp : PAL.volDn;
         ctx.fillRect(x - bodyW / 2, priceTop + priceH - vh, bodyW, vh);
       }
 
       /* ticks (live numbers stream) / candles / line / area */
       if (useTicks) {
         const ticks = this.series.ticks;
-        const dirCol = ticks[tickEnd - 1].p >= ticks[tickStart].p ? COL.up : COL.down;
+        const dirCol = ticks[tickEnd - 1].p >= ticks[tickStart].p ? PAL.up : PAL.down;
         ctx.beginPath();
         for (let i = tickStart; i < tickEnd; i++) {
           const x = this._xOfFloat(i, tickStart), yy = y(ticks[i].p);
@@ -401,7 +446,7 @@ window.AM = window.AM || {};
         ctx.fillStyle = dirCol; ctx.beginPath(); ctx.arc(lx, ly2, 3, 0, Math.PI * 2); ctx.fill();
       } else if (['candles', 'hollow', 'bars', 'hlc'].includes(this.type)) {
         for (let i = start; i < effEnd; i++) {
-          const c = bars[i], x = this.xOf(i, start), up = c.c >= c.o, col = up ? COL.up : COL.down;
+          const c = bars[i], x = this.xOf(i, start), up = c.c >= c.o, col = up ? PAL.up : PAL.down;
           if (this.type === 'hlc') {
             ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l)); ctx.stroke();
             ctx.beginPath(); ctx.moveTo(x - bodyW, y(c.c)); ctx.lineTo(x + bodyW, y(c.c)); ctx.stroke();
@@ -415,12 +460,12 @@ window.AM = window.AM || {};
           ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l)); ctx.stroke();
           const top = y(Math.max(c.o, c.c)), hgt = Math.max(1, Math.abs(y(c.o) - y(c.c)));
           if (this.type === 'hollow' && up) {
-            ctx.fillStyle = light ? '#fff' : '#000'; ctx.fillRect(x - bodyW / 2, top, bodyW, hgt);
+            ctx.fillStyle = PAL.bg; ctx.fillRect(x - bodyW / 2, top, bodyW, hgt);
             ctx.strokeStyle = col; ctx.strokeRect(x - bodyW / 2, top, bodyW, hgt);
           } else { ctx.fillStyle = col; ctx.fillRect(x - bodyW / 2, top, bodyW, hgt); }
         }
       } else {
-        const lineCol = bars[effEnd - 1].c >= bars[start].o ? COL.up : COL.down;
+        const lineCol = bars[effEnd - 1].c >= bars[start].o ? PAL.up : PAL.down;
         ctx.beginPath();
         for (let i = start; i < effEnd; i++) {
           const x = this.xOf(i, start), yy = y(bars[i].c);
@@ -446,13 +491,13 @@ window.AM = window.AM || {};
         ctx.strokeStyle = lineCol; ctx.lineWidth = 1.6; ctx.stroke(); ctx.lineWidth = 1;
         if (this.type === 'baseline') {
           const bl = bars[start].o, by = y(bl);
-          ctx.strokeStyle = COL.baseLine; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(0, by); ctx.lineTo(plotW, by); ctx.stroke(); ctx.setLineDash([]);
+          ctx.strokeStyle = PAL.baseLine; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(0, by); ctx.lineTo(plotW, by); ctx.stroke(); ctx.setLineDash([]);
         }
         if (this.type === 'columns') {
           ctx.strokeStyle = lineCol;
           for (let i = start; i < effEnd; i++) {
             const x = this.xOf(i, start), by = y(bars[start].o), cy = y(bars[i].c);
-            ctx.fillStyle = bars[i].c >= bars[start].o ? COL.baseUp : COL.baseDn;
+            ctx.fillStyle = bars[i].c >= bars[start].o ? PAL.baseUp : PAL.baseDn;
             ctx.fillRect(x - bodyW / 2, Math.min(by, cy), bodyW, Math.abs(cy - by) || 1);
           }
         }
@@ -464,19 +509,19 @@ window.AM = window.AM || {};
         for (let i = start; i < end; i++) { const v = this.series.compare[i]; if (Number.isFinite(v)) { cmn = Math.min(cmn, v); cmx = Math.max(cmx, v); } }
         if (cmn < cmx) {
           const cy = (v) => priceTop + yIn + (cmx - v) / (cmx - cmn) * (priceH - yIn * 2);
-          this._line(this.series.compare, start, end, cy, COL.compare, 1.4, [6, 3]);
+          this._line(this.series.compare, start, end, cy, PAL.compare, 1.4, [6, 3]);
         }
       }
 
       /* overlay lines on the price pane */
       const ip = this.series.indPrefs || {};
-      this._line(this.series.emaFast, start, end, y, ip.ema?.fastColor || COL.emaFast, ip.ema?.width || 1.4);
-      this._line(this.series.emaSlow, start, end, y, ip.ema?.slowColor || COL.emaSlow, ip.ema?.width || 1.4);
-      this._line(this.series.vwap, start, end, y, ip.vwap?.color || COL.vwap, ip.vwap?.width || 1.2);
-      this._line(this.series.supertrend, start, end, y, ip.st?.color || COL.st, ip.st?.width || 1.2, [5, 4]);
-      this._line(this.series.sma200, start, end, y, ip.sma200?.color || COL.sma200, ip.sma200?.width || 1.5);
+      this._line(this.series.emaFast, start, end, y, ip.ema?.fastColor || PAL.emaFast, ip.ema?.width || 1.4);
+      this._line(this.series.emaSlow, start, end, y, ip.ema?.slowColor || PAL.emaSlow, ip.ema?.width || 1.4);
+      this._line(this.series.vwap, start, end, y, ip.vwap?.color || PAL.vwap, ip.vwap?.width || 1.2);
+      this._line(this.series.supertrend, start, end, y, ip.st?.color || PAL.st, ip.st?.width || 1.2, [5, 4]);
+      this._line(this.series.sma200, start, end, y, ip.sma200?.color || PAL.sma200, ip.sma200?.width || 1.5);
       if (Array.isArray(this.series.psar)) {
-        ctx.fillStyle = ip.psar?.color || COL.psar;
+        ctx.fillStyle = ip.psar?.color || PAL.psar;
         for (let i = start; i < end; i++) {
           const v = this.series.psar[i]; if (!Number.isFinite(v)) continue;
           const x = this.xOf(i, start);
@@ -484,13 +529,13 @@ window.AM = window.AM || {};
         }
       }
       if (this.series.bb) {
-        this._line(this.series.bb.upper, start, end, y, ip.bb?.color || COL.bb, ip.bb?.width || 1.1);
-        this._line(this.series.bb.lower, start, end, y, ip.bb?.color || COL.bb, ip.bb?.width || 1.1);
+        this._line(this.series.bb.upper, start, end, y, ip.bb?.color || PAL.bb, ip.bb?.width || 1.1);
+        this._line(this.series.bb.lower, start, end, y, ip.bb?.color || PAL.bb, ip.bb?.width || 1.1);
       }
       if (this.series.pivots) {
         const pv = this.series.pivots;
-        this._line(pv.pp, start, end, y, ip.piv?.color || COL.pp, 1.4);
-        for (const k of ['r1', 's1', 'r2', 's2']) this._line(pv[k], start, end, y, ip.piv?.color || COL.piv, 1, [4, 4]);
+        this._line(pv.pp, start, end, y, ip.piv?.color || PAL.pp, 1.4);
+        for (const k of ['r1', 's1', 'r2', 's2']) this._line(pv[k], start, end, y, ip.piv?.color || PAL.piv, 1, [4, 4]);
       }
       if (this.series.ichimoku) {
         const ic = this.series.ichimoku;
@@ -502,8 +547,8 @@ window.AM = window.AM || {};
         }
         for (let i = end - 1; i >= start; i--) { const v = ic.spanB[i]; if (Number.isFinite(v)) ctx.lineTo(this.xOf(i, start), y(v)); }
         ctx.closePath(); ctx.fillStyle = 'rgba(38,166,154,0.13)'; ctx.fill();
-        this._line(ic.tenkan, start, end, y, ip.ich?.color || COL.ichTenkan, 1.2);
-        this._line(ic.kijun, start, end, y, ip.ich?.color || COL.ichKijun, 1.2);
+        this._line(ic.tenkan, start, end, y, ip.ich?.color || PAL.ichTenkan, 1.2);
+        this._line(ic.kijun, start, end, y, ip.ich?.color || PAL.ichKijun, 1.2);
         this._line(ic.spanA, start, end, y, 'rgba(38,166,154,0.7)', 1);
         this._line(ic.spanB, start, end, y, 'rgba(239,83,80,0.7)', 1);
       }
@@ -511,14 +556,14 @@ window.AM = window.AM || {};
       /* last-price dashed line + axis pill */
       if (this.showLastLine) {
         const last = useTicks ? this.series.ticks[tickEnd - 1].p : bars[n - 1].c, ly = y(last);
-        ctx.strokeStyle = COL.last; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(plotW, ly); ctx.stroke(); ctx.setLineDash([]);
-        ctx.fillStyle = COL.last; ctx.fillRect(plotW, ly - 9, this.axisW, 18);
-        ctx.fillStyle = '#111'; ctx.font = 'bold 11px system-ui'; ctx.fillText(fmtP(last), plotW + 8, ly); ctx.font = '11px system-ui';
+        ctx.strokeStyle = PAL.last; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(0, ly); ctx.lineTo(plotW, ly); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = PAL.last; ctx.fillRect(plotW, ly - 9, this.axisW, 18);
+        ctx.fillStyle = PAL.lastText; ctx.font = 'bold 11px system-ui'; ctx.fillText(fmtP(last), plotW + 8, ly); ctx.font = '11px system-ui';
       }
 
       /* Pine overlay plots (price pane) */
       if (Array.isArray(this.series.pineOverlay)) {
-        for (const pl of this.series.pineOverlay) this._line(pl.data, start, end, y, pl.color || COL.drawing, pl.width || 1.4);
+        for (const pl of this.series.pineOverlay) this._line(pl.data, start, end, y, pl.color || PAL.drawing, pl.width || 1.4);
       }
 
       /* sub-panes (built-in indicator or non-overlay Pine scripts) */
@@ -534,24 +579,24 @@ window.AM = window.AM || {};
         }
         const ry = (v) => top + (mx2 - v) / (mx2 - mn2) * h;
         ctx.strokeStyle = GRID; ctx.strokeRect(0, top, plotW, h);
-        ctx.strokeStyle = 'rgba(255,255,255,0.18)'; ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = PAL.subGrid; ctx.setLineDash([3, 3]);
         for (const v of (sub.lines || [])) { ctx.beginPath(); ctx.moveTo(0, ry(v)); ctx.lineTo(plotW, ry(v)); ctx.stroke(); }
         ctx.setLineDash([]);
         ctx.fillStyle = TXT;
         for (const v of (sub.lines || [])) ctx.fillText(String(v), plotW + 8, ry(v));
-        ctx.fillStyle = sub.plots[0]?.color || COL.rsi; ctx.textAlign = 'left';
+        ctx.fillStyle = sub.plots[0]?.color || PAL.rsi; ctx.textAlign = 'left';
         ctx.fillText(sub.label || '', 8, top + 10);
         for (const pl of sub.plots) {
           if (pl.style && String(pl.style).includes('histogram')) {
             const base = (sub.scale === '0-100') ? ry(50) : ry(Math.max(mn2, Math.min(mx2, 0)));
-            ctx.fillStyle = pl.color || COL.drawing;
+            ctx.fillStyle = pl.color || PAL.drawing;
             for (let i = start; i < end; i++) {
               const v = pl.data?.[i]; if (!Number.isFinite(v)) continue;
               const x = this.xOf(i, start);
               ctx.fillRect(x - bodyW / 2, Math.min(base, ry(v)), bodyW, Math.max(1, Math.abs(ry(v) - base)));
             }
           } else {
-            this._line(pl.data, start, end, ry, pl.color || COL.drawing, pl.width || 1.4);
+            this._line(pl.data, start, end, ry, pl.color || PAL.drawing, pl.width || 1.4);
           }
         }
       }
@@ -560,15 +605,15 @@ window.AM = window.AM || {};
       if (!this.hideDrawings) {
         ctx.save(); ctx.beginPath(); ctx.rect(0, priceTop, plotW, priceH); ctx.clip();
         const P = (a) => this._anchorPx(a, start, y);
-        const seg = (A, B, color = COL.drawing, dash = null, w = 1.6) => {
+        const seg = (A, B, color = PAL.drawing, dash = null, w = 1.6) => {
           ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(dash || []);
           ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
         };
-         const handles = (pts) => { ctx.fillStyle = this._currentDrawColor || COL.drawing; for (const q of pts) ctx.fillRect(q.x - 3, q.y - 3, 6, 6); };
+         const handles = (pts) => { ctx.fillStyle = this._currentDrawColor || PAL.drawing; for (const q of pts) ctx.fillRect(q.x - 3, q.y - 3, 6, 6); };
         const priceTag = (pt, val) => {
           ctx.font = 'bold 10px system-ui';
           const txt = fmtP(val); const w = ctx.measureText(txt).width + 10;
-          ctx.fillStyle = '#2962ff';
+          ctx.fillStyle = PAL.line;
           const bx = Math.min(Math.max(2, pt.x - w / 2), plotW - w - 2);
           ctx.fillRect(bx, pt.y - 24, w, 14);
           ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(txt, bx + 5, pt.y - 13);
@@ -583,8 +628,8 @@ window.AM = window.AM || {};
            const [A, B, C] = pts;
            if (!A) return;
            ctx.globalAlpha = Math.max(0.2, Math.min(1, Number(d.opacity ?? 100) / 100));
-           this._currentDrawColor = d.color || COL.drawing;
-           const DC = d.color || COL.drawing;
+           this._currentDrawColor = d.color || PAL.drawing;
+           const DC = d.color || PAL.drawing;
           switch (d.kind) {
             case 'hline':
               ctx.setLineDash([6, 4]); seg({ x: 0, y: A.y }, { x: plotW, y: A.y }, DC, [6, 4]); ctx.setLineDash([]);
@@ -632,7 +677,7 @@ window.AM = window.AM || {};
               for (const lv of levels) {
                 const price = d.a.p + (d.b.p - d.a.p) * lv, yy = y(price);
                 seg({ x: x0, y: yy }, { x: plotW, y: yy }, lv === 0 || lv === 1 ? DC : 'rgba(79,195,247,0.55)', lv === 0.5 ? null : [5, 4], 1.2);
-                ctx.fillStyle = '#9aa4b2';
+                ctx.fillStyle = PAL.text;
                 ctx.fillText(`${(lv * 100).toFixed(1)}% ${fmtP(price)}`, Math.min(x1 + 6, plotW - 86), yy);
               }
               ctx.font = '11px system-ui';
@@ -666,8 +711,8 @@ window.AM = window.AM || {};
               ctx.fillStyle = 'rgba(38,166,154,0.20)'; ctx.fillRect(x0, Math.min(yE, yT), x1 - x0, Math.abs(yT - yE));
               ctx.fillStyle = 'rgba(239,83,80,0.20)'; ctx.fillRect(x0, Math.min(yE, yS), x1 - x0, Math.abs(yS - yE));
               seg({ x: x0, y: yE }, { x: x1, y: yE }, '#e6e9ee', [5, 4], 1.2);
-              seg({ x: x0, y: yS }, { x: x1, y: yS }, COL.down, null, 1.2);
-              seg({ x: x0, y: yT }, { x: x1, y: yT }, COL.up, null, 1.2);
+              seg({ x: x0, y: yS }, { x: x1, y: yS }, PAL.down, null, 1.2);
+              seg({ x: x0, y: yT }, { x: x1, y: yT }, PAL.up, null, 1.2);
               ctx.font = '10px system-ui'; ctx.textAlign = 'left';
               ctx.fillStyle = '#26a69a'; ctx.fillText(`Target ${fmtP(tp)} (+1.5R)`, x0 + 6, yT + (yT < yE ? 12 : -4));
               ctx.fillStyle = '#ef5350'; ctx.fillText(`Stop ${fmtP(stop)}`, x0 + 6, yS + (yS > yE ? -4 : 12));
@@ -716,15 +761,15 @@ window.AM = window.AM || {};
         ctx.restore();
         for (const pl of pills) {  // axis pills live OUTSIDE the clip
           if (pl.type === 'h') {
-            ctx.fillStyle = COL.drawing; ctx.fillRect(plotW, pl.y - 9, this.axisW, 18);
-            ctx.fillStyle = '#0b0e11'; ctx.font = 'bold 11px system-ui'; ctx.fillText(fmtP(pl.p), plotW + 8, pl.y); ctx.font = '11px system-ui';
+            ctx.fillStyle = PAL.drawing; ctx.fillRect(plotW, pl.y - 9, this.axisW, 18);
+            ctx.fillStyle = PAL.pillText; ctx.font = 'bold 11px system-ui'; ctx.fillText(fmtP(pl.p), plotW + 8, pl.y); ctx.font = '11px system-ui';
           } else {
             const d = new Date(pl.t * 1000);
             const label = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
             ctx.font = '10px system-ui';
             const w = ctx.measureText(label).width + 10;
-            ctx.fillStyle = COL.drawing; ctx.fillRect(pl.x - w / 2, priceTop, w, 16);
-            ctx.fillStyle = '#0b0e11'; ctx.textAlign = 'left'; ctx.fillText(label, pl.x - w / 2 + 5, priceTop + 8);
+            ctx.fillStyle = PAL.drawing; ctx.fillRect(pl.x - w / 2, priceTop, w, 16);
+            ctx.fillStyle = PAL.pillText; ctx.textAlign = 'left'; ctx.fillText(label, pl.x - w / 2 + 5, priceTop + 8);
             ctx.font = '11px system-ui';
           }
         }
@@ -738,7 +783,7 @@ window.AM = window.AM || {};
           const baseY = priceTop + priceH * 0.86, amp = priceH * 0.1;
           for (let i = start; i < end; i++) {
             const v = m.hist[i]; if (Number.isNaN(v)) continue;
-            ctx.fillStyle = v >= 0 ? COL.volUp : COL.volDn;
+            ctx.fillStyle = v >= 0 ? PAL.volUp : PAL.volDn;
             const x = this.xOf(i, start); ctx.fillRect(x - bodyW / 2, baseY - v / mm * amp, bodyW, Math.abs(v / mm * amp));
           }
         }
@@ -763,7 +808,7 @@ window.AM = window.AM || {};
       }
       // Clear separators for the price scale and time scale. These are drawn
       // at the actual axis boundaries rather than only around the canvas.
-      ctx.strokeStyle = light ? 'rgba(120,123,134,.34)' : 'rgba(180,186,198,.28)';
+      ctx.strokeStyle = PAL.axis;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(plotW + 0.5, 0); ctx.lineTo(plotW + 0.5, H);
@@ -773,14 +818,14 @@ window.AM = window.AM || {};
       /* crosshair */
       if (this.hover && this.hoverIdx >= start && this.hoverIdx < end) {
         const x = this.xOf(this.hoverIdx, start);
-        ctx.strokeStyle = 'rgba(255,255,255,0.35)'; ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = PAL.crosshair; ctx.setLineDash([4, 4]);
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H - TIME_H); ctx.stroke();
         if (this.hover.y < priceTop + priceH) { ctx.beginPath(); ctx.moveTo(0, this.hover.y); ctx.lineTo(plotW, this.hover.y); ctx.stroke(); }
         ctx.setLineDash([]);
         const p = this._priceAtY(this.hover.y);
         if (this.hover.y >= priceTop && this.hover.y <= priceTop + priceH) {
-          ctx.fillStyle = '#2a2e35'; ctx.fillRect(plotW, this.hover.y - 9, this.axisW, 18);
-          ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(fmtP(p), plotW + 8, this.hover.y);
+          ctx.fillStyle = PAL.hoverBg; ctx.fillRect(plotW, this.hover.y - 9, this.axisW, 18);
+          ctx.fillStyle = PAL.hoverText; ctx.textAlign = 'left'; ctx.fillText(fmtP(p), plotW + 8, this.hover.y);
         }
       }
       return performance.now() - t0;
@@ -1146,4 +1191,6 @@ window.AM = window.AM || {};
 
   AM.FastChart = FastChart;
   AM.fmtPrice = fmtP;
+  AM.chartThemes = CHART_THEMES;
+  AM.resolveChartTheme = resolveChartTheme;
 })(window.AM);

@@ -17,10 +17,16 @@
   function loadChartSize() { try { return JSON.parse(localStorage.getItem(LS.chartSize)) || {}; } catch { return {}; } }
   const savedSize = loadChartSize();
   function saveChartSize() { try { localStorage.setItem(LS.chartSize, JSON.stringify(savedSize)); } catch { /* ignore */ } }
+  const legacyChartTheme = savedSize.theme === 'light' ? 'daylight' : 'midnight';
+  const initialChartTheme = savedSize.chartTheme && AM.chartThemes?.[savedSize.chartTheme] ? savedSize.chartTheme : legacyChartTheme;
+  const initialAccent = /^#[0-9a-f]{6}$/i.test(savedSize.accent || '') ? savedSize.accent.toLowerCase() : '#2962ff';
 
   const state = {
     tf: CFG.defaultTimeframe,
     tz: savedSize.tz || 'Asia/Kolkata',
+    chartTheme: initialChartTheme,
+    uiTheme: savedSize.uiTheme === 'dark' ? 'dark' : 'light',
+    accent: initialAccent,
     enabled: {},
     engine: 'canvas',          // 'canvas' | 'tv'
     seq: 0,
@@ -70,10 +76,12 @@
     return mins >= 555 && mins < 930;   // 09:15–15:30 IST
   }
   function ohlcHtml(sym, tf, c, cmpVal, cmpSym) {
+    const pal = AM.resolveChartTheme ? AM.resolveChartTheme(state.chartTheme, state.accent) : null;
+    const upCol = pal?.up || '#26a69a', dnCol = pal?.down || '#ef5350', cmpCol = pal?.compare || '#ffd54f';
     const chg = ((c.c - c.o) / c.o * 100);
-    const col = c.c >= c.o ? '#26a69a' : '#ef5350';
+    const col = c.c >= c.o ? upCol : dnCol;
     let cmp = '';
-    if (cmpVal != null && Number.isFinite(cmpVal)) cmp = ` · <span style="color:#ffd54f">${cmpSym} ${cmpVal >= 0 ? '+' : ''}${cmpVal.toFixed(2)}%</span>`;
+    if (cmpVal != null && Number.isFinite(cmpVal)) cmp = ` · <span style="color:${cmpCol}">${cmpSym} ${cmpVal >= 0 ? '+' : ''}${cmpVal.toFixed(2)}%</span>`;
     return `<b>${sym}</b> ${tf} · ${fmtTime(c.t)} IST · ` +
       `O <span style="color:${col}">${AM.fmtPrice(c.o)}</span> H ${AM.fmtPrice(c.h)} L ${AM.fmtPrice(c.l)} C <span style="color:${col}">${AM.fmtPrice(c.c)}</span> · ` +
       `<span style="color:${col}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span> · Vol ${c.v.toLocaleString('en-IN')}${cmp}` + marketStatusTail(tf, c);
@@ -682,7 +690,8 @@
     p.chart.logScale = $('#log-scale')?.checked || false;
     if (savedSize.subFrac != null) p.chart.subFrac = savedSize.subFrac;
     if (savedSize.axisW) p.chart.axisW = savedSize.axisW;
-    if (savedSize.theme) p.chart.theme = savedSize.theme;
+    p.chart.theme = state.chartTheme;
+    p.chart.accent = state.accent;
     if (savedSize.showGrid === false) p.chart.showGrid = false;
     if (savedSize.showLastLine === false) p.chart.showLastLine = false;
     if (savedSize.showVolume === false) p.chart.showVolume = false;
@@ -2041,7 +2050,8 @@
   function applyDefaultTemplate() {
     document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = cb.dataset.ind === 'volume'; state.enabled[cb.dataset.ind] = cb.checked; });
     state.pineEnabled = false;
-    $('#set-dark').checked = true; $('#set-grid').checked = true; $('#set-lastline').checked = true;
+    state.chartTheme = 'midnight';
+    $('#set-grid').checked = true; $('#set-lastline').checked = true;
     $('#set-volume').checked = true; $('#set-legend').checked = true; $('#set-autoscale').checked = true;
     const r = document.querySelector('input[name="scalemode"][value="regular"]'); if (r) r.checked = true;
     $('#set-tz').value = 'Asia/Kolkata';
@@ -2246,7 +2256,10 @@
     document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = !!lay.enabled?.[cb.dataset.ind]; state.enabled[cb.dataset.ind] = cb.checked; });
     state.pineEnabled = lay.pineEnabled !== false;
     const st = lay.settings || {};
-    if (st.theme) savedSize.theme = st.theme;
+    if (st.chartTheme && AM.chartThemes?.[st.chartTheme]) state.chartTheme = st.chartTheme;
+    else if (st.theme) state.chartTheme = st.theme === 'light' ? 'daylight' : 'midnight';
+    if (st.uiTheme === 'light' || st.uiTheme === 'dark') state.uiTheme = st.uiTheme;
+    if (/^#[0-9a-f]{6}$/i.test(st.accent || '')) state.accent = st.accent.toLowerCase();
     if (st.scaleMode) savedSize.scaleMode = st.scaleMode;
     if ('showGrid' in st) savedSize.showGrid = st.showGrid;
     if ('showVolume' in st) savedSize.showVolume = st.showVolume;
@@ -2254,7 +2267,6 @@
     if ('showLegend' in st) savedSize.showLegend = st.showLegend;
     if ('autoScale' in st) savedSize.autoScale = st.autoScale;
     if (st.tz) savedSize.tz = st.tz;
-    $('#set-dark').checked = savedSize.theme !== 'light';
     $('#set-grid').checked = savedSize.showGrid !== false;
     $('#set-lastline').checked = savedSize.showLastLine !== false;
     $('#set-volume').checked = savedSize.showVolume !== false;
@@ -2289,7 +2301,9 @@
       pineEnabled: state.pineEnabled,
       chartType: activePane()?.chart.type || 'candles',
       settings: {
-        theme: savedSize.theme, scaleMode: savedSize.scaleMode, showGrid: savedSize.showGrid,
+        theme: AM.resolveChartTheme(state.chartTheme, state.accent).light ? 'light' : 'dark',
+        chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent,
+        scaleMode: savedSize.scaleMode, showGrid: savedSize.showGrid,
         showVolume: savedSize.showVolume, showLastLine: savedSize.showLastLine,
         showLegend: savedSize.showLegend, autoScale: savedSize.autoScale, tz: savedSize.tz,
       },
@@ -2307,13 +2321,79 @@
     const inp = $('#alert-price'); inp.focus(); inp.select();
     showToast('Enter a price, then Add alert — symbol: ' + (activePane()?.symbol || '—'));
   });
+  const ACCENT_DEFAULT = '#2962ff';
+  function hexToRgb(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+    const n = m ? parseInt(m[1], 16) : 0x2962ff;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function rgbToHex(r, g, b) {
+    return '#' + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0')).join('');
+  }
+  function shadeHex(hex, factor) {
+    const [r, g, b] = hexToRgb(hex);
+    return rgbToHex(r * (1 + factor), g * (1 + factor), b * (1 + factor));
+  }
+  function normalizeAccent(hex) { return /^#[0-9a-f]{6}$/i.test(String(hex || '')) ? String(hex).toLowerCase() : ACCENT_DEFAULT; }
+  function buildThemeGrid() {
+    const host = $('#theme-grid'); if (!host) return;
+    host.innerHTML = '';
+    for (const [key, t] of Object.entries(AM.chartThemes || {})) {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'theme-swatch'; btn.dataset.chartTheme = key;
+      btn.setAttribute('role', 'radio'); btn.title = `${t.label} chart theme`;
+      const prev = document.createElement('span'); prev.className = 'ts-preview';
+      prev.style.setProperty('--p-bg', t.bg); prev.style.setProperty('--p-grid', t.grid);
+      prev.style.setProperty('--p-up', t.up); prev.style.setProperty('--p-down', t.down);
+      prev.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+      const name = document.createElement('span'); name.className = 'ts-name'; name.textContent = t.label;
+      btn.append(prev, name); host.appendChild(btn);
+    }
+  }
+  function syncThemeControls() {
+    document.querySelectorAll('#theme-grid [data-chart-theme]').forEach((b) => {
+      const on = b.dataset.chartTheme === state.chartTheme;
+      b.classList.toggle('on', on); b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('#ui-theme-seg [data-ui-theme]').forEach((b) => {
+      const on = b.dataset.uiTheme === state.uiTheme;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('#accent-swatches [data-accent]').forEach((b) => {
+      const on = b.dataset.accent.toLowerCase() === state.accent;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    const custom = $('#accent-custom'); if (custom && custom.value.toLowerCase() !== state.accent) custom.value = state.accent;
+  }
+  function applyThemeToChrome() {
+    state.accent = normalizeAccent(state.accent);
+    const pal = AM.resolveChartTheme(state.chartTheme, state.accent);
+    state.chartTheme = pal.name;
+    const root = document.documentElement.style;
+    const rgb = hexToRgb(state.accent);
+    root.setProperty('--accent', state.accent);
+    root.setProperty('--accent-hover', shadeHex(state.accent, -0.14));
+    root.setProperty('--accent-soft', `rgba(${rgb.join(', ')}, 0.15)`);
+    root.setProperty('--accent-rgb', rgb.join(', '));
+    root.setProperty('--chart-bg', pal.bg);
+    root.setProperty('--pane-gap-bg', pal.gap || pal.bg);
+    document.body.classList.toggle('ui-dark', state.uiTheme === 'dark');
+    document.body.dataset.uiTheme = state.uiTheme;
+    document.body.dataset.chartTheme = pal.name;
+    const wrap = $('#chart-wrap');
+    if (wrap) { wrap.classList.toggle('light-theme', !!pal.light); wrap.dataset.chartTheme = pal.name; }
+    syncThemeControls();
+  }
   function applyChartSettings() {
-    const dark = $('#set-dark').checked;
+    state.accent = normalizeAccent(state.accent);
+    const pal = AM.resolveChartTheme(state.chartTheme, state.accent);
+    state.chartTheme = pal.name;
     const scaleMode = document.querySelector('input[name="scalemode"]:checked')?.value || 'regular';
     const autoScale = $('#set-autoscale').checked;
     state.tz = $('#set-tz').value;
     for (const p of panes) {
-      p.chart.theme = dark ? 'dark' : 'light';
+      p.chart.theme = state.chartTheme;
+      p.chart.accent = state.accent;
       p.chart.showGrid = $('#set-grid').checked;
       p.chart.showLastLine = $('#set-lastline').checked;
       p.chart.showVolume = $('#set-volume').checked;
@@ -2323,19 +2403,41 @@
       if (autoScale) p.chart.manualScale = null;
       p.chart.dirty = true;
     }
-    $('#chart-wrap').classList.toggle('light-theme', !dark);
+    applyThemeToChrome();
     $('#log-scale').checked = scaleMode === 'log';
     $('#ohlc-legend').style.display = $('#set-legend').checked ? '' : 'none';
     Object.assign(savedSize, {
-      theme: dark ? 'dark' : 'light', showGrid: $('#set-grid').checked, showLastLine: $('#set-lastline').checked,
+      theme: pal.light ? 'light' : 'dark', chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent,
+      showGrid: $('#set-grid').checked, showLastLine: $('#set-lastline').checked,
       showVolume: $('#set-volume').checked, showLegend: $('#set-legend').checked, autoScale,
       scaleMode, tz: state.tz,
     });
     saveChartSize();
+    const ap = activePane();
+    if (ap) { const eff = effCandlesFor(ap); if (eff.length) paintLegend(eff[eff.length - 1]); }
   }
-  ['#set-dark', '#set-grid', '#set-lastline', '#set-volume', '#set-legend', '#set-autoscale', '#set-tz'].forEach((s) => $(s).addEventListener('change', applyChartSettings));
+  ['#set-grid', '#set-lastline', '#set-volume', '#set-legend', '#set-autoscale', '#set-tz'].forEach((s) => $(s).addEventListener('change', applyChartSettings));
   document.querySelectorAll('input[name="scalemode"]').forEach((r) => r.addEventListener('change', applyChartSettings));
-  if (savedSize.theme === 'light') $('#set-dark').checked = false;
+  $('#theme-grid')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-chart-theme]'); if (!btn) return;
+    state.chartTheme = btn.dataset.chartTheme; applyChartSettings();
+  });
+  $('#ui-theme-seg')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ui-theme]'); if (!btn) return;
+    state.uiTheme = btn.dataset.uiTheme === 'dark' ? 'dark' : 'light'; applyChartSettings();
+  });
+  $('#accent-swatches')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-accent]'); if (!btn) return;
+    state.accent = btn.dataset.accent.toLowerCase(); applyChartSettings();
+  });
+  $('#accent-custom')?.addEventListener('input', (e) => {
+    if (!/^#[0-9a-f]{6}$/i.test(e.target.value)) return;
+    state.accent = e.target.value.toLowerCase(); applyChartSettings();
+  });
+  $('#theme-reset')?.addEventListener('click', () => {
+    state.chartTheme = 'midnight'; state.uiTheme = 'light'; state.accent = ACCENT_DEFAULT;
+    applyChartSettings(); showToast('Theme reset to defaults');
+  });
   if (savedSize.showGrid === false) $('#set-grid').checked = false;
   if (savedSize.showLastLine === false) $('#set-lastline').checked = false;
   if (savedSize.showVolume === false) $('#set-volume').checked = false;
@@ -2367,9 +2469,20 @@
     portfolio: () => portfolio,
     pfCompute,
     calendar: () => calendarData,
+    theme: () => ({ chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent }),
+    chartThemes: () => AM.chartThemes,
+    setTheme: (opts = {}) => {
+      if (opts.chartTheme && AM.chartThemes?.[opts.chartTheme]) state.chartTheme = opts.chartTheme;
+      if (opts.uiTheme === 'light' || opts.uiTheme === 'dark') state.uiTheme = opts.uiTheme;
+      if (/^#[0-9a-f]{6}$/i.test(opts.accent || '')) state.accent = opts.accent.toLowerCase();
+      applyChartSettings();
+      return { chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent };
+    },
     clearCache: () => AM.clearCache(),
   };
 
+  buildThemeGrid();
+  applyThemeToChrome();
   renderAlerts();
   syncRailToggles();
   setLayout(1);
