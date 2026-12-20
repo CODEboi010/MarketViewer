@@ -6,7 +6,7 @@
  *  bump a per-pane `version`; indicators recompute on version change; pixels
  *  redraw on one rAF loop when dirty. Layouts: 1 / 2-up / 4-grid panes, each
  *  pane is its own FastChart + symbol; click a pane to make it active —
- *  symbol box, watchlist, drawings, replay, compare and alerts target it.
+ *  symbol box, watchlist, drawings, replay and alerts target it.
  *  Engine toggle swaps all panes for TradingView's official widget.
  * ============================================================================
  */
@@ -27,13 +27,13 @@
     chartTheme: initialChartTheme,
     uiTheme: savedSize.uiTheme === 'dark' ? 'dark' : 'light',
     accent: initialAccent,
+    customColors: { ...(savedSize.customColors || {}) },   // { bg, grid, text, up, down } hex overrides
     enabled: {},
     engine: 'canvas',          // 'canvas' | 'tv'
     seq: 0,
     activeIdx: 0,
     replay: { on: false, playing: false, idx: 0, timer: null, speed: 1 },
     ticks: {},               // sym -> [{t,p}] live number stream (tick chart + LTP box)
-    compare: { on: false, sym: '', candles: [] },
     quote: null,               // {provider, at}
     lastSeries: {},            // active pane's last computed series
     pineScripts: [],           // [{id,title,code}] — saved Pine scripts (localStorage)
@@ -75,16 +75,14 @@
     const mins = d.getHours() * 60 + d.getMinutes();
     return mins >= 555 && mins < 930;   // 09:15–15:30 IST
   }
-  function ohlcHtml(sym, tf, c, cmpVal, cmpSym) {
-    const pal = AM.resolveChartTheme ? AM.resolveChartTheme(state.chartTheme, state.accent) : null;
-    const upCol = pal?.up || '#26a69a', dnCol = pal?.down || '#ef5350', cmpCol = pal?.compare || '#ffd54f';
+  function ohlcHtml(sym, tf, c) {
+    const pal = AM.resolveChartTheme ? AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors) : null;
+    const upCol = pal?.up || '#26a69a', dnCol = pal?.down || '#ef5350';
     const chg = ((c.c - c.o) / c.o * 100);
     const col = c.c >= c.o ? upCol : dnCol;
-    let cmp = '';
-    if (cmpVal != null && Number.isFinite(cmpVal)) cmp = ` · <span style="color:${cmpCol}">${cmpSym} ${cmpVal >= 0 ? '+' : ''}${cmpVal.toFixed(2)}%</span>`;
     return `<b>${sym}</b> ${tf} · ${fmtTime(c.t)} IST · ` +
       `O <span style="color:${col}">${AM.fmtPrice(c.o)}</span> H ${AM.fmtPrice(c.h)} L ${AM.fmtPrice(c.l)} C <span style="color:${col}">${AM.fmtPrice(c.c)}</span> · ` +
-      `<span style="color:${col}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span> · Vol ${c.v.toLocaleString('en-IN')}${cmp}` + marketStatusTail(tf, c);
+      `<span style="color:${col}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span> · Vol ${c.v.toLocaleString('en-IN')}` + marketStatusTail(tf, c);
   }
   function marketStatusTail(tf, c) {
     const info = activePane()?.info;
@@ -102,8 +100,7 @@
   function paintLegend(c, idx) {
     const p = activePane(); if (!p) return;
     if (!c) { legend.textContent = p.symbol + ' · ' + p.tf; return; }
-    const cmp = (state.compare.on && idx != null && Array.isArray(state.lastSeries.compare)) ? state.lastSeries.compare[idx] : null;
-    legend.innerHTML = ohlcHtml(p.symbol, p.tf, c, cmp, state.compare.sym);
+    legend.innerHTML = ohlcHtml(p.symbol, p.tf, c);
   }
   function paintPaneLegend(p, c) {
     if (!p?.legendEl) return;
@@ -295,9 +292,7 @@
   }
   function renderAlerts() {
     const box = $('#alerts-box'), list = $('#alerts-list'), history = $('#alerts-history');
-    box.hidden = !alerts.length && !alertHistory.length;
-    const alertResize = document.querySelector('[data-side-resize="alerts"]');
-    if (alertResize) alertResize.hidden = box.hidden;
+    if (!box || !list || !history) return;
     $('#alerts-count').textContent = alerts.length ? `(${alerts.length})` : '';
     list.innerHTML = '';
     for (const a of alerts) {
@@ -538,18 +533,6 @@
           series.panes.push({ label: hit.title || sc.title, lines: [], scale: pineScale(hit.series), plots: hit.series.map((s) => ({ data: s.values, color: s.color || '#4fc3f7', style: s.style, width: s.width })) });
         }
       }
-      if (state.compare.on && state.compare.candles.length && eff.length) {
-        const cmap = new Map(state.compare.candles.map((c) => [c.t, c.c]));
-        let baseM = null, baseC = null;
-        const rel = new Array(eff.length).fill(NaN);
-        for (let i = 0; i < eff.length; i++) {
-          const cc = cmap.get(eff[i].t);
-          if (cc == null) continue;
-          if (baseM == null) { baseM = eff[i].c; baseC = cc; }
-          rel[i] = (cc / baseC) / (eff[i].c / baseM) * 100 - 100;
-        }
-        series.compare = rel;
-      }
       series.ticks = state.ticks[p.symbol] || [];
       state.lastSeries = series;
       renderIndLegend();
@@ -694,6 +677,7 @@
     if (savedSize.axisW) p.chart.axisW = savedSize.axisW;
     p.chart.theme = state.chartTheme;
     p.chart.accent = state.accent;
+    p.chart.customColors = state.customColors;
     if (savedSize.showGrid === false) p.chart.showGrid = false;
     if (savedSize.showLastLine === false) p.chart.showLastLine = false;
     if (savedSize.showVolume === false) p.chart.showVolume = false;
@@ -808,7 +792,6 @@
         if (state.toolsPanelMode) renderToolsPanel();
         $('#symbol-input').value = p.symbol;
         document.title = `${p.symbol} ${p.tf} · MarketViewer`;
-        if (state.compare.on) loadCompare();
       } else recomputePane(p);
       if (isActive) { const err = $('#data-error'); if (err) err.hidden = true; }
       paintPaneLegend(p, p.candles[p.candles.length - 1]);
@@ -847,17 +830,6 @@
       return;
     }
     return loadPane(p, symbol, tf);
-  }
-
-  /* ---------------- compare ---------------- */
-  async function loadCompare() {
-    const sym = state.compare.sym; if (!sym) return;
-    try {
-      const r = await AM.getCandles(sym, state.tf);
-      if (state.compare.sym !== sym) return;
-      state.compare.candles = r.candles;
-      const p = activePane(); if (p) { p.version++; recomputePane(p); }
-    } catch { /* decorative */ }
   }
 
   /* ---------------- replay ---------------- */
@@ -1651,7 +1623,7 @@
   /* ---------------- mobile layout: watchlist drawer + panel dismissal (Feature 11) ---------------- */
   const mobileMQ = window.matchMedia('(max-width: 820px), (max-height: 500px)');
   const isMobileLayout = () => mobileMQ.matches;
-  const topPanelSelectors = ['#ind-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel'];
+  const topPanelSelectors = ['#ind-panel', '#news-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel'];
   function closeTopPanels(except) {
     for (const sel of topPanelSelectors) {
       if (sel === except) continue;
@@ -1799,6 +1771,7 @@
         const height = parseFloat(getComputedStyle(layoutEl).getPropertyValue(cssName)) || startH;
         savedSize[sideSectionKeys[name]] = height;
         saveChartSize();
+        if (name === 'detail') syncDetailSizeControl(height);
         handle.classList.remove('dragging');
         handle.removeEventListener('pointermove', move);
         handle.removeEventListener('pointerup', up);
@@ -1807,6 +1780,24 @@
       handle.addEventListener('pointerup', up);
     });
   });
+  /* stock-info height control (settings) mirrors the drag handle */
+  function syncDetailSizeControl(h) {
+    const v = Math.round(h);
+    const sl = $('#side-detail-size'); if (sl) sl.value = String(v);
+    const lbl = $('#side-detail-size-val'); if (lbl) lbl.textContent = v + ' px';
+  }
+  {
+    const slider = $('#side-detail-size');
+    const cur = Number(savedSize.sideDetailH) || sideSectionDefaults.detail;
+    syncDetailSizeControl(cur);
+    slider?.addEventListener('input', (e) => {
+      const v = Math.max(90, Math.min(360, Number(e.target.value) || sideSectionDefaults.detail));
+      layoutEl.style.setProperty('--side-detail-h', v + 'px');
+      syncDetailSizeControl(v);
+      savedSize.sideDetailH = v; saveChartSize();
+      for (const p of panes) { p.chart.resize(); p.chart.dirty = true; }
+    });
+  }
   document.querySelectorAll('[data-ind]').forEach((cb) => cb.addEventListener('change', () => {
     if (cb.dataset.ind === 'volume') {
       $('#set-volume').checked = cb.checked;
@@ -1922,35 +1913,10 @@
   });
 
   $('#chart-type').addEventListener('change', (e) => { panes.forEach((p) => { p.chart.type = e.target.value; p.chart.dirty = true; }); });
-  $('#reset-view')?.addEventListener('click', () => {
-    for (const p of panes) {
-      p.chart.offset = 0;
-      p.chart.manualScale = null;
-      p.chart.spacing = ['4H', '1W', '1M'].includes(p.tf)
-        ? Math.max(4, Math.min(18, p.chart.plotW() / Math.max(1, p.candles.length) * 0.86))
-        : 9;
-      p.chart.dirty = true;
-    }
-    savedSize.autoScale = true;
-    $('#set-autoscale').checked = true;
-    saveChartSize();
-  });
   $('#log-scale').addEventListener('change', (e) => {
     const radio = document.querySelector(`input[name="scalemode"][value="${e.target.checked ? 'log' : 'regular'}"]`);
     if (radio) { radio.checked = true; }
     applyChartSettings();
-  });
-
-  $('#compare-input').addEventListener('change', (e) => {
-    state.compare.sym = (AM.parseSymbols(e.target.value)[0] || '').toUpperCase();
-    if (state.compare.on) loadCompare();
-    const p = activePane(); if (p) { p.version++; recomputePane(p); }
-  });
-  $('#compare-on').addEventListener('change', (e) => {
-    state.compare.on = e.target.checked;
-    if (state.compare.on && !state.compare.sym) state.compare.sym = 'NIFTY';
-    if (state.compare.on) loadCompare();
-    const p = activePane(); if (p) { p.version++; recomputePane(p); }
   });
 
   function syncAlertCondUI() {
@@ -1995,6 +1961,11 @@
     renderAlerts();
   }));
   $('#alert-notify-enable')?.addEventListener('click', requestAlertNotifications);
+  $('#alerts-clear-all')?.addEventListener('click', () => {
+    if (!alerts.length) { showToast('No active alerts to clear'); return; }
+    if (!confirm(`Clear all ${alerts.length} active alert${alerts.length === 1 ? '' : 's'}?`)) return;
+    alerts = []; saveAlerts(alerts); renderAlerts(); showToast('All active alerts cleared');
+  });
   $('#alerts-history-clear')?.addEventListener('click', () => {
     alertHistory = [];
     saveAlertHistory(alertHistory);
@@ -2199,7 +2170,7 @@
     const panel = $('#export-panel'); if (!panel) return;
     panel.hidden = open == null ? !panel.hidden : !open;
     if (!panel.hidden) {
-      $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#templates-panel').hidden = true;
+      closeTopPanels('#export-panel');
       renderExportPanel();
     }
   }
@@ -2263,7 +2234,7 @@
       { label: `Remove ${chart.drawings.length} drawing${chart.drawings.length === 1 ? '' : 's'}`, disabled: !chart.drawings.length, fn: () => { chart.setDrawings([]); applyDrawings(pane.symbol, [], pane); } },
       { label: `Remove ${enabledCount} indicator${enabledCount === 1 ? '' : 's'}`, disabled: !enabledCount, fn: removeAllIndicators },
       { sep: true },
-      { label: 'Settings…', fn: () => { $('#settings-panel').hidden = false; $('#ind-panel').hidden = true; $('#templates-panel').hidden = true; $('#export-panel').hidden = true; } },
+      { label: 'Settings…', fn: () => { closeTopPanels('#settings-panel'); $('#settings-panel').hidden = false; } },
     ];
     menu.innerHTML = '';
     for (const it of items) {
@@ -2363,7 +2334,7 @@
     const panel = $('#templates-panel'); if (!panel) return;
     panel.hidden = open == null ? !panel.hidden : !open;
     if (!panel.hidden) {
-      $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#export-panel').hidden = true;
+      closeTopPanels('#templates-panel');
       renderTemplatesList();
     }
   }
@@ -2670,7 +2641,7 @@
   $('#layouts-btn').addEventListener('click', () => {
     const panel = $('#layouts-panel');
     panel.hidden = !panel.hidden;
-    $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#templates-panel').hidden = true; $('#export-panel').hidden = true;
+    closeTopPanels('#layouts-panel');
     if (!panel.hidden) { renderLayoutsList(); if (!isMobileLayout()) $('#layout-name').focus(); }
   });
   $('#layout-save').addEventListener('click', () => {
@@ -2699,11 +2670,15 @@
   });
 
   /* ---- topbar panels, chart settings, ranges, clock ---- */
-  $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; $('#settings-panel').hidden = true; $('#templates-panel').hidden = true; $('#export-panel').hidden = true; });
-  $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; $('#ind-panel').hidden = true; $('#templates-panel').hidden = true; $('#export-panel').hidden = true; });
+  $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; closeTopPanels('#ind-panel'); });
+  $('#news-top').addEventListener('click', () => { $('#news-panel').hidden = !$('#news-panel').hidden; closeTopPanels('#news-panel'); });
+  $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; closeTopPanels('#settings-panel'); });
   $('#alert-top').addEventListener('click', () => {
-    const inp = $('#alert-price'); inp.focus(); inp.select();
-    showToast('Enter a price, then Add alert — symbol: ' + (activePane()?.symbol || '—'));
+    $('#settings-panel').hidden = false; closeTopPanels('#settings-panel');
+    const sec = $('#alert-cond')?.closest('.set-section');
+    if (sec) sec.scrollIntoView({ block: 'nearest' });
+    if (!isMobileLayout()) { const inp = $('#alert-price'); inp.focus(); inp.select(); }
+    showToast('Alerts for ' + (activePane()?.symbol || '—') + ': add, remove, history');
   });
   const ACCENT_DEFAULT = '#2962ff';
   function hexToRgb(hex) {
@@ -2751,7 +2726,7 @@
   }
   function applyThemeToChrome() {
     state.accent = normalizeAccent(state.accent);
-    const pal = AM.resolveChartTheme(state.chartTheme, state.accent);
+    const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
     state.chartTheme = pal.name;
     const root = document.documentElement.style;
     const rgb = hexToRgb(state.accent);
@@ -2770,7 +2745,7 @@
   }
   function applyChartSettings() {
     state.accent = normalizeAccent(state.accent);
-    const pal = AM.resolveChartTheme(state.chartTheme, state.accent);
+    const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
     state.chartTheme = pal.name;
     const scaleMode = document.querySelector('input[name="scalemode"]:checked')?.value || 'regular';
     const autoScale = $('#set-autoscale').checked;
@@ -2778,6 +2753,7 @@
     for (const p of panes) {
       p.chart.theme = state.chartTheme;
       p.chart.accent = state.accent;
+      p.chart.customColors = state.customColors;
       p.chart.showGrid = $('#set-grid').checked;
       p.chart.showLastLine = $('#set-lastline').checked;
       p.chart.showVolume = $('#set-volume').checked;
@@ -2792,11 +2768,13 @@
     $('#ohlc-legend').style.display = $('#set-legend').checked ? '' : 'none';
     Object.assign(savedSize, {
       theme: pal.light ? 'light' : 'dark', chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent,
+      customColors: { ...state.customColors },
       showGrid: $('#set-grid').checked, showLastLine: $('#set-lastline').checked,
       showVolume: $('#set-volume').checked, showLegend: $('#set-legend').checked, autoScale,
       scaleMode, tz: state.tz,
     });
     saveChartSize();
+    syncCustomColorInputs();
     const ap = activePane();
     if (ap) { const eff = effCandlesFor(ap); if (eff.length) paintLegend(eff[eff.length - 1]); }
   }
@@ -2822,6 +2800,33 @@
     state.chartTheme = 'midnight'; state.uiTheme = 'light'; state.accent = ACCENT_DEFAULT;
     applyChartSettings(); showToast('Theme reset to defaults');
   });
+
+  /* custom chart colors: hex overrides on top of the selected theme */
+  const CC_KEYS = ['bg', 'grid', 'text', 'up', 'down'];
+  function colorToHex6(v, fallback) {
+    const s = String(v || '').trim();
+    if (/^#[0-9a-f]{6}$/i.test(s)) return s.toLowerCase();
+    if (/^#[0-9a-f]{3}$/i.test(s)) return ('#' + s.slice(1).split('').map((c) => c + c).join('')).toLowerCase();
+    const m = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s);
+    if (m) return rgbToHex(+m[1], +m[2], +m[3]);
+    return fallback;
+  }
+  function syncCustomColorInputs() {
+    const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
+    for (const k of CC_KEYS) {
+      const inp = $('#cc-' + k); if (!inp) continue;
+      inp.value = colorToHex6(state.customColors[k] || pal[k], '#000000');
+      inp.closest('.cc-item')?.classList.toggle('on', !!state.customColors[k]);
+    }
+  }
+  for (const k of CC_KEYS) {
+    $('#cc-' + k)?.addEventListener('input', (e) => {
+      if (!/^#[0-9a-f]{6}$/i.test(e.target.value)) return;
+      state.customColors[k] = e.target.value.toLowerCase();
+      applyChartSettings();
+    });
+  }
+  $('#cc-reset')?.addEventListener('click', () => { state.customColors = {}; applyChartSettings(); showToast('Custom colors reset'); });
   if (savedSize.showGrid === false) $('#set-grid').checked = false;
   if (savedSize.showLastLine === false) $('#set-lastline').checked = false;
   if (savedSize.showVolume === false) $('#set-volume').checked = false;
@@ -2853,7 +2858,7 @@
     portfolio: () => portfolio,
     pfCompute,
     calendar: () => calendarData,
-    theme: () => ({ chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent }),
+    theme: () => ({ chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent, customColors: { ...state.customColors } }),
     chartThemes: () => AM.chartThemes,
     templates: () => ({ builtin: BUILTIN_TEMPLATES.map((t) => ({ ...t })), custom: loadCustomTemplates() }),
     applyTemplate: (idOrName) => applyChartTemplate(idOrName),
@@ -2867,14 +2872,16 @@
       if (opts.chartTheme && AM.chartThemes?.[opts.chartTheme]) state.chartTheme = opts.chartTheme;
       if (opts.uiTheme === 'light' || opts.uiTheme === 'dark') state.uiTheme = opts.uiTheme;
       if (/^#[0-9a-f]{6}$/i.test(opts.accent || '')) state.accent = opts.accent.toLowerCase();
+      if (opts.customColors && typeof opts.customColors === 'object') state.customColors = { ...opts.customColors };
       applyChartSettings();
-      return { chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent };
+      return { chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent, customColors: { ...state.customColors } };
     },
     clearCache: () => AM.clearCache(),
   };
 
   buildThemeGrid();
   applyThemeToChrome();
+  syncCustomColorInputs();
   renderTemplatesList();
   renderAlerts();
   syncRailToggles();

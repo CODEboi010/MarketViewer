@@ -71,7 +71,29 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 /* dropdown panels (indicators / settings) */
 .ind-panel { position: absolute; top: calc(100% + 4px); left: 330px; z-index: 80; width: 250px; background: #fff; border: 1px solid #d1d4dc; border-radius: 8px; box-shadow: 0 12px 40px rgba(19,23,34,.18); padding: 10px 12px; display: flex; flex-direction: column; gap: 5px; }
 .ind-panel[hidden] { display: none; }
-.ind-panel.settings-panel { left: auto; right: 110px; width: min(520px, calc(100vw - 30px)); min-height: 300px; max-height: min(78vh, 620px); overflow-y: auto; border-radius: 10px; padding: 14px; }
+.ind-panel.settings-panel { left: auto; right: 8px; width: min(780px, calc(100vw - 16px)); min-height: 300px; max-height: min(88vh, 820px); overflow-y: auto; border-radius: 10px; padding: 14px 16px; }
+.set-section { display: flex; flex-direction: column; gap: 5px; padding: 10px 0 6px; border-top: 1px solid #e0e3eb; }
+.set-section:first-of-type { border-top: none; padding-top: 4px; }
+.set-cat { font-weight: 800; font-size: 15px; letter-spacing: .2px; margin-bottom: 2px; }
+.set-cat .hint { font-weight: 500; }
+.set-row { display: flex; align-items: center; gap: 8px; }
+.set-row select { flex: 1; min-width: 0; }
+.set-row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
+.cc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 5px 10px; }
+.cc-item { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; padding: 4px 6px; border: 1px solid #e0e3eb; border-radius: 6px; background: #fbfcfe; cursor: pointer; }
+.cc-item input[type="color"] { width: 34px; height: 24px; padding: 1px; border: 1px solid #d1d4dc; border-radius: 4px; background: #fff; }
+.cc-item.on { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .25); }
+.cc-reset { margin-left: 0; align-self: flex-start; }
+.alert-add-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.alert-add-row select { flex: 1 1 150px; min-width: 0; }
+.alert-add-row button { border: 1px solid #d1d4dc; background: #fff; padding: 6px 11px; font-size: 13px; }
+.settings-panel .alerts-box { height: auto; border-top: none; padding: 0; overflow: visible; }
+.alert-actions { display: flex; gap: 6px; }
+.settings-panel .alerts-history-clear { align-self: auto; }
+.settings-panel #alerts-list, .settings-panel #alerts-history { max-height: 200px; overflow-y: auto; }
+.settings-panel textarea { width: 100%; resize: vertical; }
+.ind-panel.news-panel { left: 330px; width: 350px; max-height: min(72vh, 540px); }
+.news-panel .news-list { max-height: 340px; }
 .ind-panel.layouts-panel { left: auto; right: 300px; width: 290px; }
 .ind-panel.templates-panel { left: auto; right: 190px; width: 360px; max-height: min(78vh, 640px); overflow-y: auto; }
 .templates-list { display: flex; flex-direction: column; gap: 5px; }
@@ -507,6 +529,12 @@ body.ui-dark .exp-section { background: var(--ui-surface); border-color: var(--u
 body.ui-dark .exp-sub { color: var(--ui-muted); }
 body.ui-dark .exp-actions button { background: var(--ui-bg); border-color: var(--ui-border-strong); color: var(--ui-text); }
 body.ui-dark .exp-actions button:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
+body.ui-dark .set-section { border-color: var(--ui-border); }
+body.ui-dark .cc-item { background: var(--ui-surface); border-color: var(--ui-border); color: var(--ui-text); }
+body.ui-dark .cc-item input[type="color"] { background: var(--ui-bg); border-color: var(--ui-border-strong); }
+body.ui-dark .cc-item.on { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(var(--accent-rgb), .3); }
+body.ui-dark .alert-add-row button { background: var(--ui-bg); border-color: var(--ui-border-strong); color: var(--ui-text); }
+body.ui-dark .alert-add-row button:hover { background: var(--ui-hover); }
 body.ui-dark .brand, body.ui-dark .tf-group button, body.ui-dark .tb-group button, body.ui-dark .tb-label, body.ui-dark .toolbar,
 body.ui-dark .wl-row, body.ui-dark .wl-detail-name, body.ui-dark .wl-detail-price, body.ui-dark .side-title select,
 body.ui-dark .news-item, body.ui-dark .modal-card, body.ui-dark .fund-summary, body.ui-dark .fund-profile, body.ui-dark .cal-toolbar,
@@ -624,7 +652,7 @@ body.ui-dark .search-popup-title, body.ui-dark .search-filters { border-color: v
   .tb-strip #wl-drawer-btn.on { background: var(--accent); color: #fff; }
 
   /* topbar dropdown panels become bottom sheets */
-  .ind-panel, .ind-panel.settings-panel, .ind-panel.layouts-panel, .ind-panel.templates-panel, .ind-panel.export-panel {
+  .ind-panel, .ind-panel.settings-panel, .ind-panel.layouts-panel, .ind-panel.templates-panel, .ind-panel.export-panel, .ind-panel.news-panel {
     position: fixed; left: 8px; right: 8px; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); width: auto;
     min-height: 0; max-height: 64vh; max-height: 64dvh; overflow-y: auto; overscroll-behavior: contain; z-index: 170;
     padding: 10px 14px 14px; border-radius: 14px; box-shadow: 0 -12px 44px rgba(19,23,34,.34);
@@ -694,7 +722,7 @@ body.ui-dark .search-popup-title, body.ui-dark .search-filters { border-color: v
   .topbar > #ltp-box { padding: 4px 6px; font-size: 11.5px; }
   #tf-group button { padding: 6px 9px; font-size: 12.5px; }
   .tb-strip button { padding: 6px 8px; font-size: 12.5px; }
-  .ind-panel, .ind-panel.settings-panel, .ind-panel.layouts-panel, .ind-panel.templates-panel, .ind-panel.export-panel { left: 0; right: 0; bottom: 0; border-radius: 14px 14px 0 0; max-height: 72vh; max-height: 72dvh; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+  .ind-panel, .ind-panel.settings-panel, .ind-panel.layouts-panel, .ind-panel.templates-panel, .ind-panel.export-panel, .ind-panel.news-panel { left: 0; right: 0; bottom: 0; border-radius: 14px 14px 0 0; max-height: 72vh; max-height: 72dvh; padding-bottom: max(14px, env(safe-area-inset-bottom)); }
   .modal { padding: 0; }
   .modal-card { width: 100vw; height: 100vh; height: 100dvh; max-height: 100dvh; border-radius: 0; }
   .modal-head { padding: 12px 12px; }

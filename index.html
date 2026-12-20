@@ -32,10 +32,12 @@
   <button id="wl-drawer-btn" type="button" class="mobile-only" title="Open watchlist" aria-controls="side-panel" aria-expanded="false">☰ Watchlist</button>
   <div class="tb-group">
     <button id="ind-toggle" type="button" title="Indicators">◫ Indicators ▾</button>
+    <button id="news-top" type="button" title="Market news for the active symbol">📰 News</button>
     <button id="portfolio-top" type="button" title="Open paper-trading portfolio">💼 Portfolio</button>
     <button id="calendar-top" type="button" title="Open economic calendar">📅 Calendar</button>
-    <button id="alert-top" type="button" title="Create a price alert on the active chart symbol">🔔 Alert</button>
+    <button id="alert-top" type="button" title="Open the alerts manager">🔔 Alerts</button>
     <button id="replay-toggle" type="button" title="Bar replay">↺ Replay</button>
+    <button id="pine-toggle" type="button" title="Open the Pine Script editor (runs real Pine via PineTS)">⌨ Pine Editor</button>
     <button id="undo-btn" type="button" title="Undo drawing (Ctrl+Z)">↩</button>
     <button id="redo-btn" type="button" title="Redo drawing (Ctrl+Y)">↪</button>
   </div>
@@ -59,6 +61,11 @@
     <label><input type="checkbox" data-ind="cci"> CCI (Commodity Channel Index)</label>
     <button id="remove-indicators" type="button">Remove all indicators</button>
     <p class="hint">Plus any Pine scripts from the Pine Editor.</p>
+  </div>
+  <div id="news-panel" class="ind-panel news-panel" hidden>
+    <div class="news-title"><span>Market news</span><button id="news-refresh" type="button" title="Refresh market news" aria-label="Refresh market news">↻</button></div>
+    <div id="news-status" class="hint">Loading headlines…</div>
+    <div id="news-list" class="news-list"><p class="hint">Select a symbol to load news.</p></div>
   </div>
   <div class="layout-picker" id="layout-group" aria-label="Number of charts">
     <label>Charts <select id="layout-count" aria-label="Number of charts"><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
@@ -102,44 +109,114 @@
   </div>
   <button id="settings-toggle" type="button" title="Chart settings">⚙</button>
   <div id="settings-panel" class="ind-panel settings-panel" hidden>
-    <div class="set-title">Theme &amp; appearance</div>
-    <div class="theme-grid" id="theme-grid" role="radiogroup" aria-label="Chart theme"></div>
-    <div class="theme-row">
-      <span class="theme-label">Interface</span>
-      <div class="seg-control" id="ui-theme-seg" role="group" aria-label="Interface theme">
-        <button type="button" data-ui-theme="light" class="on" aria-pressed="true">☀ Light</button>
-        <button type="button" data-ui-theme="dark" aria-pressed="false">☾ Dark</button>
+    <div class="set-title">Settings</div>
+
+    <section class="set-section">
+      <div class="set-cat">Chart</div>
+      <div class="set-row"><span class="set-row-label">Chart type</span>
+        <select id="chart-type" aria-label="Chart type">
+          <option value="candles">Candles</option><option value="bars">Bars</option><option value="hollow">Hollow candles</option><option value="hlc">HLC area</option><option value="line">Line</option><option value="step">Step line</option><option value="area">Area</option><option value="baseline">Baseline</option><option value="columns">Columns</option><option value="heikin">Heikin Ashi</option><option value="renko">Renko</option><option value="linebreak">Line break</option><option value="range">Range</option><option value="ticks">Ticks (live numbers)</option>
+        </select>
       </div>
-      <span class="theme-label theme-accent-label">Accent</span>
-      <div class="accent-swatches" id="accent-swatches" role="group" aria-label="Accent color">
-        <button type="button" class="accent-swatch on" data-accent="#2962ff" style="--sw:#2962ff" title="Blue" aria-label="Blue accent"></button>
-        <button type="button" class="accent-swatch" data-accent="#7c4dff" style="--sw:#7c4dff" title="Violet" aria-label="Violet accent"></button>
-        <button type="button" class="accent-swatch" data-accent="#059669" style="--sw:#059669" title="Emerald" aria-label="Emerald accent"></button>
-        <button type="button" class="accent-swatch" data-accent="#d97706" style="--sw:#d97706" title="Amber" aria-label="Amber accent"></button>
-        <button type="button" class="accent-swatch" data-accent="#e11d48" style="--sw:#e11d48" title="Rose" aria-label="Rose accent"></button>
-        <label class="accent-custom" title="Custom accent color"><input type="color" id="accent-custom" value="#2962ff" aria-label="Custom accent color"></label>
-      </div>
-      <button type="button" id="theme-reset" class="theme-reset" title="Reset theme to defaults">Reset</button>
-    </div>
-    <div class="set-title theme-chart-title">Chart settings</div>
-    <label><input type="checkbox" id="set-grid" checked> Grid lines</label>
-    <label><input type="checkbox" id="set-lastline" checked> Last price line</label>
-     <label><input type="checkbox" id="set-volume" checked> Volume pane</label>
-    <label><input type="checkbox" id="set-legend" checked> Symbol legend (OHLC)</label>
+      <label><input type="checkbox" id="set-grid" checked> Grid lines</label>
+      <label><input type="checkbox" id="set-lastline" checked> Last price line</label>
+      <label><input type="checkbox" id="set-volume" checked> Volume pane</label>
+      <label><input type="checkbox" id="set-legend" checked> Symbol legend (OHLC)</label>
       <label><input type="checkbox" id="set-autoscale" checked> Auto-scale prices (off = keep manual axis scale)</label>
       <label><input type="checkbox" id="log-scale"> Logarithmic price scale</label>
-    <div class="set-sub">Price scale</div>
-    <label><input type="radio" name="scalemode" value="regular" checked> Regular</label>
-    <label><input type="radio" name="scalemode" value="log"> Logarithmic</label>
-    <label><input type="radio" name="scalemode" value="percent"> Percent</label>
-    <div class="set-sub">Timezone</div>
-    <select id="set-tz" aria-label="Timezone">
-      <option value="Asia/Kolkata" selected>Asia/Kolkata (IST)</option>
-      <option value="UTC">UTC</option>
-      <option value="America/New_York">America/New York</option>
-      <option value="Europe/London">Europe/London</option>
-    </select>
-    <p class="hint">Drag the price axis to set a manual scale; double-click it to re-enable auto-scale. Drag the time axis to zoom time, drag the volume area to resize volume.</p>
+      <div class="set-sub">Price scale</div>
+      <label><input type="radio" name="scalemode" value="regular" checked> Regular</label>
+      <label><input type="radio" name="scalemode" value="log"> Logarithmic</label>
+      <label><input type="radio" name="scalemode" value="percent"> Percent</label>
+      <div class="set-sub">Timezone</div>
+      <select id="set-tz" aria-label="Timezone">
+        <option value="Asia/Kolkata" selected>Asia/Kolkata (IST)</option>
+        <option value="UTC">UTC</option>
+        <option value="America/New_York">America/New York</option>
+        <option value="Europe/London">Europe/London</option>
+      </select>
+      <p class="hint">Drag the price axis to set a manual scale; double-click it to re-enable auto-scale. Drag the time axis to zoom time, drag the volume area to resize volume.</p>
+    </section>
+
+    <section class="set-section">
+      <div class="set-cat">Appearance</div>
+      <div class="theme-grid" id="theme-grid" role="radiogroup" aria-label="Chart theme"></div>
+      <div class="theme-row">
+        <span class="theme-label">Interface</span>
+        <div class="seg-control" id="ui-theme-seg" role="group" aria-label="Interface theme">
+          <button type="button" data-ui-theme="light" class="on" aria-pressed="true">☀ Light</button>
+          <button type="button" data-ui-theme="dark" aria-pressed="false">☾ Dark</button>
+        </div>
+        <span class="theme-label theme-accent-label">Accent</span>
+        <div class="accent-swatches" id="accent-swatches" role="group" aria-label="Accent color">
+          <button type="button" class="accent-swatch on" data-accent="#2962ff" style="--sw:#2962ff" title="Blue" aria-label="Blue accent"></button>
+          <button type="button" class="accent-swatch" data-accent="#7c4dff" style="--sw:#7c4dff" title="Violet" aria-label="Violet accent"></button>
+          <button type="button" class="accent-swatch" data-accent="#059669" style="--sw:#059669" title="Emerald" aria-label="Emerald accent"></button>
+          <button type="button" class="accent-swatch" data-accent="#d97706" style="--sw:#d97706" title="Amber" aria-label="Amber accent"></button>
+          <button type="button" class="accent-swatch" data-accent="#e11d48" style="--sw:#e11d48" title="Rose" aria-label="Rose accent"></button>
+          <label class="accent-custom" title="Custom accent color"><input type="color" id="accent-custom" value="#2962ff" aria-label="Custom accent color"></label>
+        </div>
+        <button type="button" id="theme-reset" class="theme-reset" title="Reset theme to defaults">Reset</button>
+      </div>
+      <div class="set-sub">Custom colors</div>
+      <div class="cc-grid">
+        <label class="cc-item">Background <input type="color" id="cc-bg" value="#000000" aria-label="Chart background color"></label>
+        <label class="cc-item">Up candle <input type="color" id="cc-up" value="#26a69a" aria-label="Up candle color"></label>
+        <label class="cc-item">Down candle <input type="color" id="cc-down" value="#ef5350" aria-label="Down candle color"></label>
+        <label class="cc-item">Grid <input type="color" id="cc-grid" value="#1a1a1a" aria-label="Grid color"></label>
+        <label class="cc-item">Text <input type="color" id="cc-text" value="#9aa4b2" aria-label="Axis text color"></label>
+      </div>
+      <button type="button" id="cc-reset" class="theme-reset cc-reset">Reset custom colors</button>
+      <p class="hint">Overrides the selected theme and is saved with your settings.</p>
+    </section>
+
+    <section class="set-section">
+      <div class="set-cat">Watchlist &amp; sidebar</div>
+      <div class="set-sub">Stock info height</div>
+      <div class="set-row">
+        <input id="side-detail-size" type="range" min="90" max="360" step="5" value="155" aria-label="Stock information height">
+        <span id="side-detail-size-val" class="hint">155 px</span>
+      </div>
+      <div class="set-sub">Import watchlist</div>
+      <textarea id="wl-import-text" rows="3" placeholder="Paste a TradingView list (NSE:RELIANCE per line) or symbols…"></textarea>
+      <div class="row">
+        <button id="wl-import-btn" type="button">Import pasted</button>
+        <label class="file-btn">Upload .txt/.csv<input id="wl-file" type="file" accept=".txt,.csv,text/plain,text/csv" hidden /></label>
+      </div>
+    </section>
+
+    <section class="set-section">
+      <div class="set-cat">Alerts <span id="alerts-count" class="hint"></span></div>
+      <div class="alert-add-row">
+        <select id="alert-cond" aria-label="Alert condition" title="Choose an alert condition">
+          <option value="price">Price</option>
+          <option value="pct">Day change %</option>
+          <option value="rsi_above">RSI crosses above</option>
+          <option value="rsi_below">RSI crosses below</option>
+          <option value="ema_bull">EMA 20/50 bullish cross</option>
+          <option value="ema_bear">EMA 20/50 bearish cross</option>
+          <option value="price_above_ema">Price crosses above EMA 20</option>
+          <option value="price_below_ema">Price crosses below EMA 20</option>
+          <option value="price_above_sma200">Price crosses above SMA 200</option>
+          <option value="price_below_sma200">Price crosses below SMA 200</option>
+        </select>
+        <input id="alert-price" class="mini-input" type="number" step="any" placeholder="Alert price" aria-label="Alert value">
+        <button id="alert-add" type="button">Add alert</button>
+      </div>
+      <div id="alerts-box" class="alerts-box">
+        <div class="alert-tabs" role="tablist">
+          <button type="button" class="alert-tab on" data-alert-tab="active">Active</button>
+          <button type="button" class="alert-tab" data-alert-tab="history">History</button>
+          <button id="alert-notify-enable" type="button" class="alert-notify">Enable notifications</button>
+        </div>
+        <div id="alerts-list"></div>
+        <div id="alerts-history" hidden></div>
+        <div class="alert-actions">
+          <button id="alerts-clear-all" type="button" class="alerts-history-clear">Clear all</button>
+          <button id="alerts-history-clear" type="button" class="alerts-history-clear" hidden>Clear history</button>
+        </div>
+      </div>
+    </section>
   </div>
   <button id="shot-btn" type="button" title="Download chart PNG">📷</button>
   <button id="fs-btn" type="button" title="Fullscreen chart">⛶</button>
@@ -168,33 +245,6 @@
     <button type="button" id="draw-toggle" title="All drawing tools">✏️</button>
   </nav>
   <main class="chart-col">
-    <div class="toolbar tools-row chart-top-tools">
-      <span class="tb-label">Chart</span>
-      <select id="chart-type" aria-label="Chart type">
-        <option value="candles">Candles</option><option value="bars">Bars</option><option value="hollow">Hollow candles</option><option value="hlc">HLC area</option><option value="line">Line</option><option value="step">Step line</option><option value="area">Area</option><option value="baseline">Baseline</option><option value="columns">Columns</option><option value="heikin">Heikin Ashi</option><option value="renko">Renko</option><option value="linebreak">Line break</option><option value="range">Range</option><option value="ticks">Ticks (live numbers)</option>
-      </select>
-      <span class="tb-sep"></span>
-      <button id="reset-view" type="button" title="Fit candles and reset price scale">Reset view</button>
-      <button id="pine-toggle" type="button" title="Open the Pine Script editor (runs real Pine via PineTS)">⌨ Pine Editor</button>
-      <span class="tb-sep"></span>
-      <label>Compare <input id="compare-input" class="mini-input" placeholder="e.g. NIFTY" aria-label="Compare symbol"></label>
-      <label><input type="checkbox" id="compare-on"> overlay</label>
-      <span class="tb-sep"></span>
-      <select id="alert-cond" aria-label="Alert condition" title="Choose an alert condition">
-        <option value="price">Price</option>
-        <option value="pct">Day change %</option>
-        <option value="rsi_above">RSI crosses above</option>
-        <option value="rsi_below">RSI crosses below</option>
-        <option value="ema_bull">EMA 20/50 bullish cross</option>
-        <option value="ema_bear">EMA 20/50 bearish cross</option>
-        <option value="price_above_ema">Price crosses above EMA 20</option>
-        <option value="price_below_ema">Price crosses below EMA 20</option>
-        <option value="price_above_sma200">Price crosses above SMA 200</option>
-        <option value="price_below_sma200">Price crosses below SMA 200</option>
-      </select>
-      <input id="alert-price" class="mini-input" type="number" step="any" placeholder="Alert price" aria-label="Alert value">
-      <button id="alert-add" type="button">Add alert</button>
-    </div>
     <div class="chart-wrap" id="chart-wrap">
       <div id="ohlc-legend" class="ohlc-legend">Loading…</div>
       <div id="panes" class="panes layout-1"></div>
@@ -336,34 +386,7 @@ plot(slow, "Slow EMA", color.red)
         <a id="wl-screener-link" class="screener-link" href="https://www.screener.in/" target="_blank" rel="noopener">Open in Screener.in ↗</a>
       </div>
     </div>
-    <div id="news-box" class="side-box news-box">
-      <div class="news-title"><span>Market news</span><button id="news-refresh" type="button" title="Refresh market news" aria-label="Refresh market news">↻</button></div>
-      <div id="news-status" class="hint">Loading headlines…</div>
-      <div id="news-list" class="news-list"><p class="hint">Select a symbol to load news.</p></div>
-    </div>
     <div class="side-resizer" data-side-resize="detail" title="Resize stock information" role="separator" aria-label="Resize stock information"></div>
-    <div id="alerts-box" class="alerts-box" hidden>
-      <div class="side-box-title">Price alerts <span id="alerts-count" class="hint"></span></div>
-      <div class="alert-tabs" role="tablist">
-        <button type="button" class="alert-tab on" data-alert-tab="active">Active</button>
-        <button type="button" class="alert-tab" data-alert-tab="history">History</button>
-        <button id="alert-notify-enable" type="button" class="alert-notify">Enable notifications</button>
-      </div>
-      <div id="alerts-list"></div>
-      <div id="alerts-history" hidden></div>
-      <button id="alerts-history-clear" type="button" class="alerts-history-clear" hidden>Clear history</button>
-    </div>
-    <div class="side-resizer" data-side-resize="alerts" hidden title="Resize price alerts" role="separator" aria-label="Resize price alerts"></div>
-
-     <div id="wl-import-box" class="side-box import-box">
-      <div class="side-box-title">Import watchlist</div>
-      <textarea id="wl-import-text" rows="3" placeholder="Paste a TradingView list (NSE:RELIANCE per line) or symbols…"></textarea>
-      <div class="row">
-        <button id="wl-import-btn" type="button">Import pasted</button>
-        <label class="file-btn">Upload .txt/.csv<input id="wl-file" type="file" accept=".txt,.csv,text/plain,text/csv" hidden /></label>
-     </div>
-     <div class="side-resizer" data-side-resize="import" title="Resize import watchlist" role="separator" aria-label="Resize import watchlist"></div>
-    </div>
   </aside>
 </div>
 

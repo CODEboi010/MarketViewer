@@ -339,4 +339,14 @@ TradingView widget toggle, console-verified at each step.
 - **Verified live:** with ISM temporarily bypassed, `/api/quotes?symbols=NIFTY,BANKNIFTY` returned NSE-sourced quotes (NIFTY 25728.55 prevClose 25660.25, BANKNIFTY 63909.6 prevClose 63579.75, provider "nse", fresh timestamps); equity quotes fell back to Yahoo as expected. Earlier the same day, `/api/allIndices`, `/api/marketStatus`, pre-open and gainers endpoints answered 200 JSON from the `.in` host.
 - **Known limit:** NSE `quote-equity` (stock quotes) is WAF-blocked for server-side clients (403), and after repeated requests Akamai temporarily blocks the whole IP (all endpoints 403). NSE therefore stays a best-effort fallback; Dhan (free token) remains the real-time option.
 - **Docs:** README and HOWITWORKS updated.
+## Iter 44 - Settings hub: categories, themes, custom colors, alerts manager
+- **Settings panel rebuilt** into four categories (Chart, Appearance, Watchlist & sidebar, Alerts) and enlarged to 780px wide / 88vh tall with its own scrolling.
+- **Decluttered topbar:** removed the chart toolbar row entirely (Pine Editor moved into the action strip). Chart type now lives in Settings -> Chart, compare was removed (UI and code), and Reset view was removed (double-click on the chart still resets).
+- **Market news** moved from the sidebar into a topbar dropdown opened from the new News button in the Alerts/Replay row.
+- **More themes:** added Ocean, Forest, Sunset, Neon and Mono (10 total).
+- **Custom chart colors:** background, up candle, down candle, grid and text color pickers override any theme (volume/baseline shades derive from the candle colors, background drives the pane gap and legend light/dark flag), with Reset; persisted in `am-fast-chartsize-v1` and exposed through `MARKETVIEWER.setTheme({ customColors })` / `theme()`.
+- **Alerts manager:** the sidebar alerts box moved into Settings -> Alerts together with the Add alert controls; added Clear all, kept Active/History tabs, per-alert delete, Clear history and Enable notifications. The Alerts topbar button opens the section.
+- **Watchlist & sidebar:** Import watchlist (paste + file upload) moved from the sidebar into Settings, and a Stock info height slider (90-360px) mirrors the drag handle for the detail card below the watchlist.
+- **Verified live:** settings sections and controls present at 780x820; chart type changes from the panel; custom colors applied to the palette, legend and persisted storage and restored on reset; stock-info slider sets the CSS variable and persists; import added a symbol; alert add/remove/clear-all/history tab/clear history worked; News panel loads 12 real headlines and closes other panels; alert button opens the section; mobile bottom sheets for Settings and News at 390x844 with no overflow; dark UI clean; 0 console errors.
+- **Docs:** README and HOWITWORKS updated.
 <!-- NEXT -->

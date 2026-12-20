@@ -62,11 +62,62 @@ window.AM = window.AM || {};
       subGrid: 'rgba(80,65,45,0.18)', axis: 'rgba(107,98,87,0.32)', crosshair: 'rgba(60,50,35,0.35)',
       hoverBg: '#e7dcc8', hoverText: '#2c2418', pillText: '#1f1a12',
     },
+    ocean: {
+      label: 'Ocean', light: false, bg: '#06232e', gap: '#0c3340', grid: 'rgba(125,211,252,0.08)', text: '#8fb8c6',
+      up: '#22d3ee', down: '#f472b6', volUp: 'rgba(34,211,238,0.38)', volDn: 'rgba(244,114,182,0.38)',
+      last: '#fde047', lastText: '#0b1e26', baseUp: 'rgba(34,211,238,0.20)', baseDn: 'rgba(244,114,182,0.20)', baseLine: '#7ca6b4',
+      subGrid: 'rgba(125,211,252,0.16)', axis: 'rgba(143,184,198,0.30)', crosshair: 'rgba(224,242,254,0.35)',
+      hoverBg: '#12414f', hoverText: '#e0f2fe', pillText: '#06232e',
+    },
+    forest: {
+      label: 'Forest', light: false, bg: '#0b1f16', gap: '#123024', grid: 'rgba(134,239,172,0.07)', text: '#9ab8a8',
+      up: '#4ade80', down: '#f87171', volUp: 'rgba(74,222,128,0.36)', volDn: 'rgba(248,113,113,0.36)',
+      last: '#facc15', lastText: '#08251a', baseUp: 'rgba(74,222,128,0.20)', baseDn: 'rgba(248,113,113,0.20)', baseLine: '#8ba99a',
+      subGrid: 'rgba(134,239,172,0.15)', axis: 'rgba(154,184,168,0.30)', crosshair: 'rgba(220,252,231,0.32)',
+      hoverBg: '#1b4231', hoverText: '#ecfdf5', pillText: '#0b1f16',
+    },
+    sunset: {
+      label: 'Sunset', light: false, bg: '#1d1215', gap: '#2c1a1f', grid: 'rgba(253,186,116,0.08)', text: '#c4a99f',
+      up: '#fb923c', down: '#e11d48', volUp: 'rgba(251,146,60,0.38)', volDn: 'rgba(225,29,72,0.38)',
+      last: '#fde047', lastText: '#241016', baseUp: 'rgba(251,146,60,0.20)', baseDn: 'rgba(225,29,72,0.20)', baseLine: '#a58a80',
+      subGrid: 'rgba(253,186,116,0.16)', axis: 'rgba(196,169,159,0.30)', crosshair: 'rgba(255,237,213,0.32)',
+      hoverBg: '#3d2329', hoverText: '#fff7ed', pillText: '#1d1215',
+    },
+    neon: {
+      label: 'Neon', light: false, bg: '#0a0a12', gap: '#15152a', grid: 'rgba(168,85,247,0.10)', text: '#a8a2c8',
+      up: '#39ff88', down: '#ff2e88', volUp: 'rgba(57,255,136,0.34)', volDn: 'rgba(255,46,136,0.34)',
+      last: '#f9e547', lastText: '#0a0a12', baseUp: 'rgba(57,255,136,0.18)', baseDn: 'rgba(255,46,136,0.18)', baseLine: '#8b86a8',
+      subGrid: 'rgba(168,85,247,0.20)', axis: 'rgba(168,162,200,0.32)', crosshair: 'rgba(232,121,249,0.38)',
+      hoverBg: '#23233d', hoverText: '#f5f3ff', pillText: '#0a0a12',
+    },
+    mono: {
+      label: 'Mono', light: false, bg: '#101010', gap: '#1b1b1b', grid: 'rgba(255,255,255,0.06)', text: '#a3a3a3',
+      up: '#e5e5e5', down: '#737373', volUp: 'rgba(229,229,229,0.30)', volDn: 'rgba(115,115,115,0.30)',
+      last: '#ffffff', lastText: '#101010', baseUp: 'rgba(229,229,229,0.16)', baseDn: 'rgba(115,115,115,0.16)', baseLine: '#8a8a8a',
+      subGrid: 'rgba(255,255,255,0.14)', axis: 'rgba(163,163,163,0.30)', crosshair: 'rgba(255,255,255,0.30)',
+      hoverBg: '#2a2a2a', hoverText: '#fafafa', pillText: '#101010',
+    },
   };
-  function resolveChartTheme(name, accent) {
+  const HEX6 = /^#[0-9a-f]{6}$/i;
+  function hexToRgba(hex, a) {
+    const n = parseInt(String(hex).slice(1), 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+  }
+  function hexLuma(hex) {
+    const n = parseInt(String(hex).slice(1), 16);
+    return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  }
+  /* custom = { bg, grid, text, up, down } hex overrides on top of the theme */
+  function resolveChartTheme(name, accent, custom) {
     const key = name === 'dark' ? 'midnight' : name === 'light' ? 'daylight' : (CHART_THEMES[name] ? name : 'midnight');
     const p = Object.assign({}, COL, CHART_THEMES[key], { name: key });
     if (/^#[0-9a-f]{6}$/i.test(accent || '')) p.line = accent;
+    const c = custom || {};
+    if (HEX6.test(c.bg || '')) { p.bg = c.bg; p.gap = c.bg; p.light = hexLuma(c.bg) > 0.5; }
+    if (HEX6.test(c.grid || '')) p.grid = c.grid;
+    if (HEX6.test(c.text || '')) p.text = c.text;
+    if (HEX6.test(c.up || '')) { p.up = c.up; p.volUp = hexToRgba(c.up, 0.42); p.baseUp = hexToRgba(c.up, 0.22); }
+    if (HEX6.test(c.down || '')) { p.down = c.down; p.volDn = hexToRgba(c.down, 0.42); p.baseDn = hexToRgba(c.down, 0.22); }
     return p;
   }
   const fmtP = (v) => v >= 10000 ? v.toLocaleString('en-IN', { maximumFractionDigits: 1 }) : v.toFixed(2);
@@ -100,8 +151,9 @@ window.AM = window.AM || {};
       this.subFrac = null;          // resizable sub-pane height fraction (drag pane boundary)
       this._resizeDrag = null;
       this.onResize = opts.onResize || null;
-      this.theme = opts.theme || 'midnight';   // 'midnight' | 'slate' | 'graphite' | 'daylight' | 'paper' (legacy 'dark'/'light' also accepted)
+      this.theme = opts.theme || 'midnight';   // any key of CHART_THEMES (legacy 'dark'/'light' also accepted)
       this.accent = opts.accent || null;
+      this.customColors = opts.customColors || null;   // { bg, grid, text, up, down } hex overrides
       this.showGrid = true;
       this.showLastLine = true;
       this.onDrawingDrag = opts.onDrawingDrag || null;  // live-sync while dragging an anchor
@@ -137,7 +189,7 @@ window.AM = window.AM || {};
       this.dirty = true;
     }
 
-    palette() { return resolveChartTheme(this.theme, this.accent); }
+    palette() { return resolveChartTheme(this.theme, this.accent, this.customColors); }
     setData(candles, series) {
       this.candles = candles || []; this.series = series || {}; this.dirty = true;
       this._timeMap = new Map();

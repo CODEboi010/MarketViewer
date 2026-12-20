@@ -213,7 +213,7 @@ industry, and 52-week range when the provider supplies them.
 
 ## 6.1 Market news
 
-The sidebar news panel follows the active pane symbol and calls:
+The Market news panel (topbar **News** button) follows the active pane symbol and calls:
 
 ```text
 GET /api/news?symbol=RELIANCE
@@ -345,25 +345,33 @@ Thin separators are drawn at the actual price-scale and time-scale boundaries,
 not merely around the outside of the canvas.
 
 Navigation changes `offset`, `spacing`, and, when requested, `manualScale`.
-Reset view sets the pane back to automatic scaling and its default spacing.
+Double-clicking the chart resets the pane to automatic scaling and its default
+spacing (the dedicated Reset view button was removed).
 
 ### Chart themes
 
-`chart.js` defines five palettes in `CHART_THEMES` (`midnight`, `slate`,
-`graphite`, `daylight`, `paper`) and resolves them with
-`AM.resolveChartTheme(name, accent)`. Legacy `dark` and `light` names map to
-`midnight` and `daylight`. Each palette supplies background, pane gap, grid,
-text, up/down colors, volume colors, sub-grid, axis, crosshair, hover colors,
-last-price colors, and baseline fills; the accent color overrides the
-`line`/HLC color. `FastChart.palette()` returns the active resolved palette and
+`chart.js` defines ten palettes in `CHART_THEMES` (`midnight`, `slate`,
+`graphite`, `daylight`, `paper`, `ocean`, `forest`, `sunset`, `neon`, `mono`)
+and resolves them with `AM.resolveChartTheme(name, accent, customColors)`.
+Legacy `dark` and `light` names map to `midnight` and `daylight`. Each palette
+supplies background, pane gap, grid, text, up/down colors, volume colors,
+sub-grid, axis, crosshair, hover colors, last-price colors, and baseline fills;
+the accent color overrides the `line`/HLC color. `customColors` is an optional
+`{ bg, grid, text, up, down }` map of hex overrides: background also drives the
+pane gap and light/dark legend flag, and candle colors regenerate the volume and
+baseline shades. `FastChart.palette()` returns the active resolved palette and
 `draw()` reads every color from it.
 
-`app.js` keeps `state.chartTheme`, `state.uiTheme`, and `state.accent`,
-applies chart colors to every pane, and sets CSS custom properties
-(`--accent`, `--accent-hover`, `--accent-soft`, `--accent-rgb`, `--chart-bg`,
-`--pane-gap-bg`) plus the `body.ui-dark` class for interface chrome. Named
-layouts store `settings.chartTheme`, `settings.uiTheme`, and `settings.accent`
-alongside the legacy `settings.theme` value.
+`app.js` keeps `state.chartTheme`, `state.uiTheme`, `state.accent`, and
+`state.customColors`, applies chart colors to every pane, and sets CSS custom
+properties (`--accent`, `--accent-hover`, `--accent-soft`, `--accent-rgb`,
+`--chart-bg`, `--pane-gap-bg`) plus the `body.ui-dark` class for interface
+chrome. The settings panel is organized into Chart, Appearance, Watchlist &
+sidebar, and Alerts sections; the Alerts section is also the single alerts
+manager (add, remove, clear all, history, clear history, notifications) and the
+Import watchlist box lives under Watchlist & sidebar. Named layouts store
+`settings.chartTheme`, `settings.uiTheme`, and `settings.accent` alongside the
+legacy `settings.theme` value.
 
 ### Chart templates
 
@@ -495,7 +503,7 @@ MarketViewer uses browser localStorage for:
 | `am-fast-alerts-v1` | Active price alerts |
 | `am-fast-alert-history-v1` | Triggered alert history |
 | `am-fast-splits-v1` | Multi-pane row/column split weights |
-| `am-fast-chartsize-v1` | Chart theme, interface theme, accent, scale, pane sizes, axis width, gaps, and indicator preferences |
+| `am-fast-chartsize-v1` | Chart theme, interface theme, accent, custom chart colors, scale, pane sizes, stock-info height, axis width, gaps, and indicator preferences |
 | `am-fast-pine-v1` | Saved Pine scripts |
 | `am-fast-layouts-v1` | Named layouts |
 | `am-fast-templates-v1` | Custom chart templates |

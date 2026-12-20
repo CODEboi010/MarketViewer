@@ -112,27 +112,33 @@ exchange-grade real time without authenticated Dhan credentials.
 - Regular, logarithmic, and percent price scales
 - Automatic or manual price scaling
 - Grid, last-price line, volume pane, legend, timezone, and theme settings
+  (all in the **⚙ Settings** panel, grouped into Chart, Appearance,
+  Watchlist &amp; sidebar, and Alerts categories; chart type is selected there too)
 - PNG screenshot and fullscreen chart
 - Thin internal price-axis and time-axis separators
 - Crosshair and synchronized time position across multi-pane layouts
 
 ### Theme customization
 
-- Five chart themes — **Midnight**, **Slate**, **Graphite**, **Daylight**, and
-  **Paper** — each with its own background, pane gap, grid, text, up/down
-  candle, volume, axis, crosshair, and last-price colors
+- Ten chart themes — **Midnight**, **Slate**, **Graphite**, **Daylight**,
+  **Paper**, **Ocean**, **Forest**, **Sunset**, **Neon**, and **Mono** — each
+  with its own background, pane gap, grid, text, up/down candle, volume, axis,
+  crosshair, and last-price colors
+- Custom color overrides for chart background, up candle, down candle, grid,
+  and axis text on top of any theme (volume/area shades are derived from the
+  candle colors); **Reset custom colors** returns to the pure theme
 - Separate interface chrome theme (Light or Dark) independent of the chart
   theme; dark chrome restyles the top bars, sidebars, panels, menus, modals,
   tables, and inputs
 - Accent color presets (Blue, Violet, Emerald, Amber, Rose) plus a custom color
   picker; the accent recolors active controls, links, focus rings, and the
   chart's HLC/area line
-- Legend OHLC values and compare percentages follow the active chart palette
+- Legend OHLC values follow the active chart palette
 - Preferences persist in `am-fast-chartsize-v1`; legacy `theme: 'dark'|'light'`
   values migrate automatically, and named layouts save and restore chart
   theme, interface theme, and accent
-- Open via the **⚙** topbar button → **Theme & appearance**; **Reset** returns
-  to Midnight + Light + Blue
+- Open via the **⚙** topbar button → **Appearance**; **Reset** returns to
+  Midnight + Light + Blue
 
 ### Chart templates
 
@@ -186,7 +192,7 @@ exchange-grade real time without authenticated Dhan credentials.
 - 1 through 12 chart panes
 - Each pane has its own symbol, timeframe, candles, indicators, and drawings
 - Click a pane to make it active
-- The active pane receives symbol changes, alerts, replay, compare, and drawing
+- The active pane receives symbol changes, alerts, replay, and drawing
   actions
 - Pane gaps, column widths, row heights, sidebar width, axis width, and sidebar
   section heights are resizable and persisted
@@ -233,6 +239,9 @@ all panes.
 - Alerts are checked against live quotes and loaded pane candles
 - Sound buzzer, toast, optional browser notifications, and a trigger history
 - Indicator alerts use the timeframe active when the alert was created
+- The **🔔 Alerts** topbar button opens the alerts manager in Settings: add an
+  alert, remove one, clear all active alerts, switch between Active and
+  History, clear history, and enable browser notifications
 
 ### Economic calendar
 
@@ -293,8 +302,8 @@ Drawings support:
 - Multiple named watchlists
 - Create, rename, switch, and delete watchlists
 - Up to 20 lists and 500 symbols per list
-- Import pasted symbols
-- Upload `.txt` or `.csv`
+- Import pasted symbols (from the **⚙ Settings** panel)
+- Upload `.txt` or `.csv` (from the **⚙ Settings** panel)
 - TradingView-style symbols such as `NSE:RELIANCE`
 - Yahoo symbols such as `RELIANCE.NS`
 - Plain symbols such as `RELIANCE`
@@ -307,7 +316,7 @@ Drawings support:
 
 ### Market news
 
-- Real headline panel for the active symbol
+- Real headline panel for the active symbol, opened from the **📰 News** topbar button
 - Google News RSS search with Yahoo Finance search fallback
 - Publisher and publication time
 - Refresh button and five-minute client cache
@@ -326,8 +335,8 @@ Drawings support:
 
 ### Alerts
 
-Price alerts can be created from the toolbar or chart controls. When an alert
-crosses its target, MarketViewer:
+Price alerts can be created from the Alerts section in Settings or from the
+chart context menu. When an alert crosses its target, MarketViewer:
 
 - Shows an in-app toast
 - Plays a three-tone browser buzzer when audio is allowed
@@ -338,12 +347,11 @@ Alert history stores the target, trigger price, direction, symbol, and time.
 The latest 200 history events are retained locally. The alert panel also has
 an Enable notifications button and Clear history action.
 
-### Replay and comparison
+### Replay
 
 - Bar-by-bar replay with slider
 - Play, pause, step forward, step backward, speed selection, and exit
 - Replay affects the active pane without changing stored candles
-- Compare another symbol as a normalized percentage overlay
 
 ### Pine Editor
 
