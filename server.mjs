@@ -505,6 +505,69 @@ async function marketNews(sym) {
   catch { return yahooNews(sym); }
 }
 
+/* ================= Company fundamentals ================= */
+async function yahooFundamentals(sym) {
+  const ticker = yahooTicker(sym);
+  const modules = 'price,summaryDetail,defaultKeyStatistics,financialData,assetProfile';
+  const res = await yahooAuthed((crumb) => `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${encodeURIComponent(ticker)}?modules=${modules}&crumb=${encodeURIComponent(crumb)}`);
+  if (!res.ok) return null;
+  const result = (await res.json())?.quoteSummary?.result?.[0];
+  if (!result) return null;
+  const { price = {}, summaryDetail = {}, defaultKeyStatistics = {}, financialData = {}, assetProfile = {} } = result;
+  const n = yRaw;
+  return {
+    symbol: sym,
+    companyName: price.longName || price.shortName || sym,
+    currency: price.currency || 'INR',
+    exchange: price.exchangeName || null,
+    sector: assetProfile.sector || null,
+    industry: assetProfile.industry || null,
+    website: assetProfile.website || null,
+    summary: assetProfile.longBusinessSummary || null,
+    employees: n(assetProfile.fullTimeEmployees),
+    city: assetProfile.city || null,
+    country: assetProfile.country || null,
+    price: n(price.regularMarketPrice),
+    prevClose: n(price.regularMarketPreviousClose),
+    marketCap: n(price.marketCap) ?? n(summaryDetail.marketCap),
+    enterpriseValue: n(defaultKeyStatistics.enterpriseValue),
+    pe: n(summaryDetail.trailingPE),
+    forwardPe: n(summaryDetail.forwardPE) ?? n(defaultKeyStatistics.forwardPE),
+    peg: n(defaultKeyStatistics.pegRatio),
+    pb: n(defaultKeyStatistics.priceToBook),
+    eps: n(defaultKeyStatistics.trailingEps),
+    forwardEps: n(defaultKeyStatistics.forwardEps),
+    dividendYield: n(summaryDetail.dividendYield) !== null ? n(summaryDetail.dividendYield) * 100 : null,
+    beta: n(summaryDetail.beta) ?? n(defaultKeyStatistics.beta),
+    week52High: n(summaryDetail.fiftyTwoWeekHigh),
+    week52Low: n(summaryDetail.fiftyTwoWeekLow),
+    volume: n(price.regularMarketVolume),
+    avgVolume: n(summaryDetail.averageVolume) ?? n(summaryDetail.averageDailyVolume10Day),
+    revenue: n(financialData.totalRevenue),
+    revenueGrowth: n(financialData.revenueGrowth),
+    grossMargins: n(financialData.grossMargins),
+    operatingMargins: n(financialData.operatingMargins),
+    profitMargins: n(financialData.profitMargins),
+    ebitdaMargins: n(financialData.ebitdaMargins),
+    roe: n(financialData.returnOnEquity),
+    roa: n(financialData.returnOnAssets),
+    debtToEquity: n(financialData.debtToEquity),
+    currentRatio: n(financialData.currentRatio),
+    totalCash: n(financialData.totalCash),
+    totalDebt: n(financialData.totalDebt),
+    freeCashflow: n(financialData.freeCashflow),
+    operatingCashflow: n(financialData.operatingCashflow),
+    earningsGrowth: n(financialData.earningsGrowth),
+    targetMean: n(financialData.targetMeanPrice),
+    targetHigh: n(financialData.targetHighPrice),
+    targetLow: n(financialData.targetLowPrice),
+    recommendation: financialData.recommendationKey || null,
+    analysts: n(financialData.numberOfAnalystOpinions),
+    asOf: n(price.regularMarketTime),
+    source: 'ISM/Yahoo (delayed)',
+  };
+}
+
 /* ================= routes ================= */
 async function handleQuotes(res, url) {
   const t0 = Date.now();
@@ -580,6 +643,17 @@ const server = http.createServer(async (req, res) => {
       const sym = (url.searchParams.get('symbol') || 'NIFTY').toUpperCase().replace(/\.(NS|BO)$/, '');
       try { return json(res, 200, await marketNews(sym)); }
       catch (e) { return json(res, 502, { error: `No news for ${sym}: ${String(e.message || e)}`, symbol: sym, news: [] }); }
+    }
+    if (url.pathname === '/api/fundamentals') {
+      const sym = (url.searchParams.get('symbol') || '').toUpperCase().replace(/\.(NS|BO)$/, '');
+      if (!sym) return json(res, 400, { error: 'symbol is required' });
+      try {
+        const d = await yahooFundamentals(sym);
+        if (!d) return json(res, 404, { error: `No fundamentals for ${sym}`, symbol: sym });
+        return json(res, 200, d);
+      } catch (e) {
+        return json(res, 502, { error: `Fundamentals unavailable for ${sym}: ${String(e.message || e)}`, symbol: sym });
+      }
     }
     if (url.pathname === '/api/quotes') return handleQuotes(res, url);
     if (url.pathname === '/api/candles/dhan') {

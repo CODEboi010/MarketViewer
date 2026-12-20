@@ -110,8 +110,35 @@ input:focus, textarea:focus, select:focus { border-color: #2962ff; box-shadow: 0
 .drawing-editor-actions { display: flex; gap: 5px; border-top: 1px solid #e0e3eb; padding-top: 7px; }
 .drawing-editor-actions button { flex: 1; }
 .drawing-editor .danger { color: #f23645; border-color: #f0b7b7; }
-.screener-link { display: inline-block; margin-top: 7px; color: #2962ff; font-size: 12px; text-decoration: none; }
+.screener-link { display: inline-block; color: #2962ff; font-size: 12px; text-decoration: none; }
 .screener-link:hover { text-decoration: underline; }
+.wl-detail-links { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 7px; }
+.wl-detail-links .screener-link { margin-top: 0; }
+.fund-btn { padding: 3px 9px; font-size: 12px; border: 1px solid #2962ff; color: #2962ff; border-radius: 5px; background: #fff; }
+.fund-btn:hover { background: #e3ecff; }
+
+/* fundamentals modal */
+.modal { position: fixed; inset: 0; z-index: 200; background: rgba(19,23,34,.45); display: flex; align-items: center; justify-content: center; padding: 18px; }
+.modal[hidden] { display: none; }
+.modal-card { background: #fff; color: #131722; border-radius: 10px; box-shadow: 0 24px 80px rgba(19,23,34,.35); width: min(780px, 96vw); max-height: 86vh; display: flex; flex-direction: column; overflow: hidden; }
+.modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 14px 16px; border-bottom: 1px solid #e0e3eb; }
+.modal-title { font-weight: 700; font-size: 16px; }
+.modal-sub { font-size: 12px; color: #787b86; margin-top: 2px; }
+.modal-close { font-size: 22px; line-height: 1; padding: 2px 8px; color: #787b86; }
+.modal-close:hover { background: #f0f3fa; color: #131722; }
+.fund-body { overflow: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+.fund-section-title { font-weight: 700; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: #787b86; margin-bottom: 6px; }
+.fund-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 8px; }
+.fund-cell { border: 1px solid #e0e3eb; border-radius: 6px; padding: 7px 9px; background: #fbfcfe; min-width: 0; }
+.fund-label { font-size: 11px; color: #787b86; }
+.fund-value { font: 600 13px ui-monospace, Consolas, monospace; margin-top: 2px; overflow-wrap: anywhere; }
+.fund-up { color: #089981; }
+.fund-dn { color: #f23645; }
+.fund-summary { font-size: 12px; line-height: 1.55; color: #3c414d; }
+.fund-profile { font-size: 12px; color: #3c414d; line-height: 1.6; }
+.fund-profile a { color: #2962ff; text-decoration: none; }
+.fund-profile a:hover { text-decoration: underline; }
+.fund-note { font-size: 11px; color: #9598a1; }
 .perf-hud { position: absolute; left: 10px; bottom: 30px; z-index: 16; font: 11px ui-monospace, Consolas, monospace; color: #7ee2a8; background: rgba(0,0,0,.55); padding: 4px 8px; border-radius: 5px; pointer-events: none; }
 #tv-host { position: absolute; inset: 0; }
 #tv-host[hidden] { display: none; }

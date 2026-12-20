@@ -202,6 +202,16 @@ Drawings support:
 - Headlines open in a new tab
 - No generated or placeholder news
 
+### Company fundamentals
+
+- **Fundamentals** button in the stock-information card opens a detailed modal for the active symbol
+- **Valuation:** market cap, enterprise value, trailing/forward P/E, PEG, price/book, EPS, beta, dividend yield, 52-week range
+- **Profitability & growth:** revenue, revenue/earnings growth, gross/operating/net/EBITDA margins, ROE, ROA
+- **Financial health:** debt/equity, current ratio, total cash, total debt, operating and free cash flow, average volume
+- **Analyst view:** recommendation, mean/high/low price target, analyst count
+- **Company profile:** sector, industry, employees, location, business summary, website
+- Sourced from Yahoo Finance quoteSummary via the ISM adapter; cached per symbol in the browser for the session
+
 ### Alerts
 
 Price alerts can be created from the toolbar or chart controls. When an alert
@@ -349,6 +359,7 @@ editing source files.
 | `GET /api/ism/search?q=reliance` | Company/symbol search |
 | `GET /api/ism/stock?symbol=RELIANCE` | Stock detail data |
 | `GET /api/news?symbol=RELIANCE` | Real market headlines |
+| `GET /api/fundamentals?symbol=RELIANCE` | Company fundamentals and profile |
 | `GET /api/chart?ticker=RELIANCE.NS&interval=5m&range=5d` | Yahoo chart proxy |
 
 All market-data failures are returned to the UI rather than replaced with

@@ -989,6 +989,130 @@
     }
   }
 
+  /* ---------------- company fundamentals ---------------- */
+  const fundCache = new Map();
+  const fmtNum = (v, d = 2) => (v == null || !Number.isFinite(+v) ? '—' : (+v).toFixed(d));
+  function fmtInr(n, cur = 'INR') {
+    if (n == null || !Number.isFinite(+n)) return '—';
+    const sym = cur === 'INR' ? '₹' : '';
+    const a = Math.abs(+n);
+    if (a >= 1e12) return `${sym}${(n / 1e12).toFixed(2)} T`;
+    if (a >= 1e9) return `${sym}${(n / 1e9).toFixed(2)} B`;
+    if (a >= 1e7) return `${sym}${(n / 1e7).toFixed(2)} Cr`;
+    if (a >= 1e5) return `${sym}${(n / 1e5).toFixed(2)} L`;
+    return sym + (+n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  }
+  function fmtPct(v, signed = false) {
+    if (v == null || !Number.isFinite(+v)) return '—';
+    const x = +v * 100;
+    return `${signed && x > 0 ? '+' : ''}${x.toFixed(2)}%`;
+  }
+  function fundCell(label, value, cls = '') {
+    const cell = document.createElement('div'); cell.className = 'fund-cell';
+    const l = document.createElement('div'); l.className = 'fund-label'; l.textContent = label;
+    const v = document.createElement('div'); v.className = 'fund-value' + (cls ? ' ' + cls : ''); v.textContent = value;
+    cell.append(l, v); return cell;
+  }
+  function fundSection(title, cells) {
+    const sec = document.createElement('section');
+    const h = document.createElement('div'); h.className = 'fund-section-title'; h.textContent = title;
+    const grid = document.createElement('div'); grid.className = 'fund-grid';
+    for (const [label, value, cls] of cells) grid.appendChild(fundCell(label, value, cls));
+    sec.append(h, grid); return sec;
+  }
+  function trendClass(v) { return v == null ? '' : (+v > 0 ? 'fund-up' : (+v < 0 ? 'fund-dn' : '')); }
+  function renderFundamentals(sym, f) {
+    const body = $('#fund-body');
+    body.innerHTML = '';
+    const cur = f.currency || 'INR';
+    $('#fund-title').textContent = `${f.companyName || sym} · Fundamentals`;
+    $('#fund-sub').textContent = [sym + (f.exchange ? ' · ' + f.exchange : ''), f.sector, f.industry, f.source].filter(Boolean).join(' · ');
+    const rec = f.recommendation ? String(f.recommendation).replace(/_/g, ' ') : '—';
+    body.append(
+      fundSection('Valuation', [
+        ['Market cap', fmtInr(f.marketCap, cur)],
+        ['Enterprise value', fmtInr(f.enterpriseValue, cur)],
+        ['P/E (trailing)', fmtNum(f.pe)],
+        ['P/E (forward)', fmtNum(f.forwardPe)],
+        ['PEG ratio', fmtNum(f.peg)],
+        ['Price / book', fmtNum(f.pb)],
+        ['EPS (trailing)', f.eps == null ? '—' : fmtNum(f.eps)],
+        ['EPS (forward)', fmtNum(f.forwardEps)],
+        ['Beta', fmtNum(f.beta)],
+        ['Dividend yield', f.dividendYield == null ? '—' : fmtNum(f.dividendYield) + '%'],
+        ['52W high', f.week52High == null ? '—' : AM.fmtPrice(f.week52High)],
+        ['52W low', f.week52Low == null ? '—' : AM.fmtPrice(f.week52Low)],
+      ]),
+      fundSection('Profitability & growth', [
+        ['Revenue (TTM)', fmtInr(f.revenue, cur)],
+        ['Revenue growth', fmtPct(f.revenueGrowth, true), trendClass(f.revenueGrowth)],
+        ['Earnings growth', fmtPct(f.earningsGrowth, true), trendClass(f.earningsGrowth)],
+        ['Gross margin', fmtPct(f.grossMargins)],
+        ['Operating margin', fmtPct(f.operatingMargins)],
+        ['Net margin', fmtPct(f.profitMargins)],
+        ['EBITDA margin', fmtPct(f.ebitdaMargins)],
+        ['Return on equity', fmtPct(f.roe)],
+        ['Return on assets', fmtPct(f.roa)],
+      ]),
+      fundSection('Financial health', [
+        ['Debt / equity', f.debtToEquity == null ? '—' : fmtNum(f.debtToEquity)],
+        ['Current ratio', fmtNum(f.currentRatio)],
+        ['Total cash', fmtInr(f.totalCash, cur)],
+        ['Total debt', fmtInr(f.totalDebt, cur)],
+        ['Operating cash flow', fmtInr(f.operatingCashflow, cur)],
+        ['Free cash flow', fmtInr(f.freeCashflow, cur)],
+        ['Avg volume', f.avgVolume == null ? '—' : Math.round(f.avgVolume).toLocaleString('en-IN')],
+      ]),
+      fundSection('Analyst view', [
+        ['Recommendation', rec],
+        ['Analyst target (mean)', f.targetMean == null ? '—' : fmtInr(f.targetMean, cur)],
+        ['Target high', f.targetHigh == null ? '—' : fmtInr(f.targetHigh, cur)],
+        ['Target low', f.targetLow == null ? '—' : fmtInr(f.targetLow, cur)],
+        ['Analysts covering', f.analysts == null ? '—' : String(f.analysts)],
+      ]),
+    );
+    const profile = document.createElement('section');
+    const ph = document.createElement('div'); ph.className = 'fund-section-title'; ph.textContent = 'Company profile';
+    const p = document.createElement('div'); p.className = 'fund-profile';
+    const bits = [f.sector, f.industry, f.employees ? `${Number(f.employees).toLocaleString('en-IN')} employees` : null, [f.city, f.country].filter(Boolean).join(', ') || null].filter(Boolean);
+    p.textContent = bits.join(' · ');
+    profile.append(ph, p);
+    if (f.summary) {
+      const s = document.createElement('p'); s.className = 'fund-summary'; s.style.margin = '6px 0 0'; s.textContent = f.summary;
+      profile.appendChild(s);
+    }
+    if (f.website) {
+      const a = document.createElement('a'); a.href = /^https?:\/\//i.test(f.website) ? f.website : 'https://' + f.website; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.textContent = f.website; a.style.display = 'inline-block'; a.style.marginTop = '6px'; a.style.fontSize = '12px';
+      profile.appendChild(a);
+    }
+    body.appendChild(profile);
+    const note = document.createElement('div'); note.className = 'fund-note';
+    note.textContent = `Data: ${f.source || 'Yahoo Finance'}${f.asOf ? ' · as of ' + fmtTime(f.asOf) + ' IST' : ''}. Fundamentals are delayed and informational only, not investment advice.`;
+    body.appendChild(note);
+  }
+  async function openFundamentals(sym) {
+    const modal = $('#fund-modal'), body = $('#fund-body');
+    if (!modal || !sym) return;
+    modal.hidden = false;
+    $('#fund-title').textContent = `${sym} · Fundamentals`;
+    $('#fund-sub').textContent = '';
+    const cached = fundCache.get(sym);
+    if (cached) { renderFundamentals(sym, cached); return; }
+    body.innerHTML = '<p class="hint">Loading fundamentals…</p>';
+    try {
+      const r = await fetch('/api/fundamentals?symbol=' + encodeURIComponent(sym));
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('fundamentals HTTP ' + r.status));
+      fundCache.set(sym, j);
+      if (!modal.hidden) renderFundamentals(sym, j);
+    } catch (e) {
+      if (modal.hidden) return;
+      body.innerHTML = '';
+      const p = document.createElement('p'); p.className = 'hint'; p.textContent = e.message || 'Fundamentals unavailable.'; body.appendChild(p);
+    }
+  }
+  function closeFundamentals() { const m = $('#fund-modal'); if (m) m.hidden = true; }
+
   /* ---------------- watchlist ---------------- */
   const watchlist = new AM.Watchlist($('#wl-list'), {});
   watchlist.render();
@@ -1084,6 +1208,10 @@
     if (p) loadPane(p, p.symbol, p.tf);
   });
   $('#news-refresh')?.addEventListener('click', () => loadNews(activePane()?.symbol, true));
+  $('#wl-fund-btn')?.addEventListener('click', () => openFundamentals(activePane()?.symbol));
+  $('#fund-close')?.addEventListener('click', closeFundamentals);
+  $('#fund-modal')?.addEventListener('click', (e) => { if (e.target === $('#fund-modal')) closeFundamentals(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#fund-modal')?.hidden) closeFundamentals(); });
   $('#wl-list-select').addEventListener('change', (e) => {
     watchlist.setActiveList(e.target.value);
     refreshWlSelect();

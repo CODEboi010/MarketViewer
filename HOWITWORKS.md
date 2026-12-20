@@ -226,6 +226,23 @@ The client:
 - Aborts an old news request when the active symbol changes
 - Shows a truthful empty or unavailable state instead of placeholder headlines
 
+## 6.2 Company fundamentals
+
+The **Fundamentals** button in the stock-information card opens a modal that
+calls:
+
+```text
+GET /api/fundamentals?symbol=RELIANCE
+```
+
+The server requests Yahoo Finance `quoteSummary` with the `price`,
+`summaryDetail`, `defaultKeyStatistics`, `financialData`, and `assetProfile`
+modules, then normalizes the response into four metric groups (valuation,
+profitability & growth, financial health, analyst view) plus a company
+profile. Missing fields render as `—` rather than fabricated values. The modal
+can be closed with the × button, the Escape key, or a click on the backdrop,
+and results are cached per symbol for the session.
+
 ## 7. Client caching and request control
 
 `data.js` uses three protections:

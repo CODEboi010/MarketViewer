@@ -252,7 +252,10 @@ plot(slow, "Slow EMA", color.red)
       <div class="wl-detail-price"><span id="wl-detail-price">—</span><span class="wl-detail-cur">INR</span></div>
       <div class="wl-detail-chg" id="wl-detail-chg">—</div>
       <div class="wl-detail-status" id="wl-detail-status">—</div>
-      <a id="wl-screener-link" class="screener-link" href="https://www.screener.in/" target="_blank" rel="noopener">Open in Screener.in ↗</a>
+      <div class="wl-detail-links">
+        <button id="wl-fund-btn" type="button" class="fund-btn">Fundamentals</button>
+        <a id="wl-screener-link" class="screener-link" href="https://www.screener.in/" target="_blank" rel="noopener">Open in Screener.in ↗</a>
+      </div>
     </div>
     <div id="news-box" class="side-box news-box">
       <div class="news-title"><span>Market news</span><button id="news-refresh" type="button" title="Refresh market news" aria-label="Refresh market news">↻</button></div>
@@ -283,6 +286,19 @@ plot(slow, "Slow EMA", color.red)
      <div class="side-resizer" data-side-resize="import" title="Resize import watchlist" role="separator" aria-label="Resize import watchlist"></div>
     </div>
   </aside>
+</div>
+
+<div id="fund-modal" class="modal" hidden>
+  <div class="modal-card fundamentals-card" role="dialog" aria-modal="true" aria-labelledby="fund-title">
+    <div class="modal-head">
+      <div>
+        <div id="fund-title" class="modal-title">Fundamentals</div>
+        <div id="fund-sub" class="modal-sub"></div>
+      </div>
+      <button id="fund-close" class="modal-close" type="button" aria-label="Close fundamentals">×</button>
+    </div>
+    <div id="fund-body" class="fund-body"><p class="hint">Loading…</p></div>
+  </div>
 </div>
 
 <div id="toast" class="toast" hidden></div>

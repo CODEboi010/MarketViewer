@@ -253,4 +253,10 @@ TradingView widget toggle, console-verified at each step.
 - **Safety:** titles and metadata are inserted as text nodes; links open with `noopener noreferrer`; stale requests are aborted; each symbol is cached for five minutes.
 - **Verified live:** `RELIANCE` returned 12 Google News headlines; the browser rendered 12 items; refresh kept 12; all links are external and safe; 0 console errors; 0 failed network requests.
 - **Docs:** README, HOWITWORKS, and ABOUT updated.
+## Iter 30 — Feature 2: Company fundamentals
+- **Server:** added `GET /api/fundamentals?symbol=SYMBOL`, backed by Yahoo Finance `quoteSummary` (`price`, `summaryDetail`, `defaultKeyStatistics`, `financialData`, `assetProfile`) through the ISM adapter.
+- **UI:** added a `Fundamentals` button to the stock-information card and a responsive modal with five sections: Valuation, Profitability & growth, Financial health, Analyst view, and Company profile.
+- **Formatting:** Indian-numbering compact currency (Cr/L/B/T), percentages with signed growth coloring, ratio formatting, and `—` for every missing metric.
+- **Safety:** modal content is built from text nodes; website links use `noopener noreferrer`; results are cached per symbol for the session.
+- **Verified live:** `RELIANCE` returned market cap ₹16.86 T, P/E 20.50, ROE 8.76%, recommendation `strong_buy`; browser modal rendered 33 metric cells and 5 sections, closed via × and Escape, and reopened from cache; 0 console errors.
 <!-- NEXT -->
