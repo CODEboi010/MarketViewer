@@ -334,7 +334,9 @@ window.AM = window.AM || {};
       // empty bars when a weekly/monthly series has only a few dozen candles.
       const margin = Math.min(Math.floor(count * 0.08), Math.max(2, Math.floor(n * 0.08)));
       const end = n - Math.floor(this.offset) + margin;
-      return { start: Math.max(0, end - count), end, count };
+      // start may be negative (or past the end) after endless panning: bars keep
+      // their true x position and the empty space stays empty.
+      return { start: end - count, end, count };
     }
     _offsetBounds(seqLen = this.bars().length) {
       const count = Math.max(5, Math.floor(this.plotW() / this.spacing));
@@ -377,6 +379,7 @@ window.AM = window.AM || {};
       const n = bars.length;
       if (!n || this.W < 60) return 0;
       const { start, end } = this.visible();
+      const from = Math.max(0, start);   // start can be negative after endless pan
       const effEnd = Math.min(end, n);
       const { priceH, priceTop, subs } = this.panes();
       const plotW = this.plotW();
@@ -392,7 +395,7 @@ window.AM = window.AM || {};
         tickStart = Math.max(0, tickEnd - cnt);
         for (let i = tickStart; i < tickEnd; i++) { const v = ticks[i].p; if (v < mn) mn = v; if (v > mx) mx = v; }
       } else {
-        for (let i = start; i < effEnd; i++) {
+        for (let i = from; i < effEnd; i++) {
           const c = bars[i];
           if (c.l < mn) mn = c.l;
           if (c.h > mx) mx = c.h;
@@ -425,11 +428,12 @@ window.AM = window.AM || {};
         ctx.moveTo(plotW + 0.5, 0); ctx.lineTo(plotW + 0.5, H);
         ctx.moveTo(0, H - TIME_H + 0.5); ctx.lineTo(plotW, H - TIME_H + 0.5);
         ctx.stroke();
+        if (bars.length) this._timeAxis(ctx, start, end, bars, plotW, H, TXT);
         return performance.now() - t0;
       }
       const pad = (mx - mn) * 0.07 || 1; mn -= pad; mx += pad;
       if (this.manualScale && !useTicks) { mn = this.manualScale.mn; mx = this.manualScale.mx; }
-      const base = useTicks ? this.series.ticks[tickStart].p : (bars[start]?.o || mn);
+      const base = useTicks ? this.series.ticks[tickStart].p : (bars[from]?.o || mn);
       const scaleMode = this.scaleMode || (this.logScale ? 'log' : 'regular');
       const yIn = 8;  // px inset so top/bottom axis labels never clip
       const T = scaleMode === 'log' ? (v) => Math.log10(Math.max(v, 1e-9))
@@ -452,7 +456,7 @@ window.AM = window.AM || {};
       /* volume (bottom of price pane, height resizable by dragging the volume zone) */
       const volH = priceH * (this.volFrac ?? 0.14);
       const bodyW = Math.max(1, this.spacing * 0.62);
-      if (!useTicks && this.showVolume) for (let i = start; i < effEnd; i++) {
+      if (!useTicks && this.showVolume) for (let i = from; i < effEnd; i++) {
         const c = bars[i], x = this.xOf(i, start);
          const vh = vmax ? Math.min(1, c.v / vmax) * volH : 0;
         ctx.fillStyle = c.c >= c.o ? PAL.volUp : PAL.volDn;
@@ -472,7 +476,7 @@ window.AM = window.AM || {};
         const lx = this._xOfFloat(tickEnd - 1, tickStart), ly2 = y(ticks[tickEnd - 1].p);
         ctx.fillStyle = dirCol; ctx.beginPath(); ctx.arc(lx, ly2, 3, 0, Math.PI * 2); ctx.fill();
       } else if (['candles', 'hollow', 'bars', 'hlc'].includes(this.type)) {
-        for (let i = start; i < effEnd; i++) {
+        for (let i = from; i < effEnd; i++) {
           const c = bars[i], x = this.xOf(i, start), up = c.c >= c.o, col = up ? PAL.up : PAL.down;
           if (this.type === 'hlc') {
             ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(x, y(c.h)); ctx.lineTo(x, y(c.l)); ctx.stroke();
@@ -492,9 +496,9 @@ window.AM = window.AM || {};
           } else { ctx.fillStyle = col; ctx.fillRect(x - bodyW / 2, top, bodyW, hgt); }
         }
       } else {
-        const lineCol = bars[effEnd - 1].c >= bars[start].o ? PAL.up : PAL.down;
+        const lineCol = bars[effEnd - 1].c >= bars[from].o ? PAL.up : PAL.down;
         ctx.beginPath();
-        for (let i = start; i < effEnd; i++) {
+        for (let i = from; i < effEnd; i++) {
           const x = this.xOf(i, start), yy = y(bars[i].c);
           if (i === start) ctx.moveTo(x, yy);
           else if (this.type === 'step') { ctx.lineTo(x, y(bars[i - 1].c)); ctx.lineTo(x, yy); }
@@ -502,13 +506,13 @@ window.AM = window.AM || {};
         }
         if (this.type === 'area' || this.type === 'baseline') {
           ctx.save();
-          ctx.lineTo(this.xOf(effEnd - 1, start), priceTop + priceH); ctx.lineTo(this.xOf(start, start), priceTop + priceH); ctx.closePath();
+          ctx.lineTo(this.xOf(effEnd - 1, start), priceTop + priceH); ctx.lineTo(this.xOf(from, start), priceTop + priceH); ctx.closePath();
           const gr = ctx.createLinearGradient(0, priceTop, 0, priceTop + priceH);
           gr.addColorStop(0, this.type === 'baseline' ? 'rgba(38,166,154,0.28)' : lineCol);
           gr.addColorStop(1, this.type === 'baseline' ? 'rgba(38,166,154,0.02)' : lineCol);
           ctx.fillStyle = gr; ctx.fill(); ctx.restore();
           ctx.beginPath();
-          for (let i = start; i < effEnd; i++) {
+          for (let i = from; i < effEnd; i++) {
             const x = this.xOf(i, start), yy = y(bars[i].c);
             if (i === start) ctx.moveTo(x, yy);
             else if (this.type === 'step') { ctx.lineTo(x, y(bars[i - 1].c)); ctx.lineTo(x, yy); }
@@ -517,14 +521,14 @@ window.AM = window.AM || {};
         }
         ctx.strokeStyle = lineCol; ctx.lineWidth = 1.6; ctx.stroke(); ctx.lineWidth = 1;
         if (this.type === 'baseline') {
-          const bl = bars[start].o, by = y(bl);
+          const bl = bars[from].o, by = y(bl);
           ctx.strokeStyle = PAL.baseLine; ctx.setLineDash([4, 3]); ctx.beginPath(); ctx.moveTo(0, by); ctx.lineTo(plotW, by); ctx.stroke(); ctx.setLineDash([]);
         }
         if (this.type === 'columns') {
           ctx.strokeStyle = lineCol;
-          for (let i = start; i < effEnd; i++) {
-            const x = this.xOf(i, start), by = y(bars[start].o), cy = y(bars[i].c);
-            ctx.fillStyle = bars[i].c >= bars[start].o ? PAL.baseUp : PAL.baseDn;
+          for (let i = from; i < effEnd; i++) {
+            const x = this.xOf(i, start), by = y(bars[from].o), cy = y(bars[i].c);
+            ctx.fillStyle = bars[i].c >= bars[from].o ? PAL.baseUp : PAL.baseDn;
             ctx.fillRect(x - bodyW / 2, Math.min(by, cy), bodyW, Math.abs(cy - by) || 1);
           }
         }
@@ -533,7 +537,7 @@ window.AM = window.AM || {};
       /* compare overlay: % change of a second symbol on its own full-pane scale */
       if (Array.isArray(this.series.compare)) {
         let cmn = Infinity, cmx = -Infinity;
-        for (let i = start; i < end; i++) { const v = this.series.compare[i]; if (Number.isFinite(v)) { cmn = Math.min(cmn, v); cmx = Math.max(cmx, v); } }
+        for (let i = from; i < end; i++) { const v = this.series.compare[i]; if (Number.isFinite(v)) { cmn = Math.min(cmn, v); cmx = Math.max(cmx, v); } }
         if (cmn < cmx) {
           const cy = (v) => priceTop + yIn + (cmx - v) / (cmx - cmn) * (priceH - yIn * 2);
           this._line(this.series.compare, start, end, cy, PAL.compare, 1.4, [6, 3]);
@@ -549,7 +553,7 @@ window.AM = window.AM || {};
       this._line(this.series.sma200, start, end, y, ip.sma200?.color || PAL.sma200, ip.sma200?.width || 1.5);
       if (Array.isArray(this.series.psar)) {
         ctx.fillStyle = ip.psar?.color || PAL.psar;
-        for (let i = start; i < end; i++) {
+        for (let i = from; i < end; i++) {
           const v = this.series.psar[i]; if (!Number.isFinite(v)) continue;
           const x = this.xOf(i, start);
           ctx.beginPath(); ctx.arc(x, y(v), 1.9, 0, Math.PI * 2); ctx.fill();
@@ -568,7 +572,7 @@ window.AM = window.AM || {};
         const ic = this.series.ichimoku;
         // cloud between Senkou A/B (single translucent fill — good enough visually)
         ctx.beginPath(); let pen = false;
-        for (let i = start; i < end; i++) {
+        for (let i = from; i < end; i++) {
           const v = ic.spanA[i]; if (!Number.isFinite(v)) { pen = false; continue; }
           const x = this.xOf(i, start); if (!pen) { ctx.moveTo(x, y(v)); pen = true; } else ctx.lineTo(x, y(v));
         }
@@ -599,7 +603,7 @@ window.AM = window.AM || {};
         let mn2 = 0, mx2 = 100;
         if (sub.scale !== '0-100') {
           mn2 = Infinity; mx2 = -Infinity;
-          for (const pl of sub.plots) for (let i = start; i < end; i++) { const v = pl.data?.[i]; if (Number.isFinite(v)) { mn2 = Math.min(mn2, v); mx2 = Math.max(mx2, v); } }
+          for (const pl of sub.plots) for (let i = from; i < end; i++) { const v = pl.data?.[i]; if (Number.isFinite(v)) { mn2 = Math.min(mn2, v); mx2 = Math.max(mx2, v); } }
           for (const lv of (sub.lines || [])) if (Number.isFinite(lv)) { mn2 = Math.min(mn2, lv); mx2 = Math.max(mx2, lv); }
           if (!Number.isFinite(mn2)) continue;
           const pd = (mx2 - mn2) * 0.08 || 1; mn2 -= pd; mx2 += pd;
@@ -617,7 +621,7 @@ window.AM = window.AM || {};
           if (pl.style && String(pl.style).includes('histogram')) {
             const base = (sub.scale === '0-100') ? ry(50) : ry(Math.max(mn2, Math.min(mx2, 0)));
             ctx.fillStyle = pl.color || PAL.drawing;
-            for (let i = start; i < end; i++) {
+            for (let i = from; i < end; i++) {
               const v = pl.data?.[i]; if (!Number.isFinite(v)) continue;
               const x = this.xOf(i, start);
               ctx.fillRect(x - bodyW / 2, Math.min(base, ry(v)), bodyW, Math.max(1, Math.abs(ry(v) - base)));
@@ -805,10 +809,10 @@ window.AM = window.AM || {};
       /* MACD mini-bars hook (drawn on price pane bottom if enabled) */
       if (this.series.macd && Array.isArray(this.series.macd.hist)) {
         const m = this.series.macd;
-        let mm = 0; for (let i = start; i < end; i++) { const v = Math.abs(m.hist[i] || 0); if (v > mm) mm = v; }
+        let mm = 0; for (let i = from; i < end; i++) { const v = Math.abs(m.hist[i] || 0); if (v > mm) mm = v; }
         if (mm > 0) {
           const baseY = priceTop + priceH * 0.86, amp = priceH * 0.1;
-          for (let i = start; i < end; i++) {
+          for (let i = from; i < end; i++) {
             const v = m.hist[i]; if (Number.isNaN(v)) continue;
             ctx.fillStyle = v >= 0 ? PAL.volUp : PAL.volDn;
             const x = this.xOf(i, start); ctx.fillRect(x - bodyW / 2, baseY - v / mm * amp, bodyW, Math.abs(v / mm * amp));
@@ -816,23 +820,11 @@ window.AM = window.AM || {};
         }
       }
 
-      /* time axis */
+      /* time axis (labels extrapolate past the data edges so endless panning
+         always shows time moving) */
       const seq = useTicks ? this.series.ticks : bars;
-      const seqStart = useTicks ? tickStart : start;
-      const seqEnd = useTicks ? tickEnd : effEnd;
-      const seqT = (i) => (useTicks ? seq[i].t : seq[i].t);
-      const stepSec = seqEnd - seqStart > 1 ? Math.abs(seqT(seqStart + 1) - seqT(seqStart)) : 300;
-      const stepBars = Math.max(1, Math.ceil(90 / this.spacing));
-      ctx.fillStyle = TXT; ctx.textAlign = 'center';
-      for (let i = seqStart; i < seqEnd; i++) {
-        if (i % stepBars !== 0) continue;
-        const x = this.xOf(i, seqStart);
-        const d = new Date(seqT(i) * 1000);
-        const label = stepSec >= 86400
-          ? d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: this.tz || undefined })
-          : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: this.tz || undefined });
-        ctx.fillText(label, x, H - TIME_H / 2);
-      }
+      if (useTicks) this._timeAxis(ctx, tickStart, tickEnd, seq, plotW, H, TXT);
+      else this._timeAxis(ctx, start, end, seq, plotW, H, TXT);
       // Clear separators for the price scale and time scale. These are drawn
       // at the actual axis boundaries rather than only around the canvas.
       ctx.strokeStyle = PAL.axis;
@@ -858,12 +850,32 @@ window.AM = window.AM || {};
       return performance.now() - t0;
     }
 
+    /* Time-axis labels. Times are extrapolated past the data edges with the
+       average bar step, so panning into empty space still visibly moves time. */
+    _timeAxis(ctx, start, end, seq, plotW, H, color) {
+      const n = seq.length; if (!n) return;
+      const tAt = (i) => { const k = Math.max(0, Math.min(n - 1, i)); return seq[k].t + (i - k) * this._stepSec; };
+      const stepSec = this._stepSec;
+      const stepBars = Math.max(1, Math.ceil(90 / this.spacing));
+      ctx.fillStyle = color; ctx.textAlign = 'center';
+      for (let i = Math.ceil(start / stepBars) * stepBars; i < end; i += stepBars) {
+        const x = this.xOf(i, start);
+        if (x < 0 || x > plotW) continue;
+        const d = new Date(tAt(i) * 1000);
+        const label = stepSec >= 86400
+          ? d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', timeZone: this.tz || undefined })
+          : d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: this.tz || undefined });
+        ctx.fillText(label, x, H - TIME_H / 2);
+      }
+    }
+
     _line(arr, start, end, yFn, color, width = 1.4, dash = null) {
       if (!Array.isArray(arr)) return;
       const { ctx } = this; let pen = false;
+      const s0 = Math.max(0, start), e0 = Math.min(end, arr.length);
       ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
       ctx.beginPath();
-      for (let i = start; i < end; i++) {
+      for (let i = s0; i < e0; i++) {
         const v = arr[i];
         if (v == null || Number.isNaN(v)) { pen = false; continue; }
         const x = this.xOf(i, start), yy = yFn(v);

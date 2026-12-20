@@ -299,10 +299,15 @@ Time navigation is endless: `chart.offset` (bars scrolled back from the live
 edge) is not clamped to the data range. Dragging, wheel-pan, pinch, axis drags,
 the zoom tool, and the arrow keys all move through `_clampOffset()`, which only
 guards against absurd magnitudes. `_offsetBounds()` is still used by `Home` and
-`End`, which jump to the real data edges. When the viewport is entirely past
-the data, `draw()` keeps the last price scale (so the axis stays stable),
+`End`, which jump to the real data edges. `visible()` returns an unclamped
+window start (it can be negative, or past the end), so panning moves the bars
+at their true x position instead of pinning them to an edge; `draw()` clamps
+only the loop indices (`from = max(0, start)`). When the viewport is entirely
+past the data, `draw()` keeps the last price scale (so the axis stays stable),
 paints an empty grid, and skips series drawing instead of failing on missing
-bars.
+bars. The time axis extrapolates timestamps past the data edges with the
+average bar step, so panning always shows time moving. Static files are served
+with `Cache-Control: no-cache` so a plain reload always picks up updated JS.
 
 ## 9. Canvas renderer
 
