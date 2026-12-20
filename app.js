@@ -218,6 +218,7 @@
     if (!st?.length) { showToast('Nothing to undo on ' + p.symbol); return; }
     (drawRedo[p.symbol] ||= []).push(cloneDrawings(drawStore[p.symbol] || []));
     applyDrawings(p.symbol, st.pop(), p, false);
+    loadDrawingsForPane(p); p.chart.dirty = true;
   }
   function redoDrawings() {
     const p = activePane(); if (!p) return;
@@ -225,6 +226,7 @@
     if (!st?.length) { showToast('Nothing to redo on ' + p.symbol); return; }
     (drawUndo[p.symbol] ||= []).push(cloneDrawings(drawStore[p.symbol] || []));
     applyDrawings(p.symbol, st.pop(), p, false);
+    loadDrawingsForPane(p); p.chart.dirty = true;
   }
 
   function loadAlerts() { try { return JSON.parse(localStorage.getItem(LS.alerts)) || []; } catch { return []; } }

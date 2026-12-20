@@ -684,6 +684,11 @@ body.ui-dark .search-popup-title, body.ui-dark .search-filters { border-color: v
   .side { transition: none; }
 }
 
+@media (max-width: 380px) {
+  .topbar > .brand { display: none; }
+  .topbar > .symbol-form { flex: 1 1 60px; min-width: 0; }
+  .topbar > #ltp-box { flex: none; }
+}
 @media (max-width: 560px) {
   .topbar > .brand { font-size: 13px; }
   .topbar > #ltp-box { padding: 4px 6px; font-size: 11.5px; }
