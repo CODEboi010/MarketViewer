@@ -568,6 +568,29 @@ async function yahooFundamentals(sym) {
   };
 }
 
+/* ================= Economic calendar ================= */
+let calendarCache = { key: '', at: 0, data: null };
+const CAL_IMP = { 1: 'high', 0: 'medium', '-1': 'low' };
+async function economicCalendar(from, to) {
+  const key = `${from}|${to}`;
+  if (calendarCache.key === key && Date.now() - calendarCache.at < 10 * 60 * 1000) return calendarCache.data;
+  const r = await fetch(`https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&countries=IN,US`, {
+    headers: { 'User-Agent': UA, Origin: 'https://www.tradingview.com', Referer: 'https://www.tradingview.com/', Accept: 'application/json' },
+  });
+  if (!r.ok) throw new Error('Calendar HTTP ' + r.status);
+  const j = await r.json();
+  const events = (j.result || []).map((e) => ({
+    id: String(e.id || ''), title: String(e.title || '').trim(), country: e.country, currency: e.currency || null,
+    date: e.date, importance: CAL_IMP[e.importance] || 'low',
+    actual: e.actual ?? null, forecast: e.forecast ?? null, previous: e.previous ?? null,
+    unit: e.unit || '', period: e.period || '', source: e.source || '',
+  })).filter((e) => e.title && e.date && (e.country === 'IN' || e.importance !== 'low'))
+    .sort((a, b) => new Date(a.date) - new Date(b.date));
+  const data = { source: 'TradingView economic calendar', from, to, count: events.length, events };
+  calendarCache = { key, at: Date.now(), data };
+  return data;
+}
+
 /* ================= routes ================= */
 async function handleQuotes(res, url) {
   const t0 = Date.now();
@@ -643,6 +666,14 @@ const server = http.createServer(async (req, res) => {
       const sym = (url.searchParams.get('symbol') || 'NIFTY').toUpperCase().replace(/\.(NS|BO)$/, '');
       try { return json(res, 200, await marketNews(sym)); }
       catch (e) { return json(res, 502, { error: `No news for ${sym}: ${String(e.message || e)}`, symbol: sym, news: [] }); }
+    }
+    if (url.pathname === '/api/calendar') {
+      const now = new Date();
+      const from = url.searchParams.get('from') || new Date(now.getTime() - 7 * 864e5).toISOString().slice(0, 10);
+      const to = url.searchParams.get('to') || new Date(now.getTime() + 14 * 864e5).toISOString().slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return json(res, 400, { error: 'from/to must be YYYY-MM-DD' });
+      try { return json(res, 200, await economicCalendar(from, to)); }
+      catch (e) { return json(res, 502, { error: `Calendar unavailable: ${String(e.message || e)}`, events: [] }); }
     }
     if (url.pathname === '/api/fundamentals') {
       const sym = (url.searchParams.get('symbol') || '').toUpperCase().replace(/\.(NS|BO)$/, '');

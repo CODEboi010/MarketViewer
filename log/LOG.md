@@ -276,4 +276,8 @@ TradingView widget toggle, console-verified at each step.
 - **Accounting:** average-cost holdings, live LTP from watchlist quotes or pane data, equity, cash, holdings value, invested amount, unrealized P&L, realized P&L, and total return.
 - **UI:** added a `💼 Portfolio` toolbar button and responsive modal with summary cards, holdings table, recent trades table, and Reset. The modal refreshes when quotes update without disturbing the trade form.
 - **Verified live:** buying 10 RELIANCE at market produced ₹9,87,540 cash and ₹12,460 holdings; selling 4 left qty 6 and ₹9,92,524 cash; overselling and over-budget buys were rejected with clear toasts; a TCS 5@100 → 2@120 round trip realized ₹40 profit with avg cost 100 and cash ₹9,99,740; Reset restored ₹10,00,000; 0 console errors.
+## Iter 34 — Feature 6: Economic calendar
+- **Server:** added `GET /api/calendar` proxying the TradingView economic calendar for India + US (7 days back to 14 days ahead), normalizing importance to low/medium/high and trimming to title, country, date, actual, forecast, previous, unit, period, and source; US low-impact noise is dropped while all India events are kept; 10-minute cache.
+- **UI:** added a `📅 Calendar` toolbar button and modal with country, importance, and upcoming-only filters; events grouped by IST day with time, country badge, importance dot, title, reporting period/source, and actual/forecast/previous values.
+- **Verified live:** API returned 173 events (22 India) from 2026-12-13 to 2027-01-03; browser rendered 16 day groups and 173 rows; India filter showed 22 IN-only rows; high-only showed 9 US rows; upcoming-only showed 5; refresh worked; 0 console errors.
 <!-- NEXT -->

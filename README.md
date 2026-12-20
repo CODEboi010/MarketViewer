@@ -170,6 +170,16 @@ all panes.
 - Sound buzzer, toast, optional browser notifications, and a trigger history
 - Indicator alerts use the timeframe active when the alert was created
 
+### Economic calendar
+
+- **📅 Calendar** button opens a real India + US economic calendar
+- Events grouped by day with times converted to IST
+- Importance dots (low / medium / high) with high-impact rows highlighted
+- Actual, forecast, and previous values with units and reporting period
+- Filters for country, importance, and upcoming-only events
+- Source and reporting agency shown for each event
+- Served by `GET /api/calendar` with a 10-minute server cache
+
 ### Paper portfolio
 
 - Virtual portfolio with ₹10,00,000 starting capital
@@ -391,6 +401,7 @@ editing source files.
 | `GET /api/ism/stock?symbol=RELIANCE` | Stock detail data |
 | `GET /api/news?symbol=RELIANCE` | Real market headlines |
 | `GET /api/fundamentals?symbol=RELIANCE` | Company fundamentals and profile |
+| `GET /api/calendar` | India + US economic calendar events |
 | `GET /api/chart?ticker=RELIANCE.NS&interval=5m&range=5d` | Yahoo chart proxy |
 
 All market-data failures are returned to the UI rather than replaced with

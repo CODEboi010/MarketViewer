@@ -1399,6 +1399,90 @@
     showToast(`${side === 'buy' ? '🟢 Bought' : '🔴 Sold'} ${qty} ${sym} @ ${AM.fmtPrice(price)} (paper)`);
   }
 
+  /* ---------------- economic calendar ---------------- */
+  let calendarData = null, calendarLoadedAt = 0, calendarLoading = false;
+  function calFmtVal(v, unit) {
+    if (v == null || !Number.isFinite(+v)) return '—';
+    const n = +v;
+    let s = Math.abs(n) >= 1000 ? n.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : n.toFixed(Math.abs(n) >= 100 ? 1 : 2).replace(/\.?0+$/, '');
+    if (unit === '%') return s + '%';
+    if (unit === 'INR') return '₹' + s;
+    if (unit === '$') return '$' + s;
+    return unit ? s + ' ' + unit : s;
+  }
+  function renderCalendar() {
+    const host = $('#cal-body'); if (!host) return;
+    const country = $('#cal-country')?.value || 'ALL';
+    const imp = $('#cal-imp')?.value || 'all';
+    const upcomingOnly = !!$('#cal-upcoming')?.checked;
+    host.innerHTML = '';
+    if (!calendarData) { host.innerHTML = '<p class="hint">Loading calendar…</p>'; return; }
+    const now = Date.now();
+    const rank = { low: 0, medium: 1, high: 2 };
+    const minRank = imp === 'high' ? 2 : imp === 'medium' ? 1 : 0;
+    const events = (calendarData.events || []).filter((e) => (country === 'ALL' || e.country === country)
+      && rank[e.importance] >= minRank && (!upcomingOnly || new Date(e.date).getTime() >= now - 60 * 60 * 1000));
+    const sub = $('#cal-sub');
+    if (sub) sub.textContent = `${calendarData.source || 'Calendar'} · ${calendarData.from} → ${calendarData.to} · ${events.length} event${events.length === 1 ? '' : 's'} shown · times in IST`;
+    if (!events.length) {
+      const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'No events match these filters.'; host.appendChild(p); return;
+    }
+    const groups = new Map();
+    for (const e of events) {
+      const d = new Date(e.date);
+      const key = d.toLocaleDateString('en-IN', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(e);
+    }
+    for (const [day, list] of groups) {
+      const sec = document.createElement('section'); sec.className = 'cal-day';
+      const h = document.createElement('div'); h.className = 'cal-day-title'; h.textContent = `${day} · ${list.length} event${list.length === 1 ? '' : 's'}`;
+      const table = document.createElement('table'); table.className = 'pf-table cal-table';
+      const thead = document.createElement('thead');
+      thead.innerHTML = '<tr><th>Time</th><th>Country</th><th>Event</th><th>Actual</th><th>Forecast</th><th>Previous</th></tr>';
+      const tbody = document.createElement('tbody');
+      for (const e of list) {
+        const tr = document.createElement('tr'); tr.className = 'cal-row imp-' + e.importance;
+        const td = (text, cls = '') => { const c = document.createElement('td'); c.textContent = text; if (cls) c.className = cls; return c; };
+        const time = new Date(e.date).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
+        const timeCell = td(time, 'cal-time');
+        const dot = document.createElement('span'); dot.className = 'cal-dot imp-' + e.importance; dot.title = e.importance + ' importance';
+        timeCell.prepend(dot);
+        const countryCell = document.createElement('td');
+        const badge = document.createElement('span'); badge.className = 'cal-badge ' + e.country; badge.textContent = e.country === 'IN' ? 'IN' : 'US';
+        countryCell.appendChild(badge);
+        const titleCell = document.createElement('td'); titleCell.className = 'cal-event';
+        const t = document.createElement('div'); t.className = 'cal-event-title'; t.textContent = e.title;
+        const meta = document.createElement('div'); meta.className = 'cal-event-meta'; meta.textContent = [e.period, e.source].filter(Boolean).join(' · ');
+        titleCell.append(t, meta);
+        tr.append(
+          timeCell, countryCell, titleCell,
+          td(e.actual != null ? calFmtVal(e.actual, e.unit) : '—', e.actual != null ? 'cal-actual' : 'cal-pending'),
+          td(calFmtVal(e.forecast, e.unit)), td(calFmtVal(e.previous, e.unit)),
+        );
+        tbody.appendChild(tr);
+      }
+      table.append(thead, tbody); sec.append(h, table); host.appendChild(sec);
+    }
+  }
+  async function loadCalendar(force = false) {
+    if (calendarLoading) return;
+    if (!force && calendarData && Date.now() - calendarLoadedAt < 5 * 60 * 1000) { renderCalendar(); return; }
+    calendarLoading = true;
+    const host = $('#cal-body'); if (host && !calendarData) host.innerHTML = '<p class="hint">Loading calendar…</p>';
+    try {
+      const r = await fetch('/api/calendar');
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('calendar HTTP ' + r.status));
+      calendarData = j; calendarLoadedAt = Date.now();
+      renderCalendar();
+    } catch (e) {
+      if (host) { host.innerHTML = ''; const p = document.createElement('p'); p.className = 'hint'; p.textContent = e.message || 'Calendar unavailable.'; host.appendChild(p); }
+    } finally { calendarLoading = false; }
+  }
+  function openCalendar() { const m = $('#cal-modal'); if (!m) return; m.hidden = false; loadCalendar(); }
+  function closeCalendar() { const m = $('#cal-modal'); if (m) m.hidden = true; }
+
   /* ---------------- watchlist ---------------- */
   const watchlist = new AM.Watchlist($('#wl-list'), {});
   watchlist.render();
@@ -1508,6 +1592,14 @@
     portfolio = { startingCash: PF_START, trades: [] };
     savePortfolio(); renderPortfolio(); showToast('Paper portfolio reset');
   });
+  $('#calendar-top')?.addEventListener('click', openCalendar);
+  $('#cal-close')?.addEventListener('click', closeCalendar);
+  $('#cal-modal')?.addEventListener('click', (e) => { if (e.target === $('#cal-modal')) closeCalendar(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#cal-modal')?.hidden) closeCalendar(); });
+  $('#cal-refresh')?.addEventListener('click', () => loadCalendar(true));
+  $('#cal-country')?.addEventListener('change', renderCalendar);
+  $('#cal-imp')?.addEventListener('change', renderCalendar);
+  $('#cal-upcoming')?.addEventListener('change', renderCalendar);
   $('#wl-list-select').addEventListener('change', (e) => {
     watchlist.setActiveList(e.target.value);
     refreshWlSelect();
@@ -2271,6 +2363,7 @@
     checkAlerts,
     portfolio: () => portfolio,
     pfCompute,
+    calendar: () => calendarData,
     clearCache: () => AM.clearCache(),
   };
 

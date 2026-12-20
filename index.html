@@ -31,6 +31,7 @@
   <div class="tb-group">
     <button id="ind-toggle" type="button" title="Indicators">◫ Indicators ▾</button>
     <button id="portfolio-top" type="button" title="Open paper-trading portfolio">💼 Portfolio</button>
+    <button id="calendar-top" type="button" title="Open economic calendar">📅 Calendar</button>
     <button id="alert-top" type="button" title="Create a price alert on the active chart symbol">🔔 Alert</button>
     <button id="replay-toggle" type="button" title="Bar replay">↺ Replay</button>
     <button id="undo-btn" type="button" title="Undo drawing (Ctrl+Z)">↩</button>
@@ -337,6 +338,26 @@ plot(slow, "Slow EMA", color.red)
       <button id="pf-reset" type="button" class="pf-reset" title="Reset portfolio to starting capital">Reset</button>
     </div>
     <div id="pf-body" class="pf-body"></div>
+  </div>
+</div>
+
+<div id="cal-modal" class="modal" hidden>
+  <div class="modal-card calendar-card" role="dialog" aria-modal="true" aria-labelledby="cal-title">
+    <div class="modal-head">
+      <div>
+        <div id="cal-title" class="modal-title">Economic calendar</div>
+        <div id="cal-sub" class="modal-sub"></div>
+      </div>
+      <button id="cal-close" class="modal-close" type="button" aria-label="Close economic calendar">×</button>
+    </div>
+    <div class="cal-toolbar">
+      <label>Country <select id="cal-country"><option value="ALL">India + US</option><option value="IN">India</option><option value="US">United States</option></select></label>
+      <label>Importance <select id="cal-imp"><option value="all">All</option><option value="medium">Medium &amp; high</option><option value="high">High only</option></select></label>
+      <label class="cal-check"><input type="checkbox" id="cal-upcoming"> Upcoming only</label>
+      <span class="spacer"></span>
+      <button id="cal-refresh" type="button" title="Refresh calendar">↻ Refresh</button>
+    </div>
+    <div id="cal-body" class="cal-body"><p class="hint">Loading…</p></div>
   </div>
 </div>
 
