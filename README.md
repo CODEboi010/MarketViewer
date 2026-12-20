@@ -159,6 +159,17 @@ Depending on the indicator, settings include lengths, factors, thresholds,
 colors, and line widths. Preferences are saved locally and recomputed across
 all panes.
 
+### Price alerts
+
+- Price above/below a level
+- Day change % above/below a threshold (relative to previous close)
+- RSI(14) crossing above or below a level (e.g. 70 / 30)
+- EMA 20/50 bullish or bearish cross
+- Price crossing above/below EMA 20 or SMA 200
+- Alerts are checked against live quotes and loaded pane candles
+- Sound buzzer, toast, optional browser notifications, and a trigger history
+- Indicator alerts use the timeframe active when the alert was created
+
 ### Drawings
 
 The drawing palette includes:

@@ -131,7 +131,19 @@
       <label>Compare <input id="compare-input" class="mini-input" placeholder="e.g. NIFTY" aria-label="Compare symbol"></label>
       <label><input type="checkbox" id="compare-on"> overlay</label>
       <span class="tb-sep"></span>
-      <input id="alert-price" class="mini-input" type="number" step="any" placeholder="Alert price" aria-label="Alert price">
+      <select id="alert-cond" aria-label="Alert condition" title="Choose an alert condition">
+        <option value="price">Price</option>
+        <option value="pct">Day change %</option>
+        <option value="rsi_above">RSI crosses above</option>
+        <option value="rsi_below">RSI crosses below</option>
+        <option value="ema_bull">EMA 20/50 bullish cross</option>
+        <option value="ema_bear">EMA 20/50 bearish cross</option>
+        <option value="price_above_ema">Price crosses above EMA 20</option>
+        <option value="price_below_ema">Price crosses below EMA 20</option>
+        <option value="price_above_sma200">Price crosses above SMA 200</option>
+        <option value="price_below_sma200">Price crosses below SMA 200</option>
+      </select>
+      <input id="alert-price" class="mini-input" type="number" step="any" placeholder="Alert price" aria-label="Alert value">
       <button id="alert-add" type="button">Add alert</button>
     </div>
     <div class="chart-wrap" id="chart-wrap">

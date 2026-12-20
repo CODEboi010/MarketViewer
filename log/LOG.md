@@ -264,4 +264,10 @@ TradingView widget toggle, console-verified at each step.
 - **Chart:** added price-pane rendering for SMA 200 and dotted Parabolic SAR; sub-panes now support stacked built-in oscillators instead of only one, and auto-scaled sub-panes include their guide lines in the range calculation.
 - **UI:** added five new indicator checkboxes, legend labels, and full settings support (periods, step/max step, ±100 CCI thresholds, colors, widths); numeric inputs accept decimals for step/max step and negative values for oversold thresholds.
 - **Verified:** math smoke test produced finite values for all five indicators; browser test enabled all five at once (SMA 200 177 bars, PSAR 375, ATR 363, OBV 376, CCI 357), rendered ATR/OBV/CCI sub-panes, opened PSAR settings, then removed all five cleanly with 0 console errors.
+## Iter 32 — Feature 4: Advanced alert conditions
+- **New conditions:** day change % above/below, RSI(14) crossing above/below a level, EMA 20/50 bullish/bearish cross, and price crossing above/below EMA 20 or SMA 200 — alongside the existing price above/below alerts.
+- **Engine:** `checkAlerts` now normalizes legacy price alerts, evaluates % alerts against previous close, and evaluates indicator-cross alerts on the last two candles of the matching pane/timeframe. All alerts keep the 60-second cooldown and remain backward compatible with existing saved alerts.
+- **UI:** added an alert-condition selector to the chart toolbar with dynamic value input (defaults 70/30 for RSI, hidden for cross conditions) and validation. Alert rows and history now describe each condition and show trigger details.
+- **Safety:** alert rows and history are rendered with text nodes instead of HTML interpolation.
+- **Verified live:** RSI default value 70 populated; cross-condition input hidden; created RSI, EMA-cross, and day-change alerts; day-change alert fired at +0.16% vs +0.11% threshold; RSI-cross alert fired at RSI 24.7; history rendered both triggers with labels and timestamps; 0 console errors.
 <!-- NEXT -->

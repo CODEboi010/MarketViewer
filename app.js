@@ -254,6 +254,35 @@
       });
     } catch { /* audio is optional and may be blocked until user interaction */ }
   }
+  const ALERT_CONDS = {
+    price: { label: 'Price', hint: 'Alert price' },
+    pct: { label: 'Day change %', hint: 'e.g. 2 or -1.5' },
+    rsi_above: { label: 'RSI crosses above', def: 70, hint: 'RSI level (0–100)' },
+    rsi_below: { label: 'RSI crosses below', def: 30, hint: 'RSI level (0–100)' },
+    ema_bull: { label: 'EMA 20/50 bullish cross' },
+    ema_bear: { label: 'EMA 20/50 bearish cross' },
+    price_above_ema: { label: 'Price crosses above EMA 20' },
+    price_below_ema: { label: 'Price crosses below EMA 20' },
+    price_above_sma200: { label: 'Price crosses above SMA 200' },
+    price_below_sma200: { label: 'Price crosses below SMA 200' },
+  };
+  function alertLabel(a) {
+    const type = a.type || 'price';
+    const tf = a.tf ? ` · ${a.tf}` : '';
+    const v = a.value != null ? a.value : a.price;
+    switch (type) {
+      case 'pct': return `${a.sym} day change ${a.dir === 'below' ? '≤' : '≥'} ${(+v > 0 ? '+' : '')}${v}%`;
+      case 'rsi_above': return `${a.sym} RSI crosses above ${v}${tf}`;
+      case 'rsi_below': return `${a.sym} RSI crosses below ${v}${tf}`;
+      case 'ema_bull': return `${a.sym} EMA 20/50 bullish cross${tf}`;
+      case 'ema_bear': return `${a.sym} EMA 20/50 bearish cross${tf}`;
+      case 'price_above_ema': return `${a.sym} price crosses above EMA 20${tf}`;
+      case 'price_below_ema': return `${a.sym} price crosses below EMA 20${tf}`;
+      case 'price_above_sma200': return `${a.sym} price crosses above SMA 200${tf}`;
+      case 'price_below_sma200': return `${a.sym} price crosses below SMA 200${tf}`;
+      default: return `${a.sym} ${a.dir === 'above' ? '▲' : '▼'} ${AM.fmtPrice(a.price)}`;
+    }
+  }
   function renderAlerts() {
     const box = $('#alerts-box'), list = $('#alerts-list'), history = $('#alerts-history');
     box.hidden = !alerts.length && !alertHistory.length;
@@ -263,37 +292,108 @@
     list.innerHTML = '';
     for (const a of alerts) {
       const row = document.createElement('div'); row.className = 'alert-row';
-      row.innerHTML = `<span><span class="a-sym">${a.sym}</span> ${a.dir === 'above' ? '▲' : '▼'} ${AM.fmtPrice(a.price)}</span>`;
+      const text = document.createElement('span');
+      const sym = document.createElement('span'); sym.className = 'a-sym'; sym.textContent = a.sym;
+      text.append(sym, document.createTextNode(' ' + alertLabel(a).slice(a.sym.length).trim()));
       const del = document.createElement('button'); del.className = 'a-del'; del.textContent = '×'; del.title = 'Delete alert'; del.type = 'button';
       del.addEventListener('click', () => { alerts = alerts.filter((x) => x.id !== a.id); saveAlerts(alerts); renderAlerts(); });
-      row.appendChild(del); list.appendChild(row);
+      row.append(text, del); list.appendChild(row);
     }
-    history.innerHTML = alertHistory.length ? alertHistory.slice().reverse().map((h) =>
-      `<div class="alert-history-row"><span><b>${h.sym}</b> ${h.dir === 'above' ? '▲' : '▼'} ${AM.fmtPrice(h.price)} → ${AM.fmtPrice(h.triggerPrice)}</span><span class="history-time">${new Date(h.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>`
-    ).join('') : '<p class="hint">No triggered alerts yet.</p>';
+    history.innerHTML = '';
+    if (!alertHistory.length) {
+      history.innerHTML = '<p class="hint">No triggered alerts yet.</p>';
+    } else {
+      for (const h of alertHistory.slice().reverse()) {
+        const row = document.createElement('div'); row.className = 'alert-history-row';
+        const left = document.createElement('span');
+        left.textContent = `${h.label || alertLabel(h)}${h.detail ? ' → ' + h.detail : h.triggerPrice != null ? ' → ' + AM.fmtPrice(h.triggerPrice) : ''}`;
+        const time = document.createElement('span'); time.className = 'history-time';
+        time.textContent = new Date(h.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' });
+        row.append(left, time); history.appendChild(row);
+      }
+    }
     list.hidden = alertTab !== 'active';
     history.hidden = alertTab !== 'history';
     $('#alerts-history-clear').hidden = alertTab !== 'history' || !alertHistory.length;
     document.querySelectorAll('[data-alert-tab]').forEach((b) => b.classList.toggle('on', b.dataset.alertTab === alertTab));
   }
   function checkAlerts(sym, price) {
-    if (price == null) return;
+    if (!alerts.length) return;
+    const mine = alerts.filter((a) => a.sym === sym);
+    if (!mine.length) return;
+    const now = Date.now();
     let changed = false;
-    for (const a of alerts) {
-      if (a.sym !== sym) continue;
-      const hit = a.dir === 'above' ? price >= a.price : price <= a.price;
-      if (hit && Date.now() - (a.lastFired || 0) > 60000) {
-        a.lastFired = Date.now(); changed = true;
-        const msg = `🔔 ${a.sym} crossed ${a.dir} ${AM.fmtPrice(a.price)} — now ${AM.fmtPrice(price)}`;
-        alertHistory.push({ id: Date.now() + Math.random(), sym: a.sym, price: a.price, triggerPrice: price, dir: a.dir, at: Date.now() });
-        saveAlertHistory(alertHistory);
-        playAlertBuzzer();
-        showToast(msg);
-        try { if (Notification.permission === 'granted') new Notification('MarketViewer alert', { body: msg }); } catch { /* ignore */ }
-      }
+    const ctxCache = new Map();
+    function getCtx(tf) {
+      const key = tf || '';
+      if (ctxCache.has(key)) return ctxCache.get(key);
+      const p = panes.find((x) => x.symbol === sym && (!tf || x.tf === tf) && x.candles?.length > 2)
+        || panes.find((x) => x.symbol === sym && x.candles?.length > 2) || null;
+      const c = p ? { p, cl: p.candles.map((x) => x.c) } : null;
+      ctxCache.set(key, c); return c;
     }
-    if (changed) saveAlerts(alerts);
-    if (changed) renderAlerts();
+    function ind(c, key) {
+      if (c[key] == null) {
+        const I = AM.indicators;
+        if (key === 'rsi') c[key] = I.rsi(c.cl, 14);
+        else if (key === 'ema20') c[key] = I.ema(c.cl, 20);
+        else if (key === 'ema50') c[key] = I.ema(c.cl, 50);
+        else if (key === 'sma200') c[key] = I.sma(c.cl, 200);
+      }
+      return c[key];
+    }
+    for (const a of mine) {
+      if (now - (a.lastFired || 0) <= 60000) continue;
+      const type = a.type || 'price';
+      let hit = false, detail = '';
+      if (type === 'price') {
+        if (price == null) continue;
+        hit = a.dir === 'above' ? price >= a.price : price <= a.price;
+        if (hit) detail = `now ${AM.fmtPrice(price)}`;
+      } else if (type === 'pct') {
+        if (price == null) continue;
+        const prev = watchlist.prices.get(sym)?.prevClose ?? panes.find((x) => x.symbol === sym)?.info?.prevClose;
+        if (!prev) continue;
+        const chg = (price - prev) / prev * 100;
+        hit = a.dir === 'below' ? chg <= a.value : chg >= a.value;
+        if (hit) detail = `now ${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%`;
+      } else {
+        const c = getCtx(a.tf); if (!c) continue;
+        const i = c.cl.length - 1, j = i - 1;
+        const ok = (arr, k) => Array.isArray(arr) && Number.isFinite(arr[k]);
+        if (type === 'rsi_above' || type === 'rsi_below') {
+          const r = ind(c, 'rsi');
+          if (!ok(r, i) || !ok(r, j)) continue;
+          hit = type === 'rsi_above' ? (r[j] < a.value && r[i] >= a.value) : (r[j] > a.value && r[i] <= a.value);
+          if (hit) detail = `RSI now ${r[i].toFixed(1)}`;
+        } else if (type === 'ema_bull' || type === 'ema_bear') {
+          const f = ind(c, 'ema20'), s = ind(c, 'ema50');
+          if (!ok(f, i) || !ok(s, i) || !ok(f, j) || !ok(s, j)) continue;
+          hit = type === 'ema_bull' ? (f[j] <= s[j] && f[i] > s[i]) : (f[j] >= s[j] && f[i] < s[i]);
+          if (hit) detail = `EMA20 ${AM.fmtPrice(f[i])} vs EMA50 ${AM.fmtPrice(s[i])}`;
+        } else if (type === 'price_above_ema' || type === 'price_below_ema') {
+          const e = ind(c, 'ema20');
+          if (!ok(e, i) || !ok(e, j)) continue;
+          hit = type === 'price_above_ema' ? (c.cl[j] <= e[j] && c.cl[i] > e[i]) : (c.cl[j] >= e[j] && c.cl[i] < e[i]);
+          if (hit) detail = `price ${AM.fmtPrice(c.cl[i])} vs EMA20 ${AM.fmtPrice(e[i])}`;
+        } else if (type === 'price_above_sma200' || type === 'price_below_sma200') {
+          const s = ind(c, 'sma200');
+          if (!ok(s, i) || !ok(s, j)) continue;
+          hit = type === 'price_above_sma200' ? (c.cl[j] <= s[j] && c.cl[i] > s[i]) : (c.cl[j] >= s[j] && c.cl[i] < s[i]);
+          if (hit) detail = `price ${AM.fmtPrice(c.cl[i])} vs SMA200 ${AM.fmtPrice(s[i])}`;
+        }
+      }
+      if (!hit) continue;
+      a.lastFired = now; changed = true;
+      const label = alertLabel(a);
+      const msg = `🔔 ${label} — ${detail}`;
+      alertHistory.push({ id: now + Math.random(), sym: a.sym, type, label, price: a.price ?? a.value, triggerPrice: price ?? null, dir: a.dir || null, detail, at: now });
+      saveAlertHistory(alertHistory);
+      playAlertBuzzer();
+      showToast(msg);
+      try { if (Notification.permission === 'granted') new Notification('MarketViewer alert', { body: msg }); } catch { /* ignore */ }
+    }
+    if (changed) { saveAlerts(alerts); renderAlerts(); }
   }
 
   /* ---------------- Pine editor (PineTS) ---------------- */
@@ -1508,15 +1608,42 @@
     const p = activePane(); if (p) { p.version++; recomputePane(p); }
   });
 
+  function syncAlertCondUI() {
+    const sel = $('#alert-cond'), inp = $('#alert-price'); if (!sel || !inp) return;
+    const cond = ALERT_CONDS[sel.value] || ALERT_CONDS.price;
+    if (cond.hint) {
+      inp.hidden = false; inp.disabled = false;
+      inp.placeholder = cond.hint;
+      inp.value = cond.def != null ? String(cond.def) : '';
+    } else {
+      inp.hidden = true; inp.disabled = true; inp.value = '';
+    }
+  }
+  $('#alert-cond')?.addEventListener('change', syncAlertCondUI);
+  syncAlertCondUI();
   $('#alert-add').addEventListener('click', () => {
     const inp = $('#alert-price');
     const p = activePane(); if (!p) return;
-    const last = watchlist.prices.get(p.symbol);
-    const cur = last ? last.price : (p.candles[p.candles.length - 1]?.c);
-    const price = parseFloat(inp.value) || cur;
-    if (!price || !p.symbol) return;
-    inp.value = '';
-    createAlert(p.symbol, price);
+    const type = $('#alert-cond')?.value || 'price';
+    const cond = ALERT_CONDS[type] || ALERT_CONDS.price;
+    if (type === 'price') {
+      const last = watchlist.prices.get(p.symbol);
+      const cur = last ? last.price : (p.candles[p.candles.length - 1]?.c);
+      const price = parseFloat(inp.value) || cur;
+      if (!price || !p.symbol) return;
+      inp.value = '';
+      createAlert(p.symbol, price);
+      return;
+    }
+    if (cond.hint) {
+      const value = parseFloat(inp.value);
+      if (!Number.isFinite(value)) { showToast(`Enter a value for "${cond.label}"`); inp.focus(); return; }
+      if ((type === 'rsi_above' || type === 'rsi_below') && (value < 0 || value > 100)) { showToast('RSI level must be between 0 and 100'); inp.focus(); return; }
+      inp.value = '';
+      createAlert(p.symbol, null, { type, value });
+      return;
+    }
+    createAlert(p.symbol, null, { type });
   });
   document.querySelectorAll('[data-alert-tab]').forEach((b) => b.addEventListener('click', () => {
     alertTab = b.dataset.alertTab;
@@ -1563,15 +1690,30 @@
 
   /* ---------------- console tweaking API ---------------- */
   /* ---- right-click context menu + table/object-tree panel + indicator legend ---- */
-  function createAlert(sym, price) {
+  function createAlert(sym, price, opts = {}) {
+    const type = opts.type || 'price';
+    const pane = panes.find((x) => x.symbol === sym) || activePane();
     const last = watchlist.prices.get(sym);
-    const cur = last ? last.price : (activePane()?.candles.slice(-1)[0]?.c);
-    if (!price || !sym) return;
-    const dir = cur != null && price < cur ? 'below' : 'above';
-    alerts.push({ id: Date.now() + Math.random(), sym, price, dir, lastFired: 0 });
+    const cur = last ? last.price : (pane?.candles.slice(-1)[0]?.c);
+    if (!sym) return;
+    if (type === 'price') {
+      if (!price) return;
+      const dir = cur != null && price < cur ? 'below' : 'above';
+      alerts.push({ id: Date.now() + Math.random(), sym, price, dir, type: 'price', lastFired: 0 });
+    } else {
+      const cond = ALERT_CONDS[type];
+      if (!cond) return;
+      const rec = { id: Date.now() + Math.random(), sym, type, tf: pane?.tf || state.tf, lastFired: 0 };
+      if (cond.hint) {
+        if (!Number.isFinite(opts.value)) return;
+        rec.value = opts.value;
+        if (type === 'pct') rec.dir = opts.value < 0 ? 'below' : 'above';
+      }
+      alerts.push(rec);
+    }
     saveAlerts(alerts); renderAlerts();
     try { if (Notification.permission === 'default') Notification.requestPermission(); } catch { /* ignore */ }
-    showToast(`🔔 Alert set: ${sym} ${dir === 'above' ? '▲' : '▼'} ${AM.fmtPrice(price)}`);
+    showToast(`🔔 Alert set: ${alertLabel(alerts[alerts.length - 1])}`);
   }
   function hideCtxMenu() { const m = $('#ctx-menu'); if (m) m.hidden = true; }
   document.addEventListener('pointerdown', (e) => {
@@ -1937,6 +2079,8 @@
     setSymbol: (s, tf) => loadSymbol(s, tf || state.tf),
     setEngine, setTool, setLayout, pollQuotes, runPineFromEditor,
     alerts: () => alerts,
+    alertHistory: () => alertHistory,
+    checkAlerts,
     clearCache: () => AM.clearCache(),
   };
 
