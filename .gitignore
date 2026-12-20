@@ -1,0 +1,22 @@
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+
+# Dependencies and tool caches
+node_modules/
+**/node_modules/
+.wrangler/
+**/.wrangler/
+
+# Logs and temporary output
+*.log
+npm-debug.log*
+debug/
+recording-debug.*
+
+# Operating-system/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

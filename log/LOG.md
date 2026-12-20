@@ -1,0 +1,243 @@
+# MarketViewer — TradingView Replication Log
+
+Loop: observe one TradingView feature in the live tab → replicate it in
+MarketViewer → verify in-browser → log here. Repeat until nearly identical.
+
+## Iter 0 — Baseline (before this loop)
+Canvas chart engine with: layouts 1/2/4 + splitters, 22 drawing tools with
+cross-pane time+price sync, Pine editor (PineTS), replay, alerts, compare,
+multi-list watchlist (500 cap), Dhan→ISM→NSE→Yahoo quote chain, axis
+drag/zoom, pinch/keyboard navigation, resizable sidebar/sub-panes/axis,
+TradingView widget toggle, console-verified at each step.
+
+## Iter 1 — Right-click context menu
+- **Observed on TradingView** (live chart MPA2jRVO, contextmenu dispatched on
+  chart canvas): "Reset chart view (Alt+R) · Copy price 1,444.7 · Paste
+  (Ctrl+V) · Add alert on AXISBANK at 1,444.7… (Alt+A) · Sell/Buy/Add order
+  (broker items) · Lock vertical cursor line by time · Table view · Object
+  tree · Chart template · Remove 5 drawings · Remove 3 indicators · Settings…"
+- **Replicated:** custom context menu on our canvas — Reset view, Copy price
+  (clipboard), Paste price → H-Line, Add alert at clicked price, Lock
+  vertical cursor toggle, Table view panel (visible-range OHLCV table),
+  Object tree panel (drawings + Pine scripts with delete), Chart template:
+  Default (reset settings/indicators), Remove N drawings, Remove N
+  indicators, Settings… (opens ⚙ panel). Broker order items intentionally
+  not replicated (no broker connection in Beta).
+- **Verified:** right-click dispatch shows menu with clicked price; Add alert
+  creates alert at that price; Remove counts match.
+- **Verified:** menu opens at click with clicked price (1252.83); Add-alert
+  item created a real alert (toast shown, then cleaned up); legend rows
+  EMA 20/50 · RSI · EMA Cross + RSI (Pine) · MACD rendered; eye-toggle hid
+  and restored the RSI series; Table view opened with 41 rows. 0 errors.
+
+## Iter 2 — Indicator legend with eye toggles
+- **Observed on TradingView:** legend under the symbol header lists each
+  indicator by title ("Moving average crossover", "CD_PivotR", "Linear GANN
+  2.0") with hide/show eye buttons and a legendVisibility toggle.
+- **Replicated:** `#ind-legend` rows (built-in indicators + Pine script
+  titles) with 👁/🚫 toggles; hidden series are dropped in recomputePane
+  (sub-pane selection falls through RSI→Stoch→ADX); Pine-off state via
+  template/remove hides Pine rows. Rebuild is signature-guarded (no DOM
+  churn on ticks).
+- **Verified:** rows render; clicking RSI eye removes `series.rsi`,
+  clicking again restores it.
+
+## Iter 3 — Named layouts (save / load / delete)
+- **Observed on TradingView:** named chart layouts in the top-left layout
+  menu ("All changes saved" indicator + layout list with save-as).
+- **Replicated:** Layouts ▾ panel — save current layout (pane count +
+  symbols, timeframe, indicator toggles, Pine on/off, chart type, settings
+  theme/scale/grid/volume/legend/autoscale/timezone) under a name in
+  localStorage; load applies all of it; delete removes it.
+- **Verified:** saved {n:2, RELIANCE+NIFTY, 5m} → collapsed to 1 pane →
+  Load restored 2 panes with same symbols/count → Delete emptied store.
+  0 console errors.
+
+## Iter 4 — Replay speed control
+- **Observed on TradingView:** replay toolbar offers playback speed.
+- **Replicated:** speed select (0.5×/1×/2×/4×) in the replay bar; changing
+  it mid-play restarts the timer at 350ms/speed.
+- **Verified:** at 4× speed replay advanced 10 bars in 900 ms
+  (350ms/4 ≈ 87ms cadence), exit restores live view.
+
+## Iter 5 — Market-status pill + bar-close countdown in legend
+- **Observed on TradingView:** header legend shows a "Closed" pill next to
+  the symbol (and live session state); axis shows time-to-bar-close.
+- **Replicated:** legend appends Market open/closed pill (IST session
+  09:15–15:30 Mon–Fri + data freshness) and a mm:ss bar-close countdown
+  while open, refreshed every second by the clock tick.
+- **Verified:** legend shows "Market closed" pill at 17:03 IST (after
+  15:30 close); open-state + countdown logic shares the same code path
+  (countdown only while open & data fresh).
+## Iter 6 — Vertical navigation (drag ↕ + ↑/↓ keys)
+- **Gap found by user:** vertical drags on the plot did nothing; ↑/↓ zoomed
+  time instead of moving the price window.
+- **Replicated:** vertical drag on the chart shifts the visible price
+  window (creates a manual scale anchored to the drag); ↑/↓ pan price by
+  5% steps (Alt+↑/↓ keeps time-zoom); horizontal pan unchanged and now
+  combined in the same drag handler (dx pans time, dy shifts prices —
+  diagonal drags work). Double-click axis/chart or ⚙ Auto-scale restores
+  auto-scale; loading a new symbol clears manual scale when autoscale is on.
+- **Verified:** drag up 150px moved window mn 1241.8→1249.1, drag down
+  200px back to 1239.4; ArrowUp×2+ArrowDown×1 net +1 step (mn +1.1);
+  Alt+ArrowUp spacing 9→10.35; horizontal pan regression +14.5 bars;
+  harness still 26/26, 0 console errors.
+## Iter 6b — Vertical pan direction flip (user feedback)
+- **Issue:** vertical drag moved the price window opposite to the pointer
+  (drag up → candles down), unlike TradingView's content-follows-pointer pan.
+- **Fix:** flipped the sign in chart vertical drag (drag down → window up,
+  candles follow pointer down; drag up → window down), flipped ↑/↓ keys to
+  match (↑ moves candles up), and applied the same convention to
+  two-finger vertical pan. Price-axis *scaling* drag unchanged.
+- **Verified:** drag up 150px: mn 1241.8→1234.6 (was 1249.1 pre-flip);
+  drag down 200px: mn→1244.3; ArrowUp mn −1.1, ArrowDown +1.1;
+  two-finger down: mn +4.5. 0 errors.
+## Iter 7 — Drawing tools vs TradingView toolbar (inspect + compare)
+- **Observed on TradingView** (live DOM): left toolbar is grouped tools with
+  flyouts — Cross/Cursors, Trendline + "Trend tools", Fib retracement +
+  "Gann and Fibonacci tools", Patterns, Long position + forecasting tools,
+  Brush, Geometric shapes, Text + annotation tools, Icons, AI range, Measure,
+  Zoom in, Magnet mode, **Keep drawing**, Lock drawings/indicators, Hide all
+  drawings, Remove objects.
+- **Compared with ours (real Chrome clicks):** creation itself works
+  (trend/fib/brush/text verified with genuine CDP mouse clicks in the
+  Chrome tab; user's own accumulated drawings were present). Gaps vs TV:
+  (1) no Keep-drawing toggle — our auto-deselect after each drawing made
+  the next click pan instead of draw a second line; (2) no price labels at
+  anchors while placing; (3) no Zoom tool.
+- **Replicated:** 📌 Keep-drawing rail toggle (persisted; tool stays active
+  after drawing incl. text, Esc/Select exits); blue price tags at both
+  anchors during trend/ray/extended placement; 🔍 Zoom tool (click zooms
+  in at cursor, Alt+click out, stays active). Rail now mirrors TV's
+  magnet/lock/hide/keep group.
+- **Verified (real Chrome mouse):** Keep ON → two trendlines drawn in a
+  row without re-selecting (mode stayed "trend", count +2); Zoom click
+  spacing 9→12.15, Alt+click back to 9. Test drawings cleaned up after.
+  Note: cleanup also removed the accumulated synthetic test drawings from
+  earlier automated probes in this browser profile.
+## Iter 8 — Drawing tools invisible: renderer projection bug (user feedback)
+- **Reported:** "drawing tools are still not working" (3×).
+- **Diagnosis:** creation, persistence and hit-testing were all fine —
+  drawings were being saved (5 user drawings in localStorage). The bug was
+  in the renderer: `drawOne()` did `const pts = this._getPoints(d)`, but
+  `_getPoints()` returns time/price anchors `{t,p}`, not pixels. Every shape
+  was stroked with `A.x = undefined` → NaN coordinates → canvas drew
+  nothing. The `P = (a) => this._anchorPx(a, start, y)` mapper was defined
+  and never applied. Hit-testing (`_hitDrawing`) did apply it, which is why
+  selecting/editing data looked right while pixels were absent. My earlier
+  tests only asserted `drawings.length`, so they passed despite nothing
+  visible.
+- **Fix:** `const pts = this._getPoints(d).map(P);` in `drawOne` — this also
+  fixes the in-progress preview (first-click hover) and price tags.
+- **Second bug found by upgraded harness:** all 4 arrow tools had
+  `v.x`/`v.y` on an array (`v = [0,-1]`) → NaN → invisible. Fixed to
+  `vx = v[0], vy = v[1]`.
+- **Harness hardened** (`test-chart.mjs`): stub ctx now flags any non-finite
+  geometry coord (`moveTo/lineTo/fillRect/rect/ellipse/fillText/...`) and
+  requires geometry ops to be emitted; added projection-finite check.
+  Result: 27/27 pass (22 drawing kinds + projection + ticks/theme/all).
+- **Verified live (real Chrome, pixel probes):**
+  - after hard reload all 5 existing user drawings render on the canvas
+    (pixel samples hit #4fc3f7 strokes; rect interior tinted);
+  - jittery click-click (3–4 px press/release movement) created a visible
+    rectangle (border rgb 149,218,250; fill rgb 243,251,254) — test shape
+    deleted afterwards, user's 5 drawings kept;
+  - first-click trend preview draws while hovering (62 blue px at midpoint);
+  - ArrowUp tool renders (118 blue px), saved to localStorage; Select tool
+    dragged it 60 px right (t 1797582600→1797584700) and it re-rendered at
+    the new spot (117 blue px); test arrow deleted afterwards;
+  - `node --check` clean on chart.js + app.js, 0 console errors.
+- **Note:** your earlier drawings were never lost — they were just not
+  being painted. Cleanup removed only synthetic probe shapes; your 5
+  drawings remain and persisted across reloads.
+## Iter 9 — Kill DEMO/simulated data: every number now comes from a real feed
+- **Observed on TradingView:** watchlist/detail only ever show exchange data; when data is unavailable TV shows a dash or "Market closed / Last update at …", never invented ticks.
+- **Gap in MarketViewer (DEMO paths found):** `data.js` fell back to `mockCandles()` (seeded random chart, badge "DEMO mock"); `app.js` ran a 1.5 s random-walk "simulated fallback wiggle" on the last bar; `watchlist.js` seeded every row with `seedPrice()` and ran a 0.9 s random-walk `tick()`; `server.mjs` capped `/api/quotes` at 120 symbols and ISM standalone `/stock/list` was called for only ≤120, so most of the 324-symbol list stayed fake.
+- **Replicated / fixed:**
+  - `server.mjs`: new `/api/candles?symbol=&tf=` real chain (Dhan real-time when `.env` set → Yahoo query1 → query2, honest 502 `{error}` when nothing answers). `/api/quotes` accepts up to 600 symbols, chunks ISM `/stock/list` (300/call) + Yahoo v7 (120/call ported fallback), adds `change`, `changePct`, `marketCap`, `peRatio`, `ms`, `missing`; `BAJAJ_AUTO` aliased to `BAJAJ-AUTO`; `/api/provider` reports `yahoo (real, no demo fallback)`.
+  - `data.js`: `mockCandles`/seed RNG deleted; `/api/candles` first, direct Yahoo fallback second, **rejects with an honest error** if both fail. No synthetic candles can be produced any more.
+  - `watchlist.js`: `seedPrice()` + `tick()` random walk + timer deleted; rows start at "—" with no change text and fill only from real `/api/quotes`; sparkline drawn only from real quote history.
+  - `app.js`: simulated wiggle interval deleted; `pollQuotes()` refreshes visible rows + chart panes every `quotePollMs` (3 s) and the **whole watchlist** every `fullQuotePollMs` (15 s); scroll repaints cached real quotes instantly; quote merge ignores stale quotes (older than 2 bars) and keeps `high/low` sane; badge now says `delayed feed` vs `live` (Dhan) vs `market closed`; data errors show a real "Live data unavailable" overlay with Retry instead of fake candles.
+  - `index.html` / `style.css`: error overlay + Retry; watchlist hint updated (no simulated ticks).
+- **Verified live (hard reload, real Chrome):**
+  - `/api/quotes` for 324 SMALLCAP symbols → 320 real quotes in 3.4 s (`provider: ism`); `/api/candles?symbol=RELIANCE&tf=5m` → 376 real Yahoo candles in 87 ms; `/api/candles?symbol=ZZZZNOTREAL` → HTTP 502 honest error.
+  - Watchlist after reload: 325 rows, 321 real quotes (`realAt` set); unavailable symbols (`TATAMOTORS`, `BAJAJ_AUTO`, `LTIM`, `ITDCEM`) show "—" with no change %; scrolling to bottom painted real rows (`KDDL 4432.30 +0.73%`, `TI 539.10 −2.27%`, `SALASAR 4.46`) immediately.
+  - Row text sampled 1.8 s apart (`ARVSMART 660.60 −0.67%`) was identical → no simulated wiggle.
+- `setSymbol('ZZZZNOTREAL')` → "Live data unavailable" overlay visible with exact reason, no mock candles; back to `RELIANCE` → 376 real candles, overlay hidden, user's drawings intact (`RELIANCE:5, INFY:3, NIFTY:18`), 0 console errors.
+## Iter 10 — TradingView chart-style menu: wire every high-value style
+- **Observed on TradingView (live):** the chart-style menu exposes Bars, Candles, Hollow candles, Volume candles, Line, Line with markers, Step line, Area, HLC area, Baseline, Columns, Volume footprint, Time price opportunity, Session volume profile, Heikin Ashi, Renko, Line break, Kagi, Point & figure, and Range.
+- **Gap found:** MarketViewer exposed only Candles, Line, Area, and a live-numbers Ticks view. The earlier Heikin/Renko/Range/Line-break transform code was not connected to the renderer; the canvas still read `this.candles`, so selecting a derived type could not actually change the bars.
+- **Replicated / fixed:** `chart.js` now renders from a `bars()` sequence for derived styles and uses the same sequence for scale, volume, time axis, crosshair hover, last-price line, and drawing projection. Added working renderers for Bars, Hollow candles, HLC, Step line, Baseline, and Columns. Heikin Ashi, Renko, Range, and 3-line Line break now transform real source candles into derived bars before rendering. Invalid gradient color construction was caught and fixed during browser verification.
+- **UI:** `index.html` chart-style selector now includes Candles, Bars, Hollow candles, HLC area, Line, Step line, Area, Baseline, Columns, Heikin Ashi, Renko, Line break, Range, and Ticks. Order/options mirror the useful free TradingView chart-style choices; Volume footprint/TPO/Kagi/Point & Figure remain future specialized renderers rather than pretending to be candles.
+- **Verified:** local harness remains `27/27` with finite canvas geometry. Real Chrome loaded 376 Yahoo candles for RELIANCE 5m and successfully rendered every new style: Heikin 376 bars, Renko 86, Line break 218, Range 299, plus all 9 same-timeframe styles, with 0 console errors. TradingView was live-inspected at `https://in.tradingview.com/chart/`; its current toolbar confirmed Candles, Indicators, Compare, Alert, Replay, Layout, Settings, and chart-style controls.
+## Iter 11 — UI placement, indicator deletion, Pine deletion, and live-feed research
+- **Requested changes:** chart style, Compare, and Add alert controls belong above the chart; logarithmic scale belongs in Settings; watchlist name/price spacing should be tighter; drawing icons should be larger; added indicators/Pine scripts must be removable.
+- **Implemented:** moved the chart controls into a top-of-chart toolbar; removed the duplicate lower toolbar; moved Logarithmic price scale into Chart settings; added a visible “Remove all indicators” action that clears built-ins and Pine scripts; Pine chips retain individual `×` deletion; tightened watchlist row padding, sparkline width, price/change columns, and gaps; enlarged drawing rail icons to 22px.
+- **Live-data research decision:** the Indian-Stock-Market-API repository is a useful free REST snapshot/batch source but is Yahoo-backed and cannot guarantee exchange-grade streaming. Dhan’s official documentation confirms REST snapshots plus WebSocket live market feeds across NSE/BSE/MCX, but requires authenticated account credentials. Upstox documentation similarly confirms an authenticated live WebSocket feed. Therefore MarketViewer keeps ISM/NSE/Yahoo as no-key delayed fallback and should use Dhan WebSocket when the user supplies `.env` credentials; there is no dependable free unauthenticated all-market tick stream.
+- **Browser smoke test:** live RELIANCE chart loaded 376 candles; top controls were present; Settings Log scale changed the chart to `log` and restored to `regular`; PineTS successfully ran a temporary `Smoke EMA` script and rendered one plot; its chip deletion removed the temporary script while preserving the existing script; alert creation/deletion worked; built-in EMA toggle worked; drawing icon computed size was 22px; console errors were zero.
+## Iter 12 — Enlarge all icons and options
+- **Implemented:** increased global button padding/font size, topbar height, timeframe buttons, indicator/settings controls, checkbox/radio controls, chart toolbar controls, replay controls, watchlist controls, drawing-palette controls, and bottom range controls. Drawing rail icons are now 25px in 44px buttons; option checkboxes/radios are 17px.
+- **Verified in live Chrome:** rail icon computed size `25px` with a `44×44px` button; top toolbar, timeframe buttons, chart selector, and Indicators control computed at `14px`; MarketViewer loaded successfully with 0 console errors.
+## Iter 13 — Explicit indicator deletion and accurate Pine status
+- **Problem:** the indicator legend only had an eye button, so users could hide a study but had no direct delete control; the Pine panel always displayed “No scripts run yet” on load even when saved scripts existed.
+- **Implemented:** every active indicator/Pine legend row now has a separate red `×` delete button. Deleting a built-in unchecks it and removes it from computation; deleting a Pine script removes its cache, saved script, legend row, and chip. Pine status now says either “No Pine scripts loaded…” or the exact number loaded and explains chip editing/deletion.
+- **Verified live:** temporary VWAP appeared and was deleted (`before=true`, `after=false`); temporary Pine `Delete Test` ran, appeared in the chip and legend, then was deleted via the legend `×`; final status correctly returned to “No Pine scripts loaded…”; 0 browser console errors.
+## Iter 14 — TradingView-style drawing settings popup
+- **Implemented:** after a drawing is completed, MarketViewer now opens a floating Drawing settings popup near the anchor. It includes color selection, browser Eyedropper when supported, line width, opacity, Duplicate, Lock/Unlock, Close, and Delete.
+- **Persistence/rendering:** drawing `color`, `width`, `opacity`, and `locked` state are stored with the existing time/price drawing object and synchronized through the existing per-symbol drawing store. Locked drawings are excluded from select/move hit-testing. The text tool now opens the same editor after committing an annotation.
+- **Verified:** a live trend drawing opened the popup with all eight controls; changing color updated the drawing to `#ff00aa`; Duplicate increased the drawing count; Delete removed the duplicate; popup close worked. The temporary color probe was removed while preserving the pre-existing rectangle. Browser console had 0 errors and the finite-canvas harness remained `27/27`.
+## Iter 15 — Drawing popup layout, smooth sidebar resizing, Screener.in links
+- **Implemented:** widened the drawing editor to 285px and constrained the opacity row/range input so the slider stays inside the popup. The range input now has a usable drag cursor and flexible width. Added smooth chart resize calls during the watchlist splitter drag so canvas dimensions stay synchronized instead of showing a black/stale frame.
+- **Stock research link:** added a Screener.in link below the watchlist stock info. It dynamically targets `https://www.screener.in/company/<SYMBOL>/consolidated/`, e.g. RELIANCE resolves to `https://www.screener.in/company/RELIANCE/consolidated/`.
+- **Verified live:** RELIANCE link resolved correctly; splitter interaction left the canvas displayed at `902×681` with chart dimensions synchronized and no loading/black overlay; browser console had 0 errors. Chart harness remains `27/27`.
+## Iter 16 — Import-watchlist-only panel and readable light-theme details
+- **Implemented:** removed the separate Add symbol form beneath the stock info. The remaining section is now explicitly “Import watchlist” and retains only pasted-list import plus `.txt/.csv` upload. The old add-form listener is optional so removing the DOM control cannot break startup.
+- **Light theme fix:** when the chart is switched to white/light theme, OHLC details, pane legends, and indicator legends now switch to dark text with no black text-shadow. This removes the blurred/low-contrast appearance.
+- **Verified live:** import title is `Import watchlist`; add form is absent; light-theme class is active; OHLC legend computed color is `rgb(19, 23, 34)` with `text-shadow: none`; Screener link remains correct; 0 browser console errors; harness `27/27`.
+## Iter 17 — Multi-chart layouts, symbol search, plain defaults, navigation cleanup
+- **Implemented:** replaced the 1/2/4 layout buttons with a `Charts` selector offering 1–12 panes and a draggable `Gap` slider. Panes now use a responsive grid and preserve their symbols. Removed the bottom range-time tab and the top Clear drawings button.
+- **Search/settings:** clicking the symbol search opens a large square-style symbol browser with All/NSE/BSE/MCX/Indices filters and live/static results. Chart settings is widened and scrollable for the available chart options.
+- **Chart defaults and controls:** EMA and RSI are no longer enabled by default. Volume has its own Indicators checkbox linked to the Volume pane setting. Added 3m, 4H, and 1M timeframe choices with provider mappings. Import-watchlist helper text was removed and the import box remains user-resizable.
+- **Chart UX:** price/date range drawings now use 2px borders; drawing endpoint anchors clamp to real candles so resizing does not jump to an extrapolated last-candle timestamp; categorized drawing palette headings show a submenu arrow. Narrow watchlists retain visible symbol names by removing the sparkline column and tightening fixed quote columns.
+- **Verified live:** 12 panes rendered, gap changed to `8px`, search popup opened at `520×634px` with a NIFTY result, EMA/RSI were false and volume true, removed controls were absent, and browser console had 0 errors. Harness remains `27/27`.
+## Iter 18 — Long-timeframe chart fitting
+- **Problem:** weekly/monthly views inherited tight intraday spacing and reserved a fixed amount of right-side whitespace based on the viewport capacity, so a small long-interval series appeared compressed into one side of the chart.
+- **Implemented:** 4H/1W/1M data now receives an interval-aware fit-to-plot spacing on load. Visible-range whitespace is capped from the actual candle count, preventing dozens of empty bars for short weekly/monthly histories.
+- **Verified live:** RELIANCE 1M rendered 61 candles at `11.70px` spacing with a 70-bar visible range; RELIANCE 1W rendered 106 candles at `6.73px` spacing with a 123-bar visible range; loading completed without a data error and browser console remained at 0 errors. Harness remains `27/27`.
+## Iter 19 — Recording-driven multi-pane and drawing fixes
+- **Recording findings:** the drawing settings popup could be covered by the large symbol-search popup; popup coordinates were calculated from the entire chart, so drawings in lower/right panes opened the editor in the wrong place; volume had isolated spikes that flattened ordinary bars; 12-chart layouts reused `TCS` after the sixth pane and simultaneous loads could leave intermittent empty panes.
+- **Implemented:** drawing/text editor placement now includes the selected pane’s offset and is layered above search/settings panels; opening it closes competing popups. Volume display uses a robust 98th-percentile ceiling with a hard cap, preserving readable normal bars. Added unique defaults through 12 panes and staggered pane data loads by 90ms to reduce provider rate-limit failures.
+- **Verified:** 12-pane live layout loaded 12/12 candle series with unique symbols and zero visible data-error overlays; browser console had 0 errors. Harness remains `27/27`.
+## Iter 20 — Second recording: stale zoom and manual-scale recovery
+- **Recording finding:** after moving between interval views, the 5m chart retained a `2.5px` zoom and a stale manual price range, making candles appear tiny and leaving excessive blank chart space.
+- **Implemented:** every non-long timeframe load now starts at a readable `9px` spacing, while 4H/1W/1M continue to fit their candle count. Added a visible `Reset view` control that resets pan, spacing, manual price scale, and re-enables autoscale across all panes.
+- **Verified live:** RELIANCE 5m reload returned to `9px` spacing, offset `0`, and automatic scale; no visible data errors and 0 browser console errors. Harness remains `27/27`.
+## Iter 21 — Third recording: narrow watchlist and multi-pane volume
+- **Recording findings:** narrowing the sidebar reduced watchlist symbols to single letters; in multi-chart layouts, isolated volume spikes visually overwhelmed the lower panes; the 4-pane view itself loaded correctly.
+- **Implemented:** added CSS container queries for the watchlist sidebar. At narrow widths sparklines are removed, quote columns shrink, and change percentages hide below 230px so symbols retain a readable minimum width. The existing robust volume ceiling now applies to every pane.
+- **Verified live:** at a 190px sidebar width, `MUTHOOTFIN` remained readable with a 90px symbol cell; 4 panes loaded 376 candles each, Reset view restored all panes to spacing `9`, offset `0`, and automatic price scale; browser console had 0 errors. Harness remains `27/27`.
+## Iter 22 — Alert buzzer, notifications, and history
+- **Implemented:** price alerts now play a three-tone browser buzzer when triggered, show the existing in-app toast, and send a browser notification when permission is granted. Added an `Enable notifications` control for explicit permission.
+- **History:** added Active/History tabs in the Price alerts panel. Every trigger records symbol, target, direction, trigger price, and timestamp in persistent localStorage history, capped at the latest 200 events. Added Clear history.
+- **Verified live:** an alert trigger populated the History tab with a timestamped event; the alert panel stayed visible and the notification control rendered; browser console had 0 errors. Chart harness remains `27/27`.
+## Iter 23 — Resizable sidebar sections
+- **Implemented:** added drag handles for Stock information, Price alerts, and Import watchlist. Each section has an independent height, min/max bounds, responsive content overflow, and persisted size in chart settings localStorage. The alert resize handle hides automatically when there are no active/history alerts.
+- **Verified live:** stock-info drag changed its height from `155px` to `195px`; import remained independently at `165px`; handles rendered correctly and browser console had 0 errors. Chart harness remains `27/27`.
+## Iter 24 — Watchlist actions and indicator preferences
+- **Watchlists:** renamed the header actions to explicit `Rename` and `Delete` buttons with accessible labels; existing prompt/confirmation handlers remain wired to the active watchlist.
+- **Indicator settings:** every built-in indicator row now has a gear button. The settings popup supports applicable periods, factors, thresholds, colors, and line widths; changes persist locally and recompute every pane immediately. Pine rows also expose a settings entry explaining that Pine inputs are controlled by the script.
+- **Implemented preferences:** EMA fast/slow lengths and colors, VWAP color/width, Supertrend ATR/factor/color/width, Bollinger length/multiplier/color/width, RSI length/thresholds/color, Stochastic lengths/colors, ADX length/color, MACD lengths, plus Pivot/Ichimoku colors.
+- **Verified live:** EMA settings popup opened with five fields; changing Fast length stored `10` in preferences and recomputed without errors; Rename/Delete labels were present; browser console had 0 errors. Harness remains `27/27`.
+## Iter 25 — Chart range borders
+- **Implemented:** added thin 1px left and bottom borders to every chart canvas, with softer light-theme colors, making the price/time range boundaries visible in single and multi-pane layouts.
+- **Verified live:** computed left and bottom borders are both `1px solid`; no data-error overlays and 0 browser console errors. Harness remains `27/27`.
+## Iter 26 — Actual price/time axis separators
+- **Correction from recording:** the requested border was at the internal chart-axis boundaries, not only the canvas perimeter.
+- **Implemented:** canvas rendering now draws a thin vertical separator at the price-scale boundary (`plotW`) and a thin horizontal separator above the time-scale row (`H - TIME_H`), with dark/light theme contrast.
+- **Verified live:** chart canvas rendered at `817×684` with the new axis lines and no visible data errors; browser console had 0 errors. Harness remains `27/27`.
+## Iter 27 — Rebrand to MarketViewer
+- **Implemented:** changed the active product title, header, dynamic browser titles, alert notifications, server status, export filename, source comments, README files, optimization docs, archived copies, and log branding to `MarketViewer`.
+- **Renamed:** project directory `askmarkets-fast` → `MarketViewer`; branded documentation files `OPTIMIZE-ASKMARKETS.md` → `OPTIMIZE-MARKETVIEWER.md`.
+- **Compatibility:** retained existing `am-fast-*` localStorage keys so drawings, alerts, watchlists, layouts, Pine scripts, and chart settings remain available after the rebrand.
+- **Verified live:** page title and header both show `MarketViewer`; project folder is present under the new name; server listeners are active on ports `5173` and `8787`; 0 browser console errors, 0 visible data-error overlays; chart harness remains `27/27`.
+<!-- NEXT -->

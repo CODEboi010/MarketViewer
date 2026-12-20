@@ -1,0 +1,1744 @@
+/*
+ * ============================================================================
+ *  app.js — glue (multi-pane edition)
+ * ----------------------------------------------------------------------------
+ *  Pattern (copy into MarketViewer): state lives OUTSIDE renderers; data changes
+ *  bump a per-pane `version`; indicators recompute on version change; pixels
+ *  redraw on one rAF loop when dirty. Layouts: 1 / 2-up / 4-grid panes, each
+ *  pane is its own FastChart + symbol; click a pane to make it active —
+ *  symbol box, watchlist, drawings, replay, compare and alerts target it.
+ *  Engine toggle swaps all panes for TradingView's official widget.
+ * ============================================================================
+ */
+(function () {
+  const CFG = window.AM_CONFIG;
+  const $ = (s) => document.querySelector(s);
+  const LS = { drawings: 'am-fast-drawings-v1', alerts: 'am-fast-alerts-v1', alertHistory: 'am-fast-alert-history-v1', splits: 'am-fast-splits-v1', chartSize: 'am-fast-chartsize-v1' };
+  function loadChartSize() { try { return JSON.parse(localStorage.getItem(LS.chartSize)) || {}; } catch { return {}; } }
+  const savedSize = loadChartSize();
+  function saveChartSize() { try { localStorage.setItem(LS.chartSize, JSON.stringify(savedSize)); } catch { /* ignore */ } }
+
+  const state = {
+    tf: CFG.defaultTimeframe,
+    tz: savedSize.tz || 'Asia/Kolkata',
+    enabled: {},
+    engine: 'canvas',          // 'canvas' | 'tv'
+    seq: 0,
+    activeIdx: 0,
+    replay: { on: false, playing: false, idx: 0, timer: null, speed: 1 },
+    ticks: {},               // sym -> [{t,p}] live number stream (tick chart + LTP box)
+    compare: { on: false, sym: '', candles: [] },
+    quote: null,               // {provider, at}
+    lastSeries: {},            // active pane's last computed series
+    pineScripts: [],           // [{id,title,code}] — saved Pine scripts (localStorage)
+    pineCache: new Map(),      // key id|sym|tf|len|lastT -> PineTS output
+    pinePending: new Set(),
+    hiddenInd: new Set(),      // indicator legend eye-toggles (keys: ema/vwap/... or 'pine:<id>')
+    pineEnabled: true,
+    indPrefs: savedSize.indPrefs || {},
+    toolsPanelMode: '',        // '' | 'table' | 'tree'
+    keepDrawing: !!savedSize.keepDrawing,   // TV "Keep drawing": tool stays active after each drawing
+  };
+  document.querySelectorAll('[data-ind]').forEach((cb) => { state.enabled[cb.dataset.ind] = cb.checked; });
+
+  /* panes[i] = { idx, el, canvas, chart, legendEl, symbol, tf, candles, version, seq, aborter, info } */
+  let panes = [];
+  const activePane = () => panes[state.activeIdx];
+  const chart = () => activePane()?.chart;   // active pane's chart (legacy name kept short)
+
+  const legend = $('#ohlc-legend');
+  const loadingEl = $('#loading');
+  const badge = $('#source-badge');
+  const hud = $('#perf-hud');
+  if (!CFG.showPerfHud) hud.style.display = 'none';
+
+  const fmtTime = (t) => new Date(t * 1000).toLocaleString('en-IN', {
+    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: state.tz || undefined,
+  });
+
+  function showToast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(showToast._t); showToast._t = setTimeout(() => { t.hidden = true; }, 6000);
+  }
+
+  /* ---------------- legends & badge ---------------- */
+  function istDateNow() { return new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' })); }
+  function isMarketOpenIST() {
+    const d = istDateNow(); const day = d.getDay();
+    if (day === 0 || day === 6) return false;
+    const mins = d.getHours() * 60 + d.getMinutes();
+    return mins >= 555 && mins < 930;   // 09:15–15:30 IST
+  }
+  function ohlcHtml(sym, tf, c, cmpVal, cmpSym) {
+    const chg = ((c.c - c.o) / c.o * 100);
+    const col = c.c >= c.o ? '#26a69a' : '#ef5350';
+    let cmp = '';
+    if (cmpVal != null && Number.isFinite(cmpVal)) cmp = ` · <span style="color:#ffd54f">${cmpSym} ${cmpVal >= 0 ? '+' : ''}${cmpVal.toFixed(2)}%</span>`;
+    return `<b>${sym}</b> ${tf} · ${fmtTime(c.t)} IST · ` +
+      `O <span style="color:${col}">${AM.fmtPrice(c.o)}</span> H ${AM.fmtPrice(c.h)} L ${AM.fmtPrice(c.l)} C <span style="color:${col}">${AM.fmtPrice(c.c)}</span> · ` +
+      `<span style="color:${col}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</span> · Vol ${c.v.toLocaleString('en-IN')}${cmp}` + marketStatusTail(tf, c);
+  }
+  function marketStatusTail(tf, c) {
+    const info = activePane()?.info;
+    const fresh = info && Math.abs(Date.now() / 1000 - info.asOf) < 900;
+    const open = isMarketOpenIST() && fresh;
+    let tail = ` <span class="status-pill ${open ? 'open' : 'closed'}">${open ? 'Market open' : 'Market closed'}</span>`;
+    if (open && c) {
+      const step = AM.tfSeconds[tf] || 300;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const remain = step - (((nowSec - c.t) % step) + step) % step;
+      if (remain > 0 && remain <= step) tail += ` · ${String(Math.floor(remain / 60)).padStart(2, '0')}:${String(remain % 60).padStart(2, '0')} to bar close`;
+    }
+    return tail;
+  }
+  function paintLegend(c, idx) {
+    const p = activePane(); if (!p) return;
+    if (!c) { legend.textContent = p.symbol + ' · ' + p.tf; return; }
+    const cmp = (state.compare.on && idx != null && Array.isArray(state.lastSeries.compare)) ? state.lastSeries.compare[idx] : null;
+    legend.innerHTML = ohlcHtml(p.symbol, p.tf, c, cmp, state.compare.sym);
+  }
+  function paintPaneLegend(p, c) {
+    if (!p?.legendEl) return;
+    p.legendEl.textContent = c ? `${p.symbol} ${p.tf} · ${AM.fmtPrice(c.c)}` : `${p.symbol} ${p.tf}`;
+  }
+  function paintBadge() {
+    if (state.engine === 'tv') return;
+    const p = activePane(); const b = p?.info; if (!b) return;
+    const q = state.quote;
+    const freshQ = q && Date.now() - q.at < 20000;
+    const realtime = freshQ && q.provider === 'dhan';
+    const closed = !realtime && Date.now() / 1000 - b.asOf > 900;
+    const status = closed ? 'market closed' : realtime ? 'live' : 'delayed feed';
+    badge.textContent = `${b.source}${b.price ? ' · ' + AM.fmtPrice(b.price) : ''} · ${status}`;
+    badge.classList.toggle('demo', closed || String(b.source).includes('DEMO'));
+  }
+
+  /* ---------------- drawings & alerts storage ---------------- */
+  function loadAllDrawings() { try { return JSON.parse(localStorage.getItem(LS.drawings)) || {}; } catch { return {}; } }
+  function saveDrawings(sym, arr) {
+    const all = loadAllDrawings(); all[sym] = arr;
+    try { localStorage.setItem(LS.drawings, JSON.stringify(all)); } catch { /* ignore */ }
+  }
+  function loadDrawingsForPane(p) { if (p?.chart) p.chart.setDrawings(cloneDrawings(drawStore[p.symbol] || [])); }
+
+  /* Central drawing store: one source of truth per symbol. Every pane showing
+     that symbol (any timeframe — anchors are time+price) mirrors it live,
+     including mid-drag via onDrawingDrag broadcasts. Undo/redo per symbol. */
+  const drawStore = loadAllDrawings();
+  const drawUndo = {}, drawRedo = {};
+  function cloneDrawings(a) { return JSON.parse(JSON.stringify(a || [])); }
+  function broadcastDrawings(sym, arr, srcPane) {
+    drawStore[sym] = cloneDrawings(arr);
+    for (const p of panes) if (p !== srcPane && p.symbol === sym && p.chart) p.chart.setDrawings(cloneDrawings(arr));
+  }
+  function applyDrawings(sym, arr, srcPane, record = true) {
+    const cur = drawStore[sym] || [];
+    if (record && JSON.stringify(cur) !== JSON.stringify(arr)) {
+      (drawUndo[sym] ||= []).push(cloneDrawings(cur));
+      if (drawUndo[sym].length > 60) drawUndo[sym].shift();
+      drawRedo[sym] = [];
+    }
+    saveDrawings(sym, arr);
+    broadcastDrawings(sym, arr, srcPane);
+  }
+  let editedDrawing = null, editedDrawingPane = null;
+  function closeDrawingEditor() {
+    const el = $('#drawing-editor'); if (el) el.hidden = true;
+    editedDrawing = null; editedDrawingPane = null;
+  }
+  function showDrawingEditor(p, d) {
+    if (!p?.chart || !d) return;
+    $('#search-popup')?.setAttribute('hidden', '');
+    $('#ind-panel')?.setAttribute('hidden', '');
+    $('#settings-panel')?.setAttribute('hidden', '');
+    $('#layouts-panel')?.setAttribute('hidden', '');
+    editedDrawing = d; editedDrawingPane = p;
+    const el = $('#drawing-editor'); if (!el) return;
+    const color = $('#drawing-color'), width = $('#drawing-width'), opacity = $('#drawing-opacity');
+    color.value = /^#[0-9a-f]{6}$/i.test(d.color || '') ? d.color : '#4fc3f7';
+    width.value = String(d.width || 1.5);
+    opacity.value = String(d.opacity ?? 100);
+    $('#drawing-lock').textContent = d.locked ? 'Unlock' : 'Lock';
+    const pts = p.chart._getPoints(d);
+    let x = 20, y = 50;
+    try {
+      const wrapRect = $('#chart-wrap').getBoundingClientRect();
+      const paneRect = p.el.getBoundingClientRect();
+      if (pts[0] && p.chart._yFn) {
+        const px = p.chart._anchorPx(pts[0], p.chart.visible().start, p.chart._yFn);
+        const paneX = paneRect.left - wrapRect.left;
+        const paneY = paneRect.top - wrapRect.top;
+        x = Math.max(8, Math.min(wrapRect.width - 300, paneX + px.x + 12));
+        y = Math.max(35, Math.min(wrapRect.height - 150, paneY + px.y + 12));
+      }
+    } catch { /* default position */ }
+    el.style.left = x + 'px'; el.style.top = y + 'px'; el.hidden = false;
+  }
+  function updateEditedDrawing() {
+    if (!editedDrawing || !editedDrawingPane) return;
+    editedDrawing.color = $('#drawing-color').value;
+    editedDrawing.width = Number($('#drawing-width').value) || 1.5;
+    editedDrawing.opacity = Number($('#drawing-opacity').value) || 100;
+    editedDrawingPane.chart.dirty = true;
+    applyDrawings(editedDrawingPane.symbol, editedDrawingPane.chart.drawings, editedDrawingPane, false);
+  }
+  function deleteEditedDrawing() {
+    if (!editedDrawing || !editedDrawingPane) return;
+    const p = editedDrawingPane, arr = p.chart.drawings.filter((x) => x !== editedDrawing);
+    p.chart.setDrawings(cloneDrawings(arr)); applyDrawings(p.symbol, arr, p);
+    closeDrawingEditor();
+  }
+  function duplicateEditedDrawing() {
+    if (!editedDrawing || !editedDrawingPane) return;
+    const copy = cloneDrawings([editedDrawing])[0];
+    const pts = pchartPoints(copy);
+    for (const a of pts) { a.t += (AM.tfSeconds[editedDrawingPane.tf] || 300) * 3; a.p *= 1.002; }
+    editedDrawingPane.chart.drawings.push(copy);
+    applyDrawings(editedDrawingPane.symbol, editedDrawingPane.chart.drawings, editedDrawingPane);
+    editedDrawingPane.chart.dirty = true;
+    showDrawingEditor(editedDrawingPane, copy);
+  }
+  function pchartPoints(d) {
+    const out = [];
+    for (const key of ['a', 'b', 'c']) if (d[key]) out.push(d[key]);
+    if (d.points) out.push(...d.points);
+    return out;
+  }
+  function undoDrawings() {
+    const p = activePane(); if (!p) return;
+    const st = drawUndo[p.symbol];
+    if (!st?.length) { showToast('Nothing to undo on ' + p.symbol); return; }
+    (drawRedo[p.symbol] ||= []).push(cloneDrawings(drawStore[p.symbol] || []));
+    applyDrawings(p.symbol, st.pop(), p, false);
+  }
+  function redoDrawings() {
+    const p = activePane(); if (!p) return;
+    const st = drawRedo[p.symbol];
+    if (!st?.length) { showToast('Nothing to redo on ' + p.symbol); return; }
+    (drawUndo[p.symbol] ||= []).push(cloneDrawings(drawStore[p.symbol] || []));
+    applyDrawings(p.symbol, st.pop(), p, false);
+  }
+
+  function loadAlerts() { try { return JSON.parse(localStorage.getItem(LS.alerts)) || []; } catch { return []; } }
+  function saveAlerts(a) { try { localStorage.setItem(LS.alerts, JSON.stringify(a)); } catch { /* ignore */ } }
+  function loadAlertHistory() { try { return JSON.parse(localStorage.getItem(LS.alertHistory)) || []; } catch { return []; } }
+  function saveAlertHistory(a) { try { localStorage.setItem(LS.alertHistory, JSON.stringify(a.slice(-200))); } catch { /* ignore */ } }
+  let alerts = loadAlerts();
+  let alertHistory = loadAlertHistory();
+  let alertTab = 'active';
+  let alertAudio = null;
+  function requestAlertNotifications() {
+    if (!('Notification' in window)) { showToast('Browser notifications are not supported here.'); return; }
+    if (Notification.permission === 'granted') { showToast('Alert notifications are enabled.'); return; }
+    Notification.requestPermission().then((permission) => {
+      showToast(permission === 'granted' ? 'Alert notifications enabled.' : 'Notification permission was not granted.');
+    }).catch(() => showToast('Could not request notification permission.'));
+  }
+  function playAlertBuzzer() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      alertAudio ||= new AudioCtx();
+      if (alertAudio.state === 'suspended') alertAudio.resume().catch(() => {});
+      const now = alertAudio.currentTime;
+      [880, 660, 880].forEach((frequency, i) => {
+        const osc = alertAudio.createOscillator();
+        const gain = alertAudio.createGain();
+        const start = now + i * 0.18;
+        osc.type = 'square'; osc.frequency.value = frequency;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.12);
+        osc.connect(gain); gain.connect(alertAudio.destination);
+        osc.start(start); osc.stop(start + 0.14);
+      });
+    } catch { /* audio is optional and may be blocked until user interaction */ }
+  }
+  function renderAlerts() {
+    const box = $('#alerts-box'), list = $('#alerts-list'), history = $('#alerts-history');
+    box.hidden = !alerts.length && !alertHistory.length;
+    const alertResize = document.querySelector('[data-side-resize="alerts"]');
+    if (alertResize) alertResize.hidden = box.hidden;
+    $('#alerts-count').textContent = alerts.length ? `(${alerts.length})` : '';
+    list.innerHTML = '';
+    for (const a of alerts) {
+      const row = document.createElement('div'); row.className = 'alert-row';
+      row.innerHTML = `<span><span class="a-sym">${a.sym}</span> ${a.dir === 'above' ? '▲' : '▼'} ${AM.fmtPrice(a.price)}</span>`;
+      const del = document.createElement('button'); del.className = 'a-del'; del.textContent = '×'; del.title = 'Delete alert'; del.type = 'button';
+      del.addEventListener('click', () => { alerts = alerts.filter((x) => x.id !== a.id); saveAlerts(alerts); renderAlerts(); });
+      row.appendChild(del); list.appendChild(row);
+    }
+    history.innerHTML = alertHistory.length ? alertHistory.slice().reverse().map((h) =>
+      `<div class="alert-history-row"><span><b>${h.sym}</b> ${h.dir === 'above' ? '▲' : '▼'} ${AM.fmtPrice(h.price)} → ${AM.fmtPrice(h.triggerPrice)}</span><span class="history-time">${new Date(h.at).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span></div>`
+    ).join('') : '<p class="hint">No triggered alerts yet.</p>';
+    list.hidden = alertTab !== 'active';
+    history.hidden = alertTab !== 'history';
+    $('#alerts-history-clear').hidden = alertTab !== 'history' || !alertHistory.length;
+    document.querySelectorAll('[data-alert-tab]').forEach((b) => b.classList.toggle('on', b.dataset.alertTab === alertTab));
+  }
+  function checkAlerts(sym, price) {
+    if (price == null) return;
+    let changed = false;
+    for (const a of alerts) {
+      if (a.sym !== sym) continue;
+      const hit = a.dir === 'above' ? price >= a.price : price <= a.price;
+      if (hit && Date.now() - (a.lastFired || 0) > 60000) {
+        a.lastFired = Date.now(); changed = true;
+        const msg = `🔔 ${a.sym} crossed ${a.dir} ${AM.fmtPrice(a.price)} — now ${AM.fmtPrice(price)}`;
+        alertHistory.push({ id: Date.now() + Math.random(), sym: a.sym, price: a.price, triggerPrice: price, dir: a.dir, at: Date.now() });
+        saveAlertHistory(alertHistory);
+        playAlertBuzzer();
+        showToast(msg);
+        try { if (Notification.permission === 'granted') new Notification('MarketViewer alert', { body: msg }); } catch { /* ignore */ }
+      }
+    }
+    if (changed) saveAlerts(alerts);
+    if (changed) renderAlerts();
+  }
+
+  /* ---------------- Pine editor (PineTS) ---------------- */
+  const PINE_KEY = 'am-fast-pine-v1';
+  function loadPineScriptsLS() { try { return JSON.parse(localStorage.getItem(PINE_KEY)) || []; } catch { return []; } }
+  function savePineScripts() { try { localStorage.setItem(PINE_KEY, JSON.stringify(state.pineScripts)); } catch { /* ignore */ } }
+  function pineStatus(msg, isErr) {
+    const el = $('#pine-status'); if (!el) return;
+    el.textContent = msg;
+    el.className = 'pine-status' + (isErr ? ' err' : ' ok');
+  }
+  function pineScale(seriesList) {
+    for (const s of seriesList) for (const v of s.values) if (Number.isFinite(v) && (v < -0.5 || v > 100.5)) return 'auto';
+    return '0-100';
+  }
+  function queuePineRun(p, sc, eff, key) {
+    if (state.pinePending.has(key)) return;
+    state.pinePending.add(key);
+    AM.Pine.run(sc.code, eff)
+      .then((out) => {
+        state.pinePending.delete(key);
+        state.pineCache.set(key, out);
+        if (p === activePane()) { p.version++; recomputePane(p); }
+      })
+      .catch((err) => {
+        state.pinePending.delete(key);
+        state.pineCache.set(key, { title: sc.title, overlay: true, series: [] });   // don't loop on broken scripts
+        pineStatus(`Error running "${sc.title}": ${(err && err.message) || err}`, true);
+      });
+  }
+  function renderPineChips() {
+    const host = $('#pine-chips'); if (!host) return;
+    host.innerHTML = '';
+    if (!state.pineScripts.length) {
+      pineStatus('No Pine scripts loaded. Paste Pine code above and press Run / Add.', false);
+    } else {
+      pineStatus(`${state.pineScripts.length} Pine script${state.pineScripts.length === 1 ? '' : 's'} loaded. Click a chip to edit or × to remove.`, false);
+    }
+    for (const sc of state.pineScripts) {
+      const chip = document.createElement('span');
+      chip.className = 'pine-chip'; chip.title = 'Load this script into the editor';
+      const label = document.createElement('span'); label.textContent = '⌨ ' + sc.title;
+      label.addEventListener('click', () => { $('#pine-code').value = sc.code; });
+      const del = document.createElement('button'); del.textContent = '×'; del.title = 'Remove script'; del.type = 'button';
+      del.addEventListener('click', () => {
+        state.pineScripts = state.pineScripts.filter((x) => x.id !== sc.id);
+        for (const k of [...state.pineCache.keys()]) if (k.startsWith(sc.id + '|')) state.pineCache.delete(k);
+        savePineScripts(); renderPineChips();
+        const p = activePane(); if (p) { p.version++; recomputePane(p); }
+      });
+      chip.append(label, del);
+      host.appendChild(chip);
+    }
+  }
+  async function runPineFromEditor() {
+    const code = $('#pine-code').value.trim();
+    if (!code) { pineStatus('Paste some Pine code first.', true); return; }
+    const p = activePane(); if (!p?.candles.length) { pineStatus('Chart has no candles yet — wait for load.', true); return; }
+    const btn = $('#pine-run'); btn.disabled = true;
+    pineStatus('Running via PineTS…');
+    try {
+      const eff = effCandlesFor(p);
+      const out = await AM.Pine.run(code, eff);
+      if (!out.series.length) {
+        pineStatus(`"${out.title}" ran but produced no plots — check your plot() calls (and that it's an indicator(), not strategy()). Nothing was added.`, true);
+        return;
+      }
+      let sc = state.pineScripts.find((s) => s.code === code);
+      if (!sc) {
+        sc = { id: 'p' + Date.now(), title: out.title || AM.Pine.parseTitle(code), code };
+        state.pineScripts.push(sc); savePineScripts();
+      }
+      const key = sc.id + '|' + p.symbol + '|' + p.tf + '|' + eff.length + '|' + (eff[eff.length - 1]?.t || 0);
+      state.pineCache.set(key, out);
+      renderPineChips();
+      p.version++; recomputePane(p);
+      pineStatus(`✓ "${out.title}" — ${out.series.length} plot(s) ${out.overlay ? 'on the price pane' : 'in their own sub-pane'}${out.drawingObjects ? ` · note: script also draws ${out.drawingObjects} label/line/box object(s) (not rendered yet)` : ''}. Saved — it re-runs automatically on symbol/timeframe changes.`, false);
+    } catch (err) {
+      pineStatus('Error: ' + ((err && err.message) || err), true);
+    } finally { btn.disabled = false; }
+  }
+  state.pineScripts = loadPineScriptsLS();
+  renderPineChips();
+
+  /* ---------------- computation ---------------- */
+  function effCandlesFor(p) {
+    if (p === activePane() && state.replay.on) return p.candles.slice(0, Math.max(1, state.replay.idx));
+    return p.candles;
+  }
+  function recomputePane(p) {
+    if (!p?.chart) return;
+    const eff = effCandlesFor(p);
+    const series = AM.computeAll(eff, state.enabled, p.version, state.indPrefs);
+    series.indPrefs = state.indPrefs;
+    { // indicator-legend eye toggles: hidden series are dropped before sub-pane selection
+      const H = state.hiddenInd;
+      if (H.has('ema')) { delete series.emaFast; delete series.emaSlow; }
+      if (H.has('vwap')) delete series.vwap;
+      if (H.has('st')) delete series.supertrend;
+      if (H.has('bb')) delete series.bb;
+      if (H.has('ich')) delete series.ichimoku;
+      if (H.has('piv')) delete series.pivots;
+      if (H.has('rsi')) delete series.rsi;
+      if (H.has('stoch')) delete series.stoch;
+      if (H.has('adx')) delete series.adx;
+      if (H.has('macd')) delete series.macd;
+    }
+    if (p === activePane()) {
+      series.panes = [];
+      const ip = state.indPrefs;
+      if (state.enabled.rsi && series.rsi) series.panes.push({ label: 'RSI', lines: [ip.rsi?.oversold ?? 30, ip.rsi?.overbought ?? 70], scale: '0-100', plots: [{ data: series.rsi, color: ip.rsi?.color || '#ab47bc' }] });
+      else if (state.enabled.stoch && series.stoch) series.panes.push({ label: 'Stochastic', lines: [20, 80], scale: '0-100', plots: [{ data: series.stoch.k, color: ip.stoch?.kColor || '#4fc3f7' }, { data: series.stoch.d, color: ip.stoch?.dColor || '#ff8a65' }] });
+      else if (state.enabled.adx && series.adx) series.panes.push({ label: 'ADX', lines: [25], scale: '0-100', plots: [{ data: series.adx, color: ip.adx?.color || '#26a69a' }] });
+      // Pine scripts: overlay plots on the price pane, the rest get their own sub-pane
+      series.pineOverlay = [];
+      for (const sc of (state.pineEnabled ? state.pineScripts : [])) {
+        if (state.hiddenInd.has('pine:' + sc.id)) continue;
+        const key = sc.id + '|' + p.symbol + '|' + p.tf + '|' + eff.length + '|' + (eff[eff.length - 1]?.t || 0);
+        const hit = state.pineCache.get(key);
+        if (!hit) { queuePineRun(p, sc, eff, key); continue; }
+        if (hit.overlay) {
+          for (const s of hit.series) series.pineOverlay.push({ data: s.values, color: s.color || '#4fc3f7', width: s.width, label: s.name });
+        } else if (hit.series.length) {
+          series.panes.push({ label: hit.title || sc.title, lines: [], scale: pineScale(hit.series), plots: hit.series.map((s) => ({ data: s.values, color: s.color || '#4fc3f7', style: s.style, width: s.width })) });
+        }
+      }
+      if (state.compare.on && state.compare.candles.length && eff.length) {
+        const cmap = new Map(state.compare.candles.map((c) => [c.t, c.c]));
+        let baseM = null, baseC = null;
+        const rel = new Array(eff.length).fill(NaN);
+        for (let i = 0; i < eff.length; i++) {
+          const cc = cmap.get(eff[i].t);
+          if (cc == null) continue;
+          if (baseM == null) { baseM = eff[i].c; baseC = cc; }
+          rel[i] = (cc / baseC) / (eff[i].c / baseM) * 100 - 100;
+        }
+        series.compare = rel;
+      }
+      series.ticks = state.ticks[p.symbol] || [];
+      state.lastSeries = series;
+      renderIndLegend();
+    }
+    p.chart.setData(eff, series);
+  }
+  function recomputeAll() { panes.forEach(recomputePane); }
+
+  /* ---------------- render loop ---------------- */
+  let frames = 0, draws = 0, fpsAt = performance.now(), drawMs = 0;
+  function loop() {
+    requestAnimationFrame(loop);
+    frames++;
+    for (const p of panes) if (p.chart?.dirty) { drawMs = p.chart.draw(); draws++; }
+    const now = performance.now();
+    if (now - fpsAt > 500) {
+      const fps = Math.round(frames * 1000 / (now - fpsAt));
+      const bars = panes.reduce((a, p) => a + p.candles.length, 0);
+      if (CFG.showPerfHud && state.engine !== 'tv') hud.textContent = `${fps} fps · draw ${drawMs.toFixed(1)}ms · ${draws} draws/0.5s · ${bars} bars`;
+      frames = 0; draws = 0; fpsAt = now;
+    }
+  }
+  requestAnimationFrame(loop);
+
+  /* ---------------- TradingView engine ---------------- */
+  let tvScriptPromise = null, tvSeq = 0;
+  const TV_INTERVAL = { '1m': '1', '2m': '2', '5m': '5', '15m': '15', '30m': '30', '1H': '60', '1D': 'D', '1W': 'W' };
+  function tvSymbol(sym) {
+    const s = sym.toUpperCase();
+    // Verified live (13 Dec 2026): free widget rejects NSE:*, accepts BSE:* daily end-of-day.
+    if (s === 'SENSEX') return 'BSE:SENSEX';
+    if (s === 'BTC') return 'BINANCE:BTCUSDT';
+    if (s === 'ETH') return 'BINANCE:ETHUSDT';
+    if (CFG.knownIndices.includes(s)) return 'NSE:' + s;
+    return 'BSE:' + s;
+  }
+  function loadTvScript() {
+    if (window.TradingView) return Promise.resolve();
+    if (!tvScriptPromise) {
+      tvScriptPromise = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.src = 'https://s3.tradingview.com/tv.js';
+        s.onload = resolve; s.onerror = reject;
+        document.head.appendChild(s);
+      });
+    }
+    return tvScriptPromise;
+  }
+  async function renderTvWidget(sym, tf) {
+    const my = ++tvSeq;
+    try { await loadTvScript(); }
+    catch (e) { badge.textContent = 'TradingView failed to load — back to canvas'; setEngine('canvas'); return; }
+    if (my !== tvSeq || state.engine !== 'tv') return;
+    $('#tv-container').innerHTML = '';
+    const tsym = tvSymbol(sym);
+    new window.TradingView.widget({
+      autosize: true, symbol: tsym,
+      interval: tsym.startsWith('BSE:') ? 'D' : (TV_INTERVAL[tf] || '5'),
+      timezone: 'Asia/Kolkata', theme: 'dark', style: '1', locale: 'en',
+      toolbar_bg: '#0e1217', enable_publishing: false, allow_symbol_change: true,
+      container_id: 'tv-container',
+    });
+  }
+  function setEngine(engine) {
+    state.engine = engine;
+    document.querySelectorAll('#engine-group button').forEach((b) => b.classList.toggle('on', b.dataset.engine === engine));
+    $('#panes').hidden = engine === 'tv';
+    $('#tv-host').hidden = engine !== 'tv';
+    hud.style.display = (engine === 'tv' || !CFG.showPerfHud) ? 'none' : '';
+    const p = activePane();
+    if (engine === 'tv') { if (p) loadSymbol(p.symbol, state.tf); }
+    else { recomputeAll(); if (!panes.some((x) => x.candles.length)) loadAllPanes(); }
+  }
+
+  /* ---------------- pane construction ---------------- */
+  const PANE_DEFAULTS = [
+    'RELIANCE', 'NIFTY', 'BANKNIFTY', 'SENSEX',
+    'TCS', 'INFY', 'HDFCBANK', 'SBIN',
+    'ITC', 'ADANIENT', 'ICICIBANK', 'AXISBANK',
+  ];
+  function createPane(idx, symbol) {
+    const el = document.createElement('div');
+    el.className = 'pane' + (idx === state.activeIdx ? ' active' : '');
+    el.innerHTML = `<canvas class="chart-canvas" aria-label="Price chart"></canvas><div class="pane-legend"></div>`;
+    const p = {
+      idx, el, canvas: el.querySelector('canvas'), legendEl: el.querySelector('.pane-legend'),
+      symbol: symbol.toUpperCase(), tf: state.tf, candles: [], version: 0, seq: 0, aborter: null, info: null, chart: null,
+    };
+    p.chart = new AM.FastChart(p.canvas, {
+      onHover: (c, hidx) => {
+        paintPaneLegend(p, c);
+        if (p === activePane()) paintLegend(c || effCandlesFor(p).slice(-1)[0], hidx);
+        for (const q of panes) if (q !== p && q.chart) q.chart.setHoverAt(c ? c.t : null);   // time-synced crosshair
+      },
+      onDrawingChange: (arr) => applyDrawings(p.symbol, arr, p),
+      onDrawingDrag: (arr) => broadcastDrawings(p.symbol, arr, p),
+      onDrawingComplete: (d) => {
+        if (p === activePane()) showDrawingEditor(p, d);
+        if (p === activePane() && !state.keepDrawing) setTool('');
+      },
+      onContextMenu: (e, info) => showChartCtxMenu(p, e, info),
+      onResize: (v) => { Object.assign(savedSize, v); saveChartSize(); },
+      onTextRequest: (anchor) => {
+        // Inline input instead of prompt() — prompt() is suppressed in many webviews.
+        const wrap = $('#chart-wrap'); const ch = p.chart;
+         let px = { x: 10, y: 10 };
+         try {
+           if (ch._yFn) {
+             const local = ch._anchorPx(anchor, ch.visible().start, ch._yFn);
+             const wr = wrap.getBoundingClientRect(), pr = p.el.getBoundingClientRect();
+             px = { x: pr.left - wr.left + local.x, y: pr.top - wr.top + local.y };
+           }
+         } catch { /* fallback */ }
+        const inp = document.createElement('input');
+        inp.className = 'text-input'; inp.placeholder = 'Annotation… (Enter ↵)';
+        inp.style.left = Math.max(4, Math.min(px.x, wrap.clientWidth - 190)) + 'px';
+        inp.style.top = Math.max(4, px.y - 24) + 'px';
+        wrap.appendChild(inp); inp.focus();
+        let done = false;
+        const commit = () => {
+          if (done) return; done = true;
+          const txt = inp.value.trim(); inp.remove();
+           if (txt) {
+             const drawing = { kind: 'text', a: { ...anchor }, text: txt };
+             p.chart.addDrawing(drawing);
+             showDrawingEditor(p, drawing);
+           }
+          if (p === activePane() && !state.keepDrawing) setTool('');
+        };
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') commit();
+          else if (e.key === 'Escape') { done = true; inp.remove(); if (p === activePane()) setTool(''); }
+          e.stopPropagation();
+        });
+        inp.addEventListener('pointerdown', (e) => e.stopPropagation());
+        inp.addEventListener('blur', commit);
+      },
+    });
+    p.chart.type = $('#chart-type')?.value || 'candles';
+    p.chart.logScale = $('#log-scale')?.checked || false;
+    if (savedSize.subFrac != null) p.chart.subFrac = savedSize.subFrac;
+    if (savedSize.axisW) p.chart.axisW = savedSize.axisW;
+    if (savedSize.theme) p.chart.theme = savedSize.theme;
+    if (savedSize.showGrid === false) p.chart.showGrid = false;
+    if (savedSize.showLastLine === false) p.chart.showLastLine = false;
+    if (savedSize.showVolume === false) p.chart.showVolume = false;
+    if (savedSize.scaleMode) { p.chart.scaleMode = savedSize.scaleMode; p.chart.logScale = savedSize.scaleMode === 'log'; }
+    p.chart.tz = savedSize.tz || 'Asia/Kolkata';
+    el.addEventListener('pointerdown', () => { if (state.activeIdx !== idx) setActivePane(idx); });
+    return p;
+  }
+  function setActivePane(idx) {
+    state.activeIdx = idx;
+    panes.forEach((p, i) => p.el.classList.toggle('active', i === idx));
+    const p = activePane(); if (!p) return;
+    p.chart.drawingMode = currentTool;   // tools follow the active pane
+    $('#symbol-input').value = p.symbol;
+    document.title = `${p.symbol} ${p.tf} · MarketViewer`;
+    paintLegend(effCandlesFor(p).slice(-1)[0]);
+    paintPaneLegend(p, effCandlesFor(p).slice(-1)[0]);
+    paintBadge();
+    paintWlDetail(p.symbol);
+    loadIsmDetail(p.symbol);
+    recomputePane(p);
+  }
+  /* Pane split weights (persisted) + drag splitters */
+  let splitW = { c2: [0.5, 0.5], r4: [0.5, 0.5], c4a: [0.5, 0.5], c4b: [0.5, 0.5] };
+  try { Object.assign(splitW, JSON.parse(localStorage.getItem(LS.splits)) || {}); } catch { /* defaults */ }
+  function saveSplits() { try { localStorage.setItem(LS.splits, JSON.stringify(splitW)); } catch { /* ignore */ } }
+  function flexW(el, w) { if (el) el.style.flex = `${Math.max(0.001, w)} 1 0`; }
+  function makeSplitter(kind, containerEl, apply) {
+    const d = document.createElement('div');
+    d.className = kind === 'v' ? 'splitter-v' : 'splitter-h';
+    d.title = 'Drag to resize'; d.setAttribute('role', 'separator');
+    d.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { d.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+      const move = (ev) => {
+        const r = containerEl.getBoundingClientRect();
+        const ratio = kind === 'v' ? (ev.clientX - r.left) / r.width : (ev.clientY - r.top) / r.height;
+        apply(Math.min(0.88, Math.max(0.12, ratio)));
+      };
+      const up = () => { d.removeEventListener('pointermove', move); d.removeEventListener('pointerup', up); saveSplits(); };
+      d.addEventListener('pointermove', move);
+      d.addEventListener('pointerup', up);
+    });
+    return d;
+  }
+  function setLayout(n) {
+    const host = $('#panes');
+    const keep = panes.map((p) => p.symbol);
+    n = Math.min(12, Math.max(1, Number(n) || 1));
+    state.activeIdx = Math.min(state.activeIdx, n - 1);
+    host.className = 'panes layout-' + n;
+    host.innerHTML = '';
+    panes = [];
+    const mk = (i) => {
+      const p = createPane(i, keep[i] || PANE_DEFAULTS[i] || CFG.popularSymbols?.[i] || 'TCS');
+      host.appendChild(p.el); panes[i] = p; return p;
+    };
+    for (let i = 0; i < n; i++) mk(i);
+    const count = $('#layout-count'); if (count) count.value = String(n);
+    // Avoid firing a dozen provider requests in the same event loop when a
+    // large layout is selected; that caused intermittent empty/error panes
+    // with Yahoo/ISM rate limits.
+    panes.forEach((p, i) => setTimeout(() => {
+      if (panes.includes(p)) loadPane(p, p.symbol, state.tf);
+    }, i * 90));
+    setActivePane(state.activeIdx);
+  }
+  function loadAllPanes() {
+    panes.forEach((p, i) => setTimeout(() => {
+      if (panes.includes(p)) loadPane(p, p.symbol, state.tf);
+    }, i * 90));
+  }
+
+  /* ---------------- data loading ---------------- */
+  async function loadPane(p, symbol, tf) {
+    symbol = (AM.parseSymbols(String(symbol))[0] || String(symbol)).toUpperCase();
+    p.symbol = symbol; p.tf = tf;
+    const mySeq = ++p.seq;
+    if (p.aborter) p.aborter.abort();
+    p.aborter = new AbortController();
+    const isActive = p === activePane();
+    if (isActive && state.engine === 'canvas') { loadingEl.hidden = false; badge.textContent = 'loading…'; badge.classList.remove('demo'); }
+    document.querySelectorAll('.wl-row').forEach((r) => r.classList.toggle('active', r.dataset.sym === p.symbol && isActive));
+    try {
+      const r = await AM.getCandles(p.symbol, tf, p.aborter.signal);
+      if (mySeq !== p.seq) return;
+      p.candles = r.candles;
+      // Long intervals commonly contain far fewer candles than intraday
+      // charts. Fit them into the available plot instead of inheriting a
+      // zoomed-in 1m/5m spacing from the previous symbol or timeframe.
+      if (['4H', '1W', '1M'].includes(tf)) {
+        const plotW = p.chart.plotW();
+        p.chart.spacing = Math.max(4, Math.min(18, (plotW / Math.max(1, p.candles.length)) * 0.86));
+      } else {
+        // Do not carry a zoomed-out long-timeframe spacing into intraday data.
+        p.chart.spacing = 9;
+      }
+      p.version++;
+      p.info = { source: r.source, asOf: r.asOf || r.candles[r.candles.length - 1].t, price: r.price || r.candles[r.candles.length - 1].c, prevClose: r.prevClose };
+      p.chart.offset = 0; p.chart.hoverIdx = -1;
+      if (savedSize.autoScale !== false) p.chart.manualScale = null;
+      loadDrawingsForPane(p);
+      if (isActive) {
+        exitReplay();
+        recomputePane(p);
+        paintLegend(p.candles[p.candles.length - 1]);
+        paintBadge();
+        paintWlDetail(p.symbol);
+        loadIsmDetail(p.symbol);
+        if (state.toolsPanelMode) renderToolsPanel();
+        $('#symbol-input').value = p.symbol;
+        document.title = `${p.symbol} ${p.tf} · MarketViewer`;
+        if (state.compare.on) loadCompare();
+      } else recomputePane(p);
+      if (isActive) { const err = $('#data-error'); if (err) err.hidden = true; }
+      paintPaneLegend(p, p.candles[p.candles.length - 1]);
+      watchlist.setPrice(p.symbol, p.info.price, r.prevClose, true);
+      checkAlerts(p.symbol, p.info.price);
+    } catch (e) {
+      if (mySeq !== p.seq || e.name === 'AbortError') return;
+      if (isActive) {
+        badge.textContent = 'data unavailable';
+        badge.classList.add('demo');
+        loadingEl.hidden = true;
+        const err = $('#data-error'), msg = $('#data-error-msg');
+        if (err) { err.hidden = false; if (msg) msg.textContent = e.message || String(e); }
+        paintLegend(null);
+      }
+      paintPaneLegend(p, null);
+    } finally {
+      if (isActive && mySeq === p.seq) loadingEl.hidden = true;
+    }
+  }
+  async function loadSymbol(symbol, tf) {
+    const p = activePane(); if (!p) return;
+    state.tf = tf;
+    if (state.engine === 'tv') {
+      p.symbol = (AM.parseSymbols(String(symbol))[0] || String(symbol)).toUpperCase();
+      loadingEl.hidden = true;
+      const ts = tvSymbol(p.symbol);
+      badge.textContent = 'TradingView widget · ' + ts +
+        (ts.startsWith('BSE:') ? ' · daily, end-of-day (free-widget limit)'
+          : CFG.knownIndices.includes(p.symbol) ? ' · NSE indices blocked in free widget, use My chart' : '');
+      badge.classList.remove('demo');
+      paintLegend(null);
+      $('#symbol-input').value = p.symbol;
+      document.title = `${p.symbol} ${p.tf} · MarketViewer`;
+      renderTvWidget(p.symbol, tf);
+      return;
+    }
+    return loadPane(p, symbol, tf);
+  }
+
+  /* ---------------- compare ---------------- */
+  async function loadCompare() {
+    const sym = state.compare.sym; if (!sym) return;
+    try {
+      const r = await AM.getCandles(sym, state.tf);
+      if (state.compare.sym !== sym) return;
+      state.compare.candles = r.candles;
+      const p = activePane(); if (p) { p.version++; recomputePane(p); }
+    } catch { /* decorative */ }
+  }
+
+  /* ---------------- replay ---------------- */
+  const replayBar = $('#replay-bar'), replaySlider = $('#replay-slider'), replayLabel = $('#replay-label');
+  function replayPaint() {
+    const cs = activePane()?.candles || [];
+    const c = cs[Math.min(cs.length - 1, Math.max(0, state.replay.idx - 1))];
+    replayLabel.textContent = c ? `${fmtTime(c.t)} IST · bar ${state.replay.idx}/${cs.length} · C ${AM.fmtPrice(c.c)}` : '—';
+    replaySlider.value = state.replay.idx;
+  }
+  function setReplayIdx(n) {
+    const p = activePane(); if (!p) return;
+    state.replay.idx = Math.max(10, Math.min(p.candles.length, n));
+    p.version++;
+    p.chart.offset = 0;
+    recomputePane(p); replayPaint();
+    paintLegend(effCandlesFor(p).slice(-1)[0]);
+  }
+  function startReplayTimer() {
+    stopReplayPlay();
+    state.replay.playing = true;
+    $('#replay-play').textContent = '⏸ Pause';
+    state.replay.timer = setInterval(() => {
+      const pp = activePane(); if (!pp || state.replay.idx >= pp.candles.length) { stopReplayPlay(); return; }
+      setReplayIdx(state.replay.idx + 1);
+    }, Math.max(60, 350 / (state.replay.speed || 1)));
+  }
+  function stopReplayPlay() {
+    state.replay.playing = false;
+    if (state.replay.timer) { clearInterval(state.replay.timer); state.replay.timer = null; }
+    $('#replay-play').textContent = '▶ Play';
+  }
+  function exitReplay() {
+    if (!state.replay.on) return;
+    state.replay.on = false; stopReplayPlay();
+    replayBar.hidden = true;
+    $('#replay-toggle').textContent = 'Replay';
+  }
+  function toggleReplay() {
+    const p = activePane(); if (!p) return;
+    if (state.replay.on) { exitReplay(); p.version++; recomputePane(p); paintLegend(p.candles[p.candles.length - 1]); return; }
+    if (!p.candles.length) return;
+    state.replay.on = true;
+    state.replay.idx = p.candles.length;
+    replayBar.hidden = false;
+    replaySlider.max = p.candles.length; replaySlider.min = 10;
+    $('#replay-toggle').textContent = '● Replaying';
+    replayPaint();
+  }
+
+  /* ---------------- quotes & live tick stream ---------------- */
+  let ltpFlashTimer = null;
+  function updateLtp(sym, price) {
+    const p = activePane(); if (!p || p.symbol !== sym) return;
+    const prev = state.lastTickPrice;
+    const el = $('#ltp-price'), chgEl = $('#ltp-chg'), box = $('#ltp-box');
+    const prevClose = p.info?.prevClose;
+    el.textContent = AM.fmtPrice(price);
+    if (prevClose) {
+      const c = (price - prevClose) / prevClose * 100;
+      chgEl.textContent = `${c >= 0 ? '+' : ''}${c.toFixed(2)}%`;
+      chgEl.style.color = c >= 0 ? '#26a69a' : '#f23645';
+    }
+    if (prev != null && price !== prev) {
+      box.classList.remove('flash-up', 'flash-dn');
+      void box.offsetWidth;
+      box.classList.add(price > prev ? 'flash-up' : 'flash-dn');
+      clearTimeout(ltpFlashTimer);
+      ltpFlashTimer = setTimeout(() => box.classList.remove('flash-up', 'flash-dn'), 260);
+    }
+    state.lastTickPrice = price;
+  }
+  function appendTick(sym, price, tSec) {
+    if (price == null || !Number.isFinite(price)) return;
+    const arr = (state.ticks[sym] ||= []);
+    arr.push({ t: tSec || Math.floor(Date.now() / 1000), p: price });
+    if (arr.length > 1200) arr.shift();
+    updateLtp(sym, price);
+    const p = activePane();
+    if (p && p.symbol === sym && p.chart.type === 'ticks') { p.version++; recomputePane(p); }
+  }
+  function applyQuoteToPanes(sym, q) {
+    let matched = false;
+    for (const p of panes) {
+      if (p.symbol !== sym || !p.candles.length) continue;
+      matched = true;
+      if (p.info) { p.info.price = q.price; p.info.asOf = q.asOf || p.info.asOf; if (q.prevClose != null) p.info.prevClose = q.prevClose; }
+      appendTick(sym, q.price, q.asOf);
+      if (p === activePane() && state.replay.on) continue;
+      const cur = p.candles[p.candles.length - 1];
+      if (q.asOf && q.asOf < cur.t - (AM.tfSeconds[p.tf] || 300) * 2) continue;   // stale quote: don't rewrite a newer bar
+      cur.c = q.price; cur.h = Math.max(cur.h, q.price); cur.l = Math.min(cur.l, q.price);
+      if (q.volume != null && Number.isFinite(+q.volume)) cur.v = Math.max(cur.v || 0, +q.volume);
+      p.version++; recomputePane(p);
+      if (p === activePane()) { paintBadge(); if (p.chart.hoverIdx < 0) paintLegend(effCandlesFor(p).slice(-1)[0]); paintWlDetail(sym); }
+    }
+    if (matched) appendTick(sym, q.price, q.asOf);   // one real tick per quote, panes or watchlist
+    return matched;
+  }
+  function applyQuoteMap(quotes) {
+    for (const [sym, q] of Object.entries(quotes || {})) {
+      if (q.price == null) continue;
+      watchlist.setPrice(sym, q.price, q.prevClose, true);
+      checkAlerts(sym, q.price);
+      applyQuoteToPanes(sym, q);
+    }
+  }
+  /* REAL quotes only. Visible watchlist rows + chart panes every quotePollMs;
+     the whole watchlist (up to 500 symbols) on a slower fullQuotePollMs cadence. */
+  let lastFullPollAt = 0;
+  async function pollQuotes(forceFull = false) {
+    if (state.engine === 'tv' || document.hidden) return;
+    const now = Date.now();
+    const fullDue = forceFull || now - lastFullPollAt > (CFG.fullQuotePollMs || 15000);
+    if (fullDue ? state.fullPolling : state.polling) return;
+    const vis = watchlist.visibleSymbols ? watchlist.visibleSymbols() : watchlist.symbols;
+    const syms = [...new Set([...panes.map((p) => p.symbol), ...(fullDue ? watchlist.symbols : vis)])].filter(Boolean);
+    if (!syms.length) return;
+    if (fullDue) { state.fullPolling = true; lastFullPollAt = now; } else state.polling = true;
+    try {
+      const j = await AM.getQuotes(syms);
+      state.quote = { provider: j.provider, at: Date.now(), ms: j.ms, missing: j.missing || [] };
+      state.quoteError = null;
+      applyQuoteMap(j.quotes);
+      const ap = activePane(); if (ap) paintWlDetail(ap.symbol);
+      paintBadge();
+    } catch (e) {
+      state.quoteError = { at: Date.now(), message: e.message || String(e) };   // honest offline state — no fake ticks
+    } finally { if (fullDue) state.fullPolling = false; else state.polling = false; }
+  }
+  setInterval(() => pollQuotes(), CFG.quotePollMs || 3000);
+  setTimeout(() => pollQuotes(), 600);
+  // 1s fast tick poll for the active symbol — only worth it on the real-time (Dhan) feed
+  setInterval(async () => {
+    if (state.engine === 'tv' || document.hidden || state.quote?.provider !== 'dhan' || state.fastPolling) return;
+    const p = activePane(); if (!p || (p === activePane() && state.replay.on)) return;
+    state.fastPolling = true;
+    try {
+      const j = await AM.getQuotes([p.symbol]);
+      const q = j.quotes?.[p.symbol];
+      if (q) {
+        state.quote = { provider: j.provider, at: Date.now() };
+        applyQuoteMap({ [p.symbol]: q });
+        paintBadge();
+      }
+    } catch { /* ignore */ } finally { state.fastPolling = false; }
+  }, 1000);
+
+  /* ---------------- watchlist detail card ---------------- */
+  const ismDetailCache = new Map();
+  function paintWlDetailMeta(sym, j) {
+    if (!j || activePane()?.symbol !== sym) return;
+    if (j.companyName) $('#wl-detail-name').textContent = j.companyName;
+    const parts = [sym + ' · NSE · INR'];
+    if (j.sector && j.sector !== 'N/A') parts.push(j.sector);
+    if (j.marketCap) parts.push('MCap ₹' + Math.round(j.marketCap / 1e7).toLocaleString('en-IN') + ' Cr');
+    if (j.yearHigh && j.yearLow) parts.push(`52W ${AM.fmtPrice(j.yearLow)} – ${AM.fmtPrice(j.yearHigh)}`);
+    if (j.peRatio) parts.push('P/E ' + (+j.peRatio).toFixed(1));
+    $('#wl-detail-sub').textContent = parts.join(' · ');
+  }
+  async function loadIsmDetail(sym) {
+    if (!sym) return;
+    if (ismDetailCache.has(sym)) { paintWlDetailMeta(sym, ismDetailCache.get(sym)); return; }
+    try {
+      const r = await fetch('/api/ism/stock?symbol=' + encodeURIComponent(sym) + '&res=num');
+      if (!r.ok) return;
+      const j = await r.json();
+      ismDetailCache.set(sym, j);
+      paintWlDetailMeta(sym, j);
+    } catch { /* offline/file:// — config names fallback */ }
+  }
+  function paintWlDetail(sym) {
+    if (!sym || !$('#wl-detail-name')) return;
+    const rec = watchlist.prices.get(sym);
+    $('#wl-detail-name').textContent = ismDetailCache.get(sym)?.companyName || CFG.symbolNames?.[sym] || sym;
+    $('#wl-detail-sub').textContent = sym + ' · NSE · INR';
+    const price = rec?.price;
+    $('#wl-detail-price').textContent = price != null ? AM.fmtPrice(price) : '—';
+    const chgEl = $('#wl-detail-chg');
+    const prevClose = rec?.prevClose ?? rec?.prev;
+    if (price != null && prevClose) {
+      const c = (price - prevClose) / prevClose * 100;
+      chgEl.textContent = `${c >= 0 ? '▲' : '▼'} ${c >= 0 ? '+' : ''}${c.toFixed(2)}%`;
+      chgEl.className = 'wl-detail-chg ' + (c >= 0 ? 'up' : 'dn');
+    } else { chgEl.textContent = '—'; chgEl.className = 'wl-detail-chg'; }
+    const cachedDetail = ismDetailCache.get(sym);
+    if (cachedDetail) paintWlDetailMeta(sym, cachedDetail);   // keep sector/mcap sub-line across poll repaints
+    const pane = panes.find((x) => x.symbol === sym);
+    $('#wl-detail-status').textContent = pane?.info
+      ? (Date.now() / 1000 - pane.info.asOf > 900 ? `Market closed · last update ${fmtTime(pane.info.asOf)} IST` :pane.info.source)
+      : (state.quote ? `${state.quote.provider} feed` : '—');
+    const screener = $('#wl-screener-link');
+    if (screener) {
+      screener.href = `https://www.screener.in/company/${encodeURIComponent(sym)}/consolidated/`;
+      screener.textContent = `Open ${sym} on Screener.in ↗`;
+    }
+  }
+
+  /* ---------------- watchlist ---------------- */
+  const watchlist = new AM.Watchlist($('#wl-list'), {});
+  watchlist.render();
+
+  /* multi-list controls + symbol suggestions */
+  function refreshWlSelect() {
+    const sel = $('#wl-list-select'); if (!sel) return;
+    sel.innerHTML = '';
+    for (const info of watchlist.listsInfo()) {
+      const o = document.createElement('option');
+      o.value = info.id; o.textContent = `${info.name} (${info.count})`;
+      o.selected = info.id === watchlist.activeId;
+      sel.appendChild(o);
+    }
+  }
+  (function buildSuggestions() {
+    const dl = $('#symbol-suggestions'); if (!dl) return;
+    for (const s of CFG.popularSymbols || []) {
+      const o = document.createElement('option'); o.value = s; dl.appendChild(o);
+    }
+  })();
+  // Live symbol search via ISM (/api/ism/search): NSE autocomplete + cache + Yahoo, debounced
+  let searchTimer = null, searchAbort = null;
+  let searchMarket = 'ALL';
+  function renderSearchResults(results) {
+    const host = $('#search-results'); if (!host) return;
+    const list = (results || []).filter((x) => searchMarket === 'ALL' || (x.exchange || 'NSE').toUpperCase() === searchMarket);
+    host.innerHTML = list.length ? list.slice(0, 30).map((x) =>
+      `<button class="search-result" data-symbol="${String(x.symbol).replace(/"/g, '&quot;')}"><b>${x.symbol}</b><span>${x.company_name || x.name || ''} · ${x.exchange || 'NSE'}</span></button>`).join('')
+      : '<div class="hint">No matching symbols.</div>';
+  }
+  $('#symbol-input').addEventListener('input', (e) => {
+    const q = e.target.value.trim();
+    const popup = $('#search-popup'); if (popup) popup.hidden = false;
+    const local = (CFG.popularSymbols || []).filter((s) => s.toLowerCase().includes(q.toLowerCase()))
+      .map((symbol) => ({ symbol, company_name: CFG.symbolNames?.[symbol] || '', exchange: symbol.includes('NIFTY') || symbol === 'SENSEX' ? 'INDEX' : 'NSE' }));
+    renderSearchResults(local);
+    clearTimeout(searchTimer);
+    if (q.length < 2 || !location.protocol.startsWith('http')) return;
+    searchTimer = setTimeout(async () => {
+      try {
+        if (searchAbort) searchAbort.abort();
+        searchAbort = new AbortController();
+        const r = await fetch('/api/ism/search?q=' + encodeURIComponent(q), { signal: searchAbort.signal });
+        if (!r.ok) return;
+        const j = await r.json();
+        renderSearchResults([...(j.results || []), ...local]);
+        const dl = $('#symbol-suggestions');
+        const have = new Set([...dl.options].map((o) => o.value));
+        for (const res of (j.results || [])) {
+          if (!res.symbol || have.has(res.symbol)) continue;
+          have.add(res.symbol);
+          const o = document.createElement('option');
+          o.value = res.symbol;
+          o.label = res.company_name || '';
+          dl.appendChild(o);
+        }
+      } catch { /* keep static suggestions */ }
+    }, 300);
+  });
+  $('#symbol-input').addEventListener('focus', () => {
+    $('#search-popup').hidden = false;
+    renderSearchResults((CFG.popularSymbols || []).map((symbol) => ({
+      symbol, company_name: CFG.symbolNames?.[symbol] || '',
+      exchange: symbol.includes('NIFTY') || symbol === 'SENSEX' ? 'INDEX' : 'NSE',
+    })));
+  });
+  $('#search-popup-close')?.addEventListener('click', () => { $('#search-popup').hidden = true; });
+  $('#search-popup')?.addEventListener('click', (e) => {
+    const filter = e.target.closest('[data-market]');
+    if (filter) {
+      searchMarket = filter.dataset.market;
+      document.querySelectorAll('.search-filters [data-market]').forEach((b) => b.classList.toggle('on', b === filter));
+      renderSearchResults([]);
+      return;
+    }
+    const row = e.target.closest('.search-result');
+    if (row) { $('#symbol-input').value = row.dataset.symbol; $('#search-popup').hidden = true; loadSymbol(row.dataset.symbol, state.tf); }
+  });
+  refreshWlSelect();
+  // Repaint newly scrolled-in rows from the real quote cache immediately, then refresh them.
+  let wlScrollTimer = null;
+  $('#wl-list').addEventListener('scroll', () => {
+    clearTimeout(wlScrollTimer);
+    wlScrollTimer = setTimeout(() => {
+      for (const sym of watchlist.visibleSymbols()) watchlist._paint(sym, true);
+      pollQuotes();
+    }, 80);
+  }, { passive: true });
+  $('#data-error-retry')?.addEventListener('click', () => {
+    AM.clearCache();
+    const p = activePane();
+    if (p) loadPane(p, p.symbol, p.tf);
+  });
+  $('#wl-list-select').addEventListener('change', (e) => {
+    watchlist.setActiveList(e.target.value);
+    refreshWlSelect();
+    paintWlDetail(activePane()?.symbol);
+    pollQuotes();
+  });
+  $('#wl-new').addEventListener('click', () => {
+    const name = prompt('New watchlist name:', 'My List');
+    if (name === null) return;
+    if (watchlist.createList(name.trim() || 'New Watchlist')) { refreshWlSelect(); showToast('New watchlist created — add symbols below.'); }
+    else showToast('Maximum 20 watchlists.');
+  });
+  $('#wl-rename').addEventListener('click', () => {
+    const cur = watchlist.listsInfo().find((l) => l.id === watchlist.activeId);
+    const name = prompt('Rename watchlist:', cur?.name || '');
+    if (name) { watchlist.renameList(watchlist.activeId, name.trim()); refreshWlSelect(); }
+  });
+  $('#wl-delete').addEventListener('click', () => {
+    if (watchlist.listsInfo().length <= 1) { showToast('Keep at least one watchlist.'); return; }
+    const cur = watchlist.listsInfo().find((l) => l.id === watchlist.activeId);
+    if (confirm(`Delete watchlist "${cur?.name}"?`)) {
+      watchlist.deleteList(watchlist.activeId);
+      refreshWlSelect(); pollQuotes();
+      paintWlDetail(activePane()?.symbol);
+    }
+  });
+
+  $('#wl-list').addEventListener('click', (e) => {
+    const row = e.target.closest('.wl-row'); if (!row) return;
+    if (e.target.closest('.wl-x')) { watchlist.remove(row.dataset.sym); refreshWlSelect(); return; }
+    loadSymbol(row.dataset.sym, state.tf);
+  });
+  function capToast() {
+    refreshWlSelect();
+    if (watchlist.capped) showToast('Watchlist capped at 500 symbols. Only visible rows repaint/poll, so it stays smooth — scroll to refresh off-screen rows.');
+  }
+  $('#wl-add-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = $('#wl-add-input').value; if (!v.trim()) return;
+    watchlist.add(v); $('#wl-add-input').value = ''; capToast();
+  });
+  $('#wl-import-btn').addEventListener('click', async () => {
+    const added = watchlist.importText($('#wl-import-text').value);
+    capToast();
+    if (added.length) { $('#wl-import-text').value = ''; loadSymbol(added[0], state.tf); }
+  });
+  $('#wl-file').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const added = watchlist.importText(await f.text());
+    capToast();
+    if (added.length) loadSymbol(added[0], state.tf);
+    e.target.value = '';
+  });
+  $('#wl-export').addEventListener('click', () => watchlist.exportTxt());
+
+  /* ---------------- toolbar wiring ---------------- */
+  $('#symbol-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = $('#symbol-input').value.trim(); if (!v) return;
+    loadSymbol(v, state.tf);
+  });
+  $('#tf-group').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tf]'); if (!b) return;
+    document.querySelectorAll('#tf-group button').forEach((x) => x.classList.toggle('on', x === b));
+    state.tf = b.dataset.tf;
+    if (state.engine === 'tv') { const p = activePane(); if (p) loadSymbol(p.symbol, state.tf); }
+    else loadAllPanes();
+  });
+  $('#engine-group').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-engine]'); if (!b) return;
+    setEngine(b.dataset.engine);
+  });
+  $('#layout-group').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-layout]'); if (b) setLayout(+b.dataset.layout);
+  });
+  $('#layout-count')?.addEventListener('change', (e) => setLayout(+e.target.value));
+  $('#layout-gap')?.addEventListener('input', (e) => {
+    const gap = Math.max(0, Number(e.target.value) || 0);
+    document.documentElement.style.setProperty('--pane-gap', gap + 'px');
+    savedSize.paneGap = gap; saveChartSize();
+    panes.forEach((p) => { p.chart.resize(); p.chart.dirty = true; });
+  });
+
+  /* ---- sidebar width splitter (persisted) ---- */
+  const layoutEl = document.querySelector('.layout');
+  if (savedSize.sideW) layoutEl.style.setProperty('--side-w', savedSize.sideW + 'px');
+  const sideSplitter = $('#splitter-v');
+  sideSplitter.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    try { sideSplitter.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+    const startX = e.clientX;
+    const startW = parseFloat(getComputedStyle(layoutEl).getPropertyValue('--side-w')) || 300;
+    const move = (ev) => {
+      const w = Math.min(560, Math.max(180, startW - (ev.clientX - startX)));
+      layoutEl.style.setProperty('--side-w', w + 'px');
+      if (!move._raf) move._raf = requestAnimationFrame(() => {
+        move._raf = 0;
+        for (const p of panes) { p.chart.resize(); p.chart.dirty = true; }
+      });
+    };
+    const up = () => {
+      savedSize.sideW = parseFloat(layoutEl.style.getPropertyValue('--side-w')) || 300;
+      saveChartSize();
+      sideSplitter.removeEventListener('pointermove', move);
+      sideSplitter.removeEventListener('pointerup', up);
+    };
+    sideSplitter.addEventListener('pointermove', move);
+    sideSplitter.addEventListener('pointerup', up);
+  });
+  const sideSectionDefaults = { detail: 155, alerts: 180, import: 165 };
+  const sideSectionKeys = { detail: 'sideDetailH', alerts: 'sideAlertsH', import: 'sideImportH' };
+  for (const [name, fallback] of Object.entries(sideSectionDefaults)) {
+    const value = Number(savedSize[sideSectionKeys[name]]) || fallback;
+    layoutEl.style.setProperty(`--side-${name}-h`, value + 'px');
+  }
+  document.querySelectorAll('[data-side-resize]').forEach((handle) => {
+    handle.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const name = handle.dataset.sideResize;
+      const cssName = `--side-${name}-h`;
+      const startY = e.clientY;
+      const startH = parseFloat(getComputedStyle(layoutEl).getPropertyValue(cssName)) || sideSectionDefaults[name];
+      handle.classList.add('dragging');
+      try { handle.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+      const move = (ev) => {
+        const max = name === 'detail' ? 360 : name === 'alerts' ? 320 : 340;
+        const height = Math.min(max, Math.max(90, startH + ev.clientY - startY));
+        layoutEl.style.setProperty(cssName, height + 'px');
+        for (const p of panes) { p.chart.resize(); p.chart.dirty = true; }
+      };
+      const up = () => {
+        const height = parseFloat(getComputedStyle(layoutEl).getPropertyValue(cssName)) || startH;
+        savedSize[sideSectionKeys[name]] = height;
+        saveChartSize();
+        handle.classList.remove('dragging');
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+    });
+  });
+  document.querySelectorAll('[data-ind]').forEach((cb) => cb.addEventListener('change', () => {
+    if (cb.dataset.ind === 'volume') {
+      $('#set-volume').checked = cb.checked;
+      applyChartSettings();
+      return;
+    }
+    state.enabled[cb.dataset.ind] = cb.checked;
+    panes.forEach((p) => p.version++);
+    recomputeAll();
+  }));
+  $('#remove-indicators')?.addEventListener('click', () => {
+    removeAllIndicators();
+    state.pineScripts = [];
+    state.pineCache.clear();
+    savePineScripts();
+    renderPineChips();
+    pineStatus('All built-in indicators and Pine scripts removed.');
+  });
+
+  let currentTool = '';
+  function setTool(mode, label) {
+    currentTool = mode;
+    for (const p of panes) {
+      p.chart.drawingMode = p === activePane() ? mode : '';
+      p.chart._pendingPoints = []; p.chart._brushPoints = null; p.chart._brushActive = false;
+      p.chart.dirty = true;
+    }
+    document.querySelectorAll('.rail button[data-tool], #draw-palette button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === mode));
+    $('#draw-toggle')?.classList.toggle('on', !!mode && mode !== 'select');
+  }
+  function syncRailToggles() {
+    $('#rail-magnet')?.classList.toggle('on', $('#opt-magnet').checked);
+    $('#rail-lock')?.classList.toggle('on', $('#opt-lock').checked);
+    $('#rail-hide')?.classList.toggle('on', $('#opt-hide').checked);
+    $('#rail-keep')?.classList.toggle('on', !!state.keepDrawing);
+  }
+  // left rail: drawing tools + toggles (palette checkboxes remain the source of truth)
+  document.querySelector('.rail')?.addEventListener('click', (e) => {
+    if (e.target.closest('#rail-keep')) {
+      state.keepDrawing = !state.keepDrawing;
+      savedSize.keepDrawing = state.keepDrawing; saveChartSize();
+      syncRailToggles();
+      showToast(state.keepDrawing ? '📌 Keep drawing ON — tool stays active after drawing (Esc to exit)' : 'Keep drawing OFF');
+      return;
+    }
+    const tgl = e.target.closest('#rail-magnet,#rail-lock,#rail-hide');
+    if (tgl) {
+      const map = { 'rail-magnet': '#opt-magnet', 'rail-lock': '#opt-lock', 'rail-hide': '#opt-hide' };
+      $(map[tgl.id]).click();
+      return;
+    }
+    if (e.target.closest('#rail-clear')) {
+      const p = activePane();
+      if (p) { p.chart.setDrawings([]); applyDrawings(p.symbol, [], p); }
+      return;
+    }
+    if (e.target.closest('#draw-toggle')) { const pal = $('#draw-palette'); pal.hidden = !pal.hidden; return; }
+    const b = e.target.closest('[data-tool]'); if (!b) return;
+    setTool(currentTool === b.dataset.tool ? '' : b.dataset.tool, b.title || b.dataset.tool);
+  });
+  $('#draw-palette').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tool]'); if (!b) return;
+    const label = b.textContent.replace(/^[^\w]+/, '').trim().split(' (')[0];
+    setTool(currentTool === b.dataset.tool ? '' : b.dataset.tool, label);
+    $('#draw-palette').hidden = true;
+  });
+  $('#opt-magnet').addEventListener('change', (e) => { panes.forEach((p) => { p.chart.magnet = e.target.checked; }); syncRailToggles(); });
+  $('#opt-hide').addEventListener('change', (e) => { panes.forEach((p) => { p.chart.hideDrawings = e.target.checked; p.chart.dirty = true; }); syncRailToggles(); });
+  $('#opt-lock').addEventListener('change', (e) => { panes.forEach((p) => { p.chart.lockDrawings = e.target.checked; }); syncRailToggles(); });
+  $('#draw-clear')?.addEventListener('click', () => { const p = activePane(); if (!p) return; p.chart.setDrawings([]); applyDrawings(p.symbol, [], p); });
+  $('#drawing-editor-close')?.addEventListener('click', closeDrawingEditor);
+  $('#drawing-color')?.addEventListener('input', updateEditedDrawing);
+  $('#drawing-width')?.addEventListener('change', updateEditedDrawing);
+  $('#drawing-opacity')?.addEventListener('input', updateEditedDrawing);
+  $('#drawing-delete')?.addEventListener('click', deleteEditedDrawing);
+  $('#drawing-duplicate')?.addEventListener('click', duplicateEditedDrawing);
+  $('#drawing-lock')?.addEventListener('click', () => {
+    if (!editedDrawing) return;
+    editedDrawing.locked = !editedDrawing.locked;
+    $('#drawing-lock').textContent = editedDrawing.locked ? 'Unlock' : 'Lock';
+    updateEditedDrawing();
+  });
+  $('#drawing-eyedropper')?.addEventListener('click', async () => {
+    try {
+      if (!window.EyeDropper) { showToast('Eyedropper is not supported here; use the color picker.'); return; }
+      const picked = await new EyeDropper().open();
+      if (picked?.sRGBHex) { $('#drawing-color').value = picked.sRGBHex; updateEditedDrawing(); }
+    } catch { /* user cancelled */ }
+  });
+  $('#undo-btn').addEventListener('click', undoDrawings);
+  $('#redo-btn').addEventListener('click', redoDrawings);
+  document.addEventListener('keydown', (e) => {
+    const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '');
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !inField) { e.preventDefault(); e.shiftKey ? redoDrawings() : undoDrawings(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !inField) { e.preventDefault(); redoDrawings(); return; }
+    if (e.key === '/' && !inField) { e.preventDefault(); $('#symbol-input').focus(); $('#symbol-input').select(); return; }
+    if (e.key === 'Escape') { setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#draw-palette').hidden = true; }
+  });
+
+  /* ---- Pine editor wiring ---- */
+  $('#pine-toggle').addEventListener('click', () => {
+    const panel = $('#pine-panel');
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) $('#pine-code').focus();
+  });
+  $('#pine-close').addEventListener('click', () => { $('#pine-panel').hidden = true; });
+  $('#pine-run').addEventListener('click', runPineFromEditor);
+  $('#pine-clear').addEventListener('click', () => {
+    state.pineScripts = []; state.pineCache.clear();
+    savePineScripts(); renderPineChips();
+    pineStatus('All Pine scripts removed.');
+    const p = activePane(); if (p) { p.version++; recomputePane(p); }
+  });
+
+  $('#chart-type').addEventListener('change', (e) => { panes.forEach((p) => { p.chart.type = e.target.value; p.chart.dirty = true; }); });
+  $('#reset-view')?.addEventListener('click', () => {
+    for (const p of panes) {
+      p.chart.offset = 0;
+      p.chart.manualScale = null;
+      p.chart.spacing = ['4H', '1W', '1M'].includes(p.tf)
+        ? Math.max(4, Math.min(18, p.chart.plotW() / Math.max(1, p.candles.length) * 0.86))
+        : 9;
+      p.chart.dirty = true;
+    }
+    savedSize.autoScale = true;
+    $('#set-autoscale').checked = true;
+    saveChartSize();
+  });
+  $('#log-scale').addEventListener('change', (e) => {
+    const radio = document.querySelector(`input[name="scalemode"][value="${e.target.checked ? 'log' : 'regular'}"]`);
+    if (radio) { radio.checked = true; }
+    applyChartSettings();
+  });
+
+  $('#compare-input').addEventListener('change', (e) => {
+    state.compare.sym = (AM.parseSymbols(e.target.value)[0] || '').toUpperCase();
+    if (state.compare.on) loadCompare();
+    const p = activePane(); if (p) { p.version++; recomputePane(p); }
+  });
+  $('#compare-on').addEventListener('change', (e) => {
+    state.compare.on = e.target.checked;
+    if (state.compare.on && !state.compare.sym) state.compare.sym = 'NIFTY';
+    if (state.compare.on) loadCompare();
+    const p = activePane(); if (p) { p.version++; recomputePane(p); }
+  });
+
+  $('#alert-add').addEventListener('click', () => {
+    const inp = $('#alert-price');
+    const p = activePane(); if (!p) return;
+    const last = watchlist.prices.get(p.symbol);
+    const cur = last ? last.price : (p.candles[p.candles.length - 1]?.c);
+    const price = parseFloat(inp.value) || cur;
+    if (!price || !p.symbol) return;
+    inp.value = '';
+    createAlert(p.symbol, price);
+  });
+  document.querySelectorAll('[data-alert-tab]').forEach((b) => b.addEventListener('click', () => {
+    alertTab = b.dataset.alertTab;
+    renderAlerts();
+  }));
+  $('#alert-notify-enable')?.addEventListener('click', requestAlertNotifications);
+  $('#alerts-history-clear')?.addEventListener('click', () => {
+    alertHistory = [];
+    saveAlertHistory(alertHistory);
+    renderAlerts();
+  });
+
+  $('#replay-toggle').addEventListener('click', toggleReplay);
+  $('#replay-exit').addEventListener('click', () => { const p = activePane(); exitReplay(); if (p) { p.version++; recomputePane(p); paintLegend(p.candles[p.candles.length - 1]); } });
+  $('#replay-slider').addEventListener('input', () => { stopReplayPlay(); setReplayIdx(+replaySlider.value); });
+  $('#replay-step').addEventListener('click', () => { stopReplayPlay(); setReplayIdx(state.replay.idx + 1); });
+  $('#replay-back').addEventListener('click', () => { stopReplayPlay(); setReplayIdx(state.replay.idx - 10); });
+  $('#replay-speed')?.addEventListener('change', (e) => {
+    state.replay.speed = parseFloat(e.target.value) || 1;
+    if (state.replay.playing) startReplayTimer();
+  });
+  $('#replay-play').addEventListener('click', () => {
+    if (state.replay.playing) { stopReplayPlay(); return; }
+    const p = activePane(); if (!p) return;
+    if (state.replay.idx >= p.candles.length) setReplayIdx(10);
+    startReplayTimer();
+  });
+
+  $('#shot-btn').addEventListener('click', () => {
+    const p = activePane(); if (!p) return;
+    p.canvas.toBlob((blob) => {
+      if (!blob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${p.symbol}-${p.tf}.png`; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    });
+  });
+  $('#fs-btn').addEventListener('click', () => {
+    const el = $('#chart-wrap');
+    if (document.fullscreenElement) document.exitFullscreen();
+    else el.requestFullscreen?.();
+  });
+
+  /* ---------------- console tweaking API ---------------- */
+  /* ---- right-click context menu + table/object-tree panel + indicator legend ---- */
+  function createAlert(sym, price) {
+    const last = watchlist.prices.get(sym);
+    const cur = last ? last.price : (activePane()?.candles.slice(-1)[0]?.c);
+    if (!price || !sym) return;
+    const dir = cur != null && price < cur ? 'below' : 'above';
+    alerts.push({ id: Date.now() + Math.random(), sym, price, dir, lastFired: 0 });
+    saveAlerts(alerts); renderAlerts();
+    try { if (Notification.permission === 'default') Notification.requestPermission(); } catch { /* ignore */ }
+    showToast(`🔔 Alert set: ${sym} ${dir === 'above' ? '▲' : '▼'} ${AM.fmtPrice(price)}`);
+  }
+  function hideCtxMenu() { const m = $('#ctx-menu'); if (m) m.hidden = true; }
+  document.addEventListener('pointerdown', (e) => {
+    const m = $('#ctx-menu');
+    if (m && !m.hidden && !m.contains(e.target)) m.hidden = true;
+  }, true);
+  function showChartCtxMenu(pane, e, info) {
+    const menu = $('#ctx-menu'); const chart = pane.chart; const price = info.price;
+    const fmt = (v) => AM.fmtPrice(v);
+    const enabledCount = Object.values(state.enabled).filter(Boolean).length + (state.pineEnabled ? state.pineScripts.length : 0);
+    const items = [
+      { label: 'Reset chart view', key: 'Alt+R', fn: () => { chart.offset = 0; chart.spacing = 9; chart.manualScale = null; chart.dirty = true; } },
+      { label: `Copy price ${fmt(price)}`, fn: async () => { try { await navigator.clipboard.writeText(String(Math.round(price * 100) / 100)); showToast('Copied price ' + fmt(price)); } catch { showToast('Clipboard unavailable in this browser'); } } },
+      { label: 'Paste price as H-Line', key: 'Ctrl+V', fn: async () => { try { const t = await navigator.clipboard.readText(); const v = parseFloat(t); const last = pane.candles[pane.candles.length - 1]; if (Number.isFinite(v) && last) { pane.chart.addDrawing({ kind: 'hline', a: { t: last.t, p: v }, b: { t: last.t, p: v } }); showToast('H-Line at ' + fmt(v)); } else showToast('Clipboard has no number'); } catch { showToast('Clipboard read blocked by browser'); } } },
+      { label: `Add alert on ${pane.symbol} at ${fmt(price)}…`, key: 'Alt+A', fn: () => createAlert(pane.symbol, price) },
+      { sep: true },
+      { label: 'Lock vertical cursor line by time', checked: !!chart.lockCursor, fn: () => { chart.lockCursor = !chart.lockCursor; chart.dirty = true; showToast(chart.lockCursor ? 'Vertical cursor locked' : 'Vertical cursor unlocked'); } },
+      { label: 'Table view', checked: state.toolsPanelMode === 'table', fn: () => toggleToolsPanel('table') },
+      { label: 'Object tree', checked: state.toolsPanelMode === 'tree', fn: () => toggleToolsPanel('tree') },
+      { label: 'Chart template: Default', fn: applyDefaultTemplate },
+      { sep: true },
+      { label: `Remove ${chart.drawings.length} drawing${chart.drawings.length === 1 ? '' : 's'}`, disabled: !chart.drawings.length, fn: () => { chart.setDrawings([]); applyDrawings(pane.symbol, [], pane); } },
+      { label: `Remove ${enabledCount} indicator${enabledCount === 1 ? '' : 's'}`, disabled: !enabledCount, fn: removeAllIndicators },
+      { sep: true },
+      { label: 'Settings…', fn: () => { $('#settings-panel').hidden = false; $('#ind-panel').hidden = true; } },
+    ];
+    menu.innerHTML = '';
+    for (const it of items) {
+      if (it.sep) { const s = document.createElement('div'); s.className = 'ctx-sep'; menu.appendChild(s); continue; }
+      const row = document.createElement('div');
+      row.className = 'ctx-item' + (it.disabled ? ' disabled' : '');
+      const prefix = it.checked === true ? '☑ ' : it.checked === false ? '☐ ' : '';
+      row.innerHTML = `<span>${prefix}${it.label}</span>${it.key ? `<span class="ctx-key">${it.key}</span>` : ''}`;
+      row.addEventListener('click', () => { hideCtxMenu(); try { it.fn?.(); } catch (err) { showToast(String(err?.message || err)); } });
+      menu.appendChild(row);
+    }
+    const wrap = $('#chart-wrap'); const wr = wrap.getBoundingClientRect();
+    menu.hidden = false;
+    menu.style.left = Math.min(Math.max(4, e.clientX - wr.left), Math.max(4, wr.width - menu.offsetWidth - 6)) + 'px';
+    menu.style.top = Math.min(Math.max(4, e.clientY - wr.top), Math.max(4, wr.height - menu.offsetHeight - 6)) + 'px';
+  }
+  function applyDefaultTemplate() {
+    document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = cb.dataset.ind === 'volume'; state.enabled[cb.dataset.ind] = cb.checked; });
+    state.pineEnabled = false;
+    $('#set-dark').checked = true; $('#set-grid').checked = true; $('#set-lastline').checked = true;
+    $('#set-volume').checked = true; $('#set-legend').checked = true; $('#set-autoscale').checked = true;
+    const r = document.querySelector('input[name="scalemode"][value="regular"]'); if (r) r.checked = true;
+    $('#set-tz').value = 'Asia/Kolkata';
+    applyChartSettings();
+    panes.forEach((p) => { p.chart.type = 'candles'; });
+    const ct = $('#chart-type'); if (ct) ct.value = 'candles';
+    panes.forEach((p) => { p.chart.manualScale = null; p.version++; });
+    recomputeAll();
+    showToast('Default chart template applied');
+  }
+  function removeAllIndicators() {
+    document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = false; state.enabled[cb.dataset.ind] = false; });
+    state.pineEnabled = false;
+    panes.forEach((p) => p.version++);
+    recomputeAll();
+  }
+  function toggleToolsPanel(mode) {
+    const panel = $('#chart-tools-panel');
+    if (state.toolsPanelMode === mode && !panel.hidden) { panel.hidden = true; state.toolsPanelMode = ''; return; }
+    state.toolsPanelMode = mode; panel.hidden = false; renderToolsPanel();
+  }
+  function renderToolsPanel() {
+    const p = activePane(); if (!p) return;
+    const body = $('#ctp-body'); const title = $('#ctp-title');
+    if ($('#chart-tools-panel').hidden) return;
+    if (state.toolsPanelMode === 'table') {
+      title.textContent = `Table view — ${p.symbol} ${p.tf}`;
+      const cs = effCandlesFor(p); const rows = cs.slice(-40).reverse();
+      body.innerHTML = '<table><tr><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Volume</th></tr>' +
+        rows.map((c) => `<tr><td>${fmtTime(c.t)}</td><td>${AM.fmtPrice(c.o)}</td><td>${AM.fmtPrice(c.h)}</td><td>${AM.fmtPrice(c.l)}</td><td>${AM.fmtPrice(c.c)}</td><td>${c.v.toLocaleString('en-IN')}</td></tr>`).join('') + '</table>';
+    } else if (state.toolsPanelMode === 'tree') {
+      title.textContent = 'Object tree — ' + p.symbol;
+      let html = '';
+      const ds = p.chart.drawings;
+      html += ds.length
+        ? ds.map((d, i) => `<div class="ctp-row"><span>#${i + 1} ${d.kind} · ${AM.fmtPrice(d.a?.p ?? d.points?.[0]?.p ?? 0)}</span><button class="del" data-del-draw="${i}" title="Delete">×</button></div>`).join('')
+        : '<div class="ctp-row"><span>No drawings</span></div>';
+      for (const sc of state.pineScripts) html += `<div class="ctp-row"><span>⌨ ${sc.title} (Pine${state.hiddenInd.has('pine:' + sc.id) ? ', hidden' : ''})</span><button class="del" data-del-pine="${sc.id}" title="Remove script">×</button></div>`;
+      if (!state.pineEnabled && state.pineScripts.length) html += '<div class="ctp-row"><span class="hint">Pine scripts off (template/remove) — re-add via Pine Editor run.</span></div>';
+      body.innerHTML = html;
+      body.querySelectorAll('[data-del-draw]').forEach((b) => b.addEventListener('click', () => {
+        const arr = cloneDrawings(p.chart.drawings); arr.splice(+b.dataset.delDraw, 1);
+        p.chart.setDrawings(cloneDrawings(arr)); applyDrawings(p.symbol, arr, p); renderToolsPanel();
+      }));
+      body.querySelectorAll('[data-del-pine]').forEach((b) => b.addEventListener('click', () => {
+        const id = b.dataset.delPine;
+        state.pineScripts = state.pineScripts.filter((x) => x.id !== id);
+        for (const k of [...state.pineCache.keys()]) if (k.startsWith(id + '|')) state.pineCache.delete(k);
+        savePineScripts(); renderPineChips();
+        p.version++; recomputePane(p); renderToolsPanel();
+      }));
+    }
+  }
+  $('#ctp-close').addEventListener('click', () => { $('#chart-tools-panel').hidden = true; state.toolsPanelMode = ''; });
+
+  /* indicator legend (eye toggles, TV-style) */
+  const IND_LABELS = { ema: 'EMA 20/50', vwap: 'VWAP', st: 'Supertrend', bb: 'Bollinger Bands', ich: 'Ichimoku', piv: 'Pivots', rsi: 'RSI', stoch: 'Stochastic', adx: 'ADX', macd: 'MACD' };
+  const IND_SETTING_FIELDS = {
+    ema: [['fast', 'Fast length', 'number', 20], ['slow', 'Slow length', 'number', 50], ['fastColor', 'Fast color', 'color', '#26a69a'], ['slowColor', 'Slow color', 'color', '#ef5350'], ['width', 'Line width', 'number', 1.4]],
+    vwap: [['color', 'Line color', 'color', '#ab47bc'], ['width', 'Line width', 'number', 1.2]],
+    st: [['period', 'ATR length', 'number', 10], ['factor', 'Factor', 'number', 3], ['color', 'Line color', 'color', '#ff9800'], ['width', 'Line width', 'number', 1.2]],
+    bb: [['period', 'Length', 'number', 20], ['mult', 'Std deviation', 'number', 2], ['color', 'Band color', 'color', '#42a5f5'], ['width', 'Line width', 'number', 1.1]],
+    rsi: [['period', 'Length', 'number', 14], ['oversold', 'Oversold line', 'number', 30], ['overbought', 'Overbought line', 'number', 70], ['color', 'Pane color', 'color', '#ab47bc']],
+    stoch: [['k', '%K length', 'number', 14], ['smooth', 'Smooth K', 'number', 3], ['d', '%D length', 'number', 3], ['kColor', '%K color', 'color', '#4fc3f7'], ['dColor', '%D color', 'color', '#ff8a65']],
+    adx: [['period', 'Length', 'number', 14], ['color', 'Pane color', 'color', '#26a69a']],
+    macd: [['fast', 'Fast length', 'number', 12], ['slow', 'Slow length', 'number', 26], ['signal', 'Signal length', 'number', 9]],
+    ich: [['color', 'Line color', 'color', '#26a69a']],
+    piv: [['color', 'Line color', 'color', '#ffd54f']],
+  };
+  function openIndicatorSettings(key, button) {
+    const panel = $('#ind-settings-editor'); if (!panel) return;
+    const wrap = $('#chart-wrap'), wr = wrap.getBoundingClientRect(), br = button.getBoundingClientRect();
+    const title = key.startsWith('pine:') ? (state.pineScripts.find((s) => 'pine:' + s.id === key)?.title || 'Pine script') : (IND_LABELS[key] || key);
+    const fields = IND_SETTING_FIELDS[key] || [];
+    panel.innerHTML = `<div class="ind-settings-head"><span>${title} settings</span><button type="button" data-ind-settings-close>×</button></div>`;
+    if (!fields.length) {
+      const note = document.createElement('p'); note.className = 'hint';
+      note.textContent = key.startsWith('pine:') ? 'Pine inputs are controlled by the script. Edit the script in Pine Editor.' : 'This indicator has no configurable parameters yet.';
+      panel.appendChild(note);
+    } else {
+      const prefs = state.indPrefs[key] || {};
+      for (const [field, label, type, fallback] of fields) {
+        const row = document.createElement('label'); row.className = 'ind-settings-field';
+        const input = document.createElement('input');
+        input.type = type; input.dataset.indKey = key; input.dataset.indField = field;
+        input.value = prefs[field] ?? fallback;
+        if (type === 'number') { input.min = field === 'width' ? '0.5' : '1'; input.max = field === 'factor' || field === 'mult' ? '10' : '500'; input.step = field === 'width' || field === 'factor' || field === 'mult' ? '0.1' : '1'; }
+        row.append(document.createTextNode(label), input); panel.appendChild(row);
+      }
+    }
+    panel.style.left = Math.max(8, Math.min(wr.width - 285, br.left - wr.left - 130)) + 'px';
+    panel.style.top = Math.max(40, Math.min(wr.height - 230, br.bottom - wr.top + 6)) + 'px';
+    panel.hidden = false;
+  }
+  function closeIndicatorSettings() { const p = $('#ind-settings-editor'); if (p) p.hidden = true; }
+  function saveIndicatorField(input) {
+    const key = input.dataset.indKey, field = input.dataset.indField;
+    const value = input.type === 'number' ? Number(input.value) : input.value;
+    if (!key || !field || (input.type === 'number' && !Number.isFinite(value))) return;
+    (state.indPrefs[key] ||= {})[field] = value;
+    savedSize.indPrefs = state.indPrefs; saveChartSize();
+    panes.forEach((p) => p.version++);
+    recomputeAll();
+  }
+  $('#ind-settings-editor')?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-ind-settings-close]')) { closeIndicatorSettings(); return; }
+  });
+  $('#ind-settings-editor')?.addEventListener('change', (e) => {
+    const input = e.target.closest('[data-ind-key]'); if (input) saveIndicatorField(input);
+  });
+  $('#ind-settings-editor')?.addEventListener('input', (e) => {
+    const input = e.target.closest('[data-ind-key]');
+    if (input?.type === 'color') saveIndicatorField(input);
+  });
+  let indLegendSig = '';
+  function renderIndLegend() {
+    const host = $('#ind-legend'); if (!host) return;
+    const rows = [];
+    for (const k of Object.keys(IND_LABELS)) if (state.enabled[k]) rows.push({ key: k, label: IND_LABELS[k] });
+    if (state.pineEnabled) for (const sc of state.pineScripts) rows.push({ key: 'pine:' + sc.id, label: sc.title });
+    const sig = rows.map((r) => r.key + (state.hiddenInd.has(r.key) ? ':off' : '')).join('|');
+    if (sig === indLegendSig) return;
+    indLegendSig = sig;
+    host.innerHTML = '';
+    for (const r of rows) {
+      const off = state.hiddenInd.has(r.key);
+      const div = document.createElement('div');
+      div.className = 'ind-row' + (off ? ' off' : '');
+      div.innerHTML = `<button class="ind-eye" data-key="${r.key}" title="${off ? 'Show' : 'Hide'} indicator">${off ? '🚫' : '👁'}</button><span class="ind-name"></span><button class="ind-settings" data-key="${r.key}" title="Indicator settings">⚙</button><button class="ind-delete" data-key="${r.key}" title="Delete indicator">×</button>`;
+      div.querySelector('.ind-name').textContent = r.label;
+      host.appendChild(div);
+    }
+  }
+  $('#ind-legend').addEventListener('click', (e) => {
+    const settings = e.target.closest('.ind-settings');
+    if (settings) { openIndicatorSettings(settings.dataset.key, settings); return; }
+    const b = e.target.closest('.ind-eye'); if (!b) return;
+    const k = b.dataset.key;
+    if (state.hiddenInd.has(k)) state.hiddenInd.delete(k); else state.hiddenInd.add(k);
+    panes.forEach((p) => p.version++);
+    recomputeAll();
+  });
+  $('#ind-legend').addEventListener('click', (e) => {
+    const b = e.target.closest('.ind-delete'); if (!b) return;
+    const key = b.dataset.key;
+    if (key.startsWith('pine:')) {
+      const id = key.slice(5);
+      state.pineScripts = state.pineScripts.filter((x) => x.id !== id);
+      for (const k of [...state.pineCache.keys()]) if (k.startsWith(id + '|')) state.pineCache.delete(k);
+      state.hiddenInd.delete(key);
+      savePineScripts();
+      renderPineChips();
+    } else {
+      state.enabled[key] = false;
+      state.hiddenInd.delete(key);
+      const cb = document.querySelector(`[data-ind="${key}"]`);
+      if (cb) cb.checked = false;
+    }
+    panes.forEach((p) => p.version++);
+    recomputeAll();
+    renderIndLegend();
+  });
+
+  /* ---- named layouts (save / load / delete) ---- */
+  const LAYOUTS_KEY = 'am-fast-layouts-v1';
+  function loadLayouts() { try { return JSON.parse(localStorage.getItem(LAYOUTS_KEY)) || {}; } catch { return {}; } }
+  function saveLayouts(l) { try { localStorage.setItem(LAYOUTS_KEY, JSON.stringify(l)); } catch { /* ignore */ } }
+  function renderLayoutsList() {
+    const host = $('#layouts-list'); if (!host) return;
+    const all = loadLayouts();
+    host.innerHTML = '';
+    const names = Object.keys(all);
+    if (!names.length) { host.innerHTML = '<p class="hint">No saved layouts yet.</p>'; return; }
+    for (const name of names) {
+      const lay = all[name];
+      const row = document.createElement('div'); row.className = 'ctp-row';
+      const span = document.createElement('span');
+      span.textContent = `${name} · ${lay.n} chart(s) · ${lay.tf}`;
+      const load = document.createElement('button'); load.type = 'button'; load.textContent = 'Load';
+      const del = document.createElement('button'); del.className = 'del'; del.textContent = '×'; del.title = 'Delete layout';
+      load.addEventListener('click', () => { applyNamedLayout(name); $('#layouts-panel').hidden = true; });
+      del.addEventListener('click', () => { const a = loadLayouts(); delete a[name]; saveLayouts(a); renderLayoutsList(); });
+      row.append(span, load, del);
+      host.appendChild(row);
+    }
+  }
+  function applyNamedLayout(name) {
+    const lay = loadLayouts()[name]; if (!lay) return;
+    state.tf = lay.tf || state.tf;
+    document.querySelectorAll('#tf-group button').forEach((x) => x.classList.toggle('on', x.dataset.tf === state.tf));
+    document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = !!lay.enabled?.[cb.dataset.ind]; state.enabled[cb.dataset.ind] = cb.checked; });
+    state.pineEnabled = lay.pineEnabled !== false;
+    const st = lay.settings || {};
+    if (st.theme) savedSize.theme = st.theme;
+    if (st.scaleMode) savedSize.scaleMode = st.scaleMode;
+    if ('showGrid' in st) savedSize.showGrid = st.showGrid;
+    if ('showVolume' in st) savedSize.showVolume = st.showVolume;
+    if ('showLastLine' in st) savedSize.showLastLine = st.showLastLine;
+    if ('showLegend' in st) savedSize.showLegend = st.showLegend;
+    if ('autoScale' in st) savedSize.autoScale = st.autoScale;
+    if (st.tz) savedSize.tz = st.tz;
+    $('#set-dark').checked = savedSize.theme !== 'light';
+    $('#set-grid').checked = savedSize.showGrid !== false;
+    $('#set-lastline').checked = savedSize.showLastLine !== false;
+    $('#set-volume').checked = savedSize.showVolume !== false;
+    $('#set-legend').checked = savedSize.showLegend !== false;
+    $('#set-autoscale').checked = savedSize.autoScale !== false;
+    document.querySelector(`input[name="scalemode"][value="${savedSize.scaleMode || 'regular'}"]`)?.click();
+    if (savedSize.tz) $('#set-tz').value = savedSize.tz;
+    applyChartSettings();
+    setLayout(lay.n || 1);
+    const ct = $('#chart-type'); if (ct) ct.value = lay.chartType || 'candles';
+    panes.forEach((p, i) => {
+      p.chart.type = lay.chartType || 'candles';
+      loadPane(p, lay.panes?.[i]?.symbol || p.symbol, lay.tf || state.tf);
+    });
+    showToast(`Layout "${name}" loaded`);
+  }
+  $('#layouts-btn').addEventListener('click', () => {
+    const panel = $('#layouts-panel');
+    panel.hidden = !panel.hidden;
+    $('#ind-panel').hidden = true; $('#settings-panel').hidden = true;
+    if (!panel.hidden) { renderLayoutsList(); $('#layout-name').focus(); }
+  });
+  $('#layout-save').addEventListener('click', () => {
+    const name = $('#layout-name').value.trim() || prompt('Layout name:', 'My Layout');
+    if (!name) return;
+    const all = loadLayouts();
+    all[name] = {
+      n: panes.length,
+      panes: panes.map((p) => ({ symbol: p.symbol })),
+      tf: state.tf,
+      enabled: { ...state.enabled },
+      pineEnabled: state.pineEnabled,
+      chartType: activePane()?.chart.type || 'candles',
+      settings: {
+        theme: savedSize.theme, scaleMode: savedSize.scaleMode, showGrid: savedSize.showGrid,
+        showVolume: savedSize.showVolume, showLastLine: savedSize.showLastLine,
+        showLegend: savedSize.showLegend, autoScale: savedSize.autoScale, tz: savedSize.tz,
+      },
+    };
+    saveLayouts(all);
+    $('#layout-name').value = '';
+    renderLayoutsList();
+    showToast(`Layout "${name}" saved`);
+  });
+
+  /* ---- topbar panels, chart settings, ranges, clock ---- */
+  $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; $('#settings-panel').hidden = true; });
+  $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; $('#ind-panel').hidden = true; });
+  $('#alert-top').addEventListener('click', () => {
+    const inp = $('#alert-price'); inp.focus(); inp.select();
+    showToast('Enter a price, then Add alert — symbol: ' + (activePane()?.symbol || '—'));
+  });
+  function applyChartSettings() {
+    const dark = $('#set-dark').checked;
+    const scaleMode = document.querySelector('input[name="scalemode"]:checked')?.value || 'regular';
+    const autoScale = $('#set-autoscale').checked;
+    state.tz = $('#set-tz').value;
+    for (const p of panes) {
+      p.chart.theme = dark ? 'dark' : 'light';
+      p.chart.showGrid = $('#set-grid').checked;
+      p.chart.showLastLine = $('#set-lastline').checked;
+      p.chart.showVolume = $('#set-volume').checked;
+      p.chart.scaleMode = scaleMode;
+      p.chart.logScale = scaleMode === 'log';
+      p.chart.tz = state.tz;
+      if (autoScale) p.chart.manualScale = null;
+      p.chart.dirty = true;
+    }
+    $('#chart-wrap').classList.toggle('light-theme', !dark);
+    $('#log-scale').checked = scaleMode === 'log';
+    $('#ohlc-legend').style.display = $('#set-legend').checked ? '' : 'none';
+    Object.assign(savedSize, {
+      theme: dark ? 'dark' : 'light', showGrid: $('#set-grid').checked, showLastLine: $('#set-lastline').checked,
+      showVolume: $('#set-volume').checked, showLegend: $('#set-legend').checked, autoScale,
+      scaleMode, tz: state.tz,
+    });
+    saveChartSize();
+  }
+  ['#set-dark', '#set-grid', '#set-lastline', '#set-volume', '#set-legend', '#set-autoscale', '#set-tz'].forEach((s) => $(s).addEventListener('change', applyChartSettings));
+  document.querySelectorAll('input[name="scalemode"]').forEach((r) => r.addEventListener('change', applyChartSettings));
+  if (savedSize.theme === 'light') $('#set-dark').checked = false;
+  if (savedSize.showGrid === false) $('#set-grid').checked = false;
+  if (savedSize.showLastLine === false) $('#set-lastline').checked = false;
+  if (savedSize.showVolume === false) $('#set-volume').checked = false;
+  if (savedSize.showLegend === false) $('#set-legend').checked = false;
+  if (savedSize.autoScale === false) $('#set-autoscale').checked = false;
+  if (savedSize.scaleMode) document.querySelector(`input[name="scalemode"][value="${savedSize.scaleMode}"]`)?.click();
+  if (savedSize.tz) $('#set-tz').value = savedSize.tz;
+  if (savedSize.showLegend === false) $('#ohlc-legend').style.display = 'none';
+
+  if (savedSize.paneGap != null) {
+    $('#layout-gap').value = String(savedSize.paneGap);
+    document.documentElement.style.setProperty('--pane-gap', savedSize.paneGap + 'px');
+  }
+  setInterval(() => {
+    const el = $('#clock');
+    if (el) el.textContent = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) + ' IST · UTC+5:30';
+    if (isMarketOpenIST() && chart().hoverIdx < 0) { const eff = effCandlesFor(activePane()); if (eff.length) paintLegend(eff[eff.length - 1]); }
+  }, 1000);
+
+  window.MARKETVIEWER = {
+    panes: () => panes,
+    chart: () => chart(),
+    state, watchlist,
+    setSymbol: (s, tf) => loadSymbol(s, tf || state.tf),
+    setEngine, setTool, setLayout, pollQuotes, runPineFromEditor,
+    alerts: () => alerts,
+    clearCache: () => AM.clearCache(),
+  };
+
+  renderAlerts();
+  syncRailToggles();
+  setLayout(1);
+})();

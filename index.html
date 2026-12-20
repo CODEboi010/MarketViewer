@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>MarketViewer — Charts</title>
+<link rel="icon" href="data:," />
+<!-- Once a webpage loads, it has the same speed as a installed app.
+     It contains good experience.
+     ZERO webfonts, ZERO framework, ZERO third-party scripts.
+     Total local assets: 6 small files (< 60 KB) vs MarketViewer's 205 requests / 2.95 MB. -->
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">MarketViewer</div>
+  <form id="symbol-form" class="symbol-form" autocomplete="off">
+    <span class="search-ic" aria-hidden="true">⌕</span>
+    <input id="symbol-input" list="symbol-suggestions" placeholder="Search symbol" aria-label="Symbol" />
+    <datalist id="symbol-suggestions"></datalist>
+    <button type="submit">Load</button>
+  </form>
+  <div id="search-popup" class="search-popup" hidden>
+    <div class="search-popup-title">Search symbols <button id="search-popup-close" type="button">×</button></div>
+    <div class="search-filters"><button class="on" data-market="ALL">All</button><button data-market="NSE">NSE</button><button data-market="BSE">BSE</button><button data-market="MCX">MCX</button><button data-market="INDEX">Indices</button></div>
+    <div id="search-results" class="search-results"><div class="hint">Type a symbol or company name above.</div></div>
+  </div>
+  <div class="tf-group" id="tf-group" role="tablist" aria-label="Timeframe">
+    <button data-tf="1m">1m</button><button data-tf="2m">2m</button><button data-tf="3m">3m</button><button data-tf="5m" class="on">5m</button><button data-tf="15m">15m</button><button data-tf="30m">30m</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button>
+  </div>
+  <div class="tb-group">
+    <button id="ind-toggle" type="button" title="Indicators">◫ Indicators ▾</button>
+    <button id="alert-top" type="button" title="Create a price alert on the active chart symbol">🔔 Alert</button>
+    <button id="replay-toggle" type="button" title="Bar replay">↺ Replay</button>
+    <button id="undo-btn" type="button" title="Undo drawing (Ctrl+Z)">↩</button>
+    <button id="redo-btn" type="button" title="Redo drawing (Ctrl+Y)">↪</button>
+  </div>
+  <div id="ind-panel" class="ind-panel" hidden>
+    <div class="set-title">Indicators</div>
+     <label><input type="checkbox" data-ind="ema"> EMA 20/50</label>
+     <label><input type="checkbox" data-ind="volume" checked> Volume</label>
+    <label><input type="checkbox" data-ind="vwap"> VWAP</label>
+    <label><input type="checkbox" data-ind="st"> Supertrend</label>
+    <label><input type="checkbox" data-ind="bb"> Bollinger Bands</label>
+    <label><input type="checkbox" data-ind="ich"> Ichimoku</label>
+    <label><input type="checkbox" data-ind="piv"> Pivot Points</label>
+     <label><input type="checkbox" data-ind="rsi"> Relative Strength Index</label>
+    <label><input type="checkbox" data-ind="stoch"> Stochastics</label>
+    <label><input type="checkbox" data-ind="adx"> ADX</label>
+    <label><input type="checkbox" data-ind="macd"> MACD</label>
+    <button id="remove-indicators" type="button">Remove all indicators</button>
+    <p class="hint">Plus any Pine scripts from the Pine Editor.</p>
+  </div>
+  <div class="spacer"></div>
+  <div id="ltp-box" class="ltp-box" title="Last traded price — live tick stream into the chart"><span id="ltp-price">—</span><span id="ltp-chg"></span></div>
+  <div class="layout-picker" id="layout-group" aria-label="Number of charts">
+    <label>Charts <select id="layout-count" aria-label="Number of charts"><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
+    <label>Gap <input id="layout-gap" type="range" min="0" max="24" value="4" aria-label="Space between charts"></label>
+  </div>
+  <button id="layouts-btn" type="button" title="Saved layouts">Layouts ▾</button>
+  <div id="layouts-panel" class="ind-panel layouts-panel" hidden>
+    <div class="set-title">Saved layouts</div>
+    <div class="row"><input id="layout-name" placeholder="Layout name…" aria-label="Layout name"><button id="layout-save" type="button">Save current</button></div>
+    <div id="layouts-list"></div>
+    <p class="hint">Saves pane symbols, timeframe, indicators, chart type and settings.</p>
+  </div>
+  <div class="tf-group" id="engine-group" role="tablist" aria-label="Chart engine">
+    <button data-engine="canvas" class="on">My chart</button><button data-engine="tv">TradingView</button>
+  </div>
+  <button id="settings-toggle" type="button" title="Chart settings">⚙</button>
+  <div id="settings-panel" class="ind-panel settings-panel" hidden>
+    <div class="set-title">Chart settings</div>
+    <label><input type="checkbox" id="set-dark" checked> Black chart background</label>
+    <label><input type="checkbox" id="set-grid" checked> Grid lines</label>
+    <label><input type="checkbox" id="set-lastline" checked> Last price line</label>
+     <label><input type="checkbox" id="set-volume" checked> Volume pane</label>
+    <label><input type="checkbox" id="set-legend" checked> Symbol legend (OHLC)</label>
+      <label><input type="checkbox" id="set-autoscale" checked> Auto-scale prices (off = keep manual axis scale)</label>
+      <label><input type="checkbox" id="log-scale"> Logarithmic price scale</label>
+    <div class="set-sub">Price scale</div>
+    <label><input type="radio" name="scalemode" value="regular" checked> Regular</label>
+    <label><input type="radio" name="scalemode" value="log"> Logarithmic</label>
+    <label><input type="radio" name="scalemode" value="percent"> Percent</label>
+    <div class="set-sub">Timezone</div>
+    <select id="set-tz" aria-label="Timezone">
+      <option value="Asia/Kolkata" selected>Asia/Kolkata (IST)</option>
+      <option value="UTC">UTC</option>
+      <option value="America/New_York">America/New York</option>
+      <option value="Europe/London">Europe/London</option>
+    </select>
+    <p class="hint">Drag the price axis to set a manual scale; double-click it to re-enable auto-scale. Drag the time axis to zoom time, drag the volume area to resize volume.</p>
+  </div>
+  <button id="shot-btn" type="button" title="Download chart PNG">📷</button>
+  <button id="fs-btn" type="button" title="Fullscreen chart">⛶</button>
+  <span id="source-badge" class="badge">…</span>
+</header>
+
+<div class="layout">
+  <nav class="rail" aria-label="Drawing tools">
+    <button type="button" data-tool="select" title="Cursor — Select / Move drawings (Alt-click deletes)">➤</button>
+    <button type="button" data-tool="trend" title="Trend Line">╱</button>
+    <button type="button" data-tool="fib" title="Fibonacci Retracement">≣</button>
+    <button type="button" data-tool="rect" title="Rectangle">▭</button>
+    <button type="button" data-tool="brush" title="Brush">✎</button>
+    <button type="button" data-tool="text" title="Text">T</button>
+    <button type="button" data-tool="zoom" title="Zoom in (Alt+click zooms out)">🔍</button>
+    <div class="rail-sep"></div>
+    <button type="button" id="rail-magnet" class="rail-toggle" title="Magnet snap to OHLC">🧲</button>
+    <button type="button" id="rail-lock" class="rail-toggle" title="Lock drawings">🔒</button>
+    <button type="button" id="rail-hide" class="rail-toggle" title="Hide drawings">👁</button>
+    <button type="button" id="rail-keep" class="rail-toggle" title="Keep drawing tool active after drawing (like TradingView)">📌</button>
+    <div class="rail-sep"></div>
+    <button type="button" id="rail-clear" title="Delete all drawings on this chart">🗑</button>
+    <button type="button" id="draw-toggle" title="All drawing tools">✏️</button>
+  </nav>
+  <main class="chart-col">
+    <div class="toolbar tools-row chart-top-tools">
+      <span class="tb-label">Chart</span>
+      <select id="chart-type" aria-label="Chart type">
+        <option value="candles">Candles</option><option value="bars">Bars</option><option value="hollow">Hollow candles</option><option value="hlc">HLC area</option><option value="line">Line</option><option value="step">Step line</option><option value="area">Area</option><option value="baseline">Baseline</option><option value="columns">Columns</option><option value="heikin">Heikin Ashi</option><option value="renko">Renko</option><option value="linebreak">Line break</option><option value="range">Range</option><option value="ticks">Ticks (live numbers)</option>
+      </select>
+      <span class="tb-sep"></span>
+      <button id="reset-view" type="button" title="Fit candles and reset price scale">Reset view</button>
+      <button id="pine-toggle" type="button" title="Open the Pine Script editor (runs real Pine via PineTS)">⌨ Pine Editor</button>
+      <span class="tb-sep"></span>
+      <label>Compare <input id="compare-input" class="mini-input" placeholder="e.g. NIFTY" aria-label="Compare symbol"></label>
+      <label><input type="checkbox" id="compare-on"> overlay</label>
+      <span class="tb-sep"></span>
+      <input id="alert-price" class="mini-input" type="number" step="any" placeholder="Alert price" aria-label="Alert price">
+      <button id="alert-add" type="button">Add alert</button>
+    </div>
+    <div class="chart-wrap" id="chart-wrap">
+      <div id="ohlc-legend" class="ohlc-legend">Loading…</div>
+      <div id="panes" class="panes layout-1"></div>
+      <div id="draw-palette" class="draw-palette" hidden>
+        <div class="dp-group">Lines</div>
+        <button type="button" data-tool="trend">╱ Trend Line</button>
+        <button type="button" data-tool="ray">╱ Ray</button>
+        <button type="button" data-tool="extended">╱ Extended Line</button>
+        <button type="button" data-tool="hline">─ Horizontal Line</button>
+        <button type="button" data-tool="vline">│ Vertical Line</button>
+        <div class="dp-group">Channels & Forks</div>
+        <button type="button" data-tool="channel">▱ Parallel Channel</button>
+        <button type="button" data-tool="pitchfork">Ψ Pitchfork</button>
+        <div class="dp-group">Fibonacci</div>
+        <button type="button" data-tool="fib">Fib Retracement</button>
+        <button type="button" data-tool="fibext">Fib Extension</button>
+        <div class="dp-group">Shapes</div>
+        <button type="button" data-tool="rect">▭ Rectangle</button>
+        <button type="button" data-tool="triangle">△ Triangle</button>
+        <button type="button" data-tool="ellipse">○ Ellipse</button>
+        <div class="dp-group">Measure & Positions</div>
+        <button type="button" data-tool="pricerange">↕ Price Range</button>
+        <button type="button" data-tool="daterange">↔ Date Range</button>
+        <button type="button" data-tool="long">Long Position</button>
+        <button type="button" data-tool="short">Short Position</button>
+        <div class="dp-group">Annotate</div>
+        <button type="button" data-tool="brush">✎ Brush</button>
+        <button type="button" data-tool="text">T Text</button>
+        <button type="button" data-tool="arrowUp">↑ Arrow Up</button>
+        <button type="button" data-tool="arrowDown">↓ Arrow Down</button>
+        <button type="button" data-tool="arrowLeft">← Arrow Left</button>
+        <button type="button" data-tool="arrowRight">→ Arrow Right</button>
+        <div class="dp-group">Manage</div>
+        <button type="button" data-tool="select">✥ Select / Move (Alt-click deletes)</button>
+        <label><input type="checkbox" id="opt-magnet"> Magnet snap to OHLC</label>
+        <label><input type="checkbox" id="opt-hide"> Hide all drawings</label>
+        <label><input type="checkbox" id="opt-lock"> Lock drawings</label>
+      </div>
+      <div id="tv-host" hidden><div id="tv-container"></div></div>
+      <div id="loading" class="loading">Loading candles…</div>
+      <div id="data-error" class="data-error" hidden>
+        <div class="de-title">Live data unavailable</div>
+        <div id="data-error-msg" class="de-msg"></div>
+        <button id="data-error-retry" type="button">Retry</button>
+      </div>
+      <div id="drawing-editor" class="drawing-editor" hidden>
+        <div class="drawing-editor-title">Drawing settings <button id="drawing-editor-close" type="button" title="Close">×</button></div>
+        <div class="drawing-editor-row">
+          <label>Color <input id="drawing-color" type="color" value="#4fc3f7" title="Choose drawing color"></label>
+          <button id="drawing-eyedropper" type="button">Eyedropper</button>
+        </div>
+        <div class="drawing-editor-row">
+          <label>Width <select id="drawing-width"><option value="1">1 px</option><option value="1.5" selected>1.5 px</option><option value="2">2 px</option><option value="3">3 px</option><option value="4">4 px</option></select></label>
+          <label>Opacity <input id="drawing-opacity" type="range" min="20" max="100" value="100"></label>
+        </div>
+        <div class="drawing-editor-actions">
+          <button id="drawing-duplicate" type="button">Duplicate</button>
+          <button id="drawing-lock" type="button">Lock</button>
+          <button id="drawing-delete" type="button" class="danger">Delete</button>
+        </div>
+      </div>
+      <div id="perf-hud" class="perf-hud" title="Render loop stats. Toggle in config.js">— fps</div>
+      <div id="ind-legend" class="ind-legend"></div>
+      <div id="ind-settings-editor" class="ind-settings-editor" hidden></div>
+      <div id="ctx-menu" class="ctx-menu" hidden></div>
+      <div id="chart-tools-panel" class="chart-tools-panel" hidden>
+        <div class="ctp-head"><span id="ctp-title">Table view</span><button id="ctp-close" type="button" title="Close">×</button></div>
+        <div id="ctp-body" class="ctp-body"></div>
+      </div>
+    </div>
+    <div id="replay-bar" class="replay-bar" hidden>
+      <button id="replay-play" type="button">▶ Play</button>
+      <button id="replay-back" type="button">⏮</button>
+      <button id="replay-step" type="button">⏭ Step</button>
+      <select id="replay-speed" aria-label="Replay speed" title="Replay speed">
+        <option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option>
+      </select>
+      <input id="replay-slider" type="range" min="0" max="100" value="100" aria-label="Replay position">
+      <span id="replay-label" class="replay-label">—</span>
+      <button id="replay-exit" type="button">Exit replay</button>
+    </div>
+    <div id="pine-panel" class="pine-panel" hidden>
+      <div class="pine-head">
+        <span class="tb-label">Pine Editor</span>
+        <span class="hint">Paste any TradingView Pine Script® indicator (v5/v6) — runs locally via PineTS on the active chart's candles. overlay=true plots on price, overlay=false gets its own pane.</span>
+        <span class="pine-actions">
+          <button id="pine-run" type="button">▶ Run / Add</button>
+          <button id="pine-clear" type="button">Remove all</button>
+          <button id="pine-close" type="button">Close</button>
+        </span>
+      </div>
+      <div id="pine-chips" class="pine-chips"></div>
+      <textarea id="pine-code" spellcheck="false" rows="9" aria-label="Pine Script code">//@version=6
+indicator("EMA Cross + RSI", overlay=true)
+
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+plot(fast, "Fast EMA", color.blue)
+plot(slow, "Slow EMA", color.red)
+
+// Try overlay=false scripts too (e.g. RSI / MACD) — they get their own pane.</textarea>
+      <div id="pine-status" class="pine-status">No scripts run yet. Paste Pine code above and press Run / Add.</div>
+    </div>
+  </main>
+  <div id="splitter-v" class="splitter-v" title="Drag to resize watchlist" role="separator" aria-label="Resize watchlist"></div>
+  <aside class="side">
+    <div class="side-title">
+      <select id="wl-list-select" aria-label="Watchlist"></select>
+      <span class="side-title-btns">
+        <button id="wl-new" type="button" title="New watchlist">+</button>
+        <button id="wl-rename" type="button" title="Rename watchlist" aria-label="Rename watchlist">Rename</button>
+        <button id="wl-delete" type="button" title="Delete watchlist" aria-label="Delete watchlist">Delete</button>
+        <button id="wl-export" type="button" title="Export this list as TXT (TradingView format)">Export</button>
+      </span>
+    </div>
+    <div class="wl-head"><span class="wl-h-sym">Symbol</span><span class="wl-h-last">Last</span><span class="wl-h-chg">Chg%</span></div>
+    <div id="wl-list" class="wl-list"></div>
+    <div id="wl-detail" class="wl-detail">
+      <div class="wl-detail-name" id="wl-detail-name">—</div>
+      <div class="wl-detail-sub" id="wl-detail-sub">NSE</div>
+      <div class="wl-detail-price"><span id="wl-detail-price">—</span><span class="wl-detail-cur">INR</span></div>
+      <div class="wl-detail-chg" id="wl-detail-chg">—</div>
+      <div class="wl-detail-status" id="wl-detail-status">—</div>
+      <a id="wl-screener-link" class="screener-link" href="https://www.screener.in/" target="_blank" rel="noopener">Open in Screener.in ↗</a>
+    </div>
+    <div class="side-resizer" data-side-resize="detail" title="Resize stock information" role="separator" aria-label="Resize stock information"></div>
+    <div id="alerts-box" class="alerts-box" hidden>
+      <div class="side-box-title">Price alerts <span id="alerts-count" class="hint"></span></div>
+      <div class="alert-tabs" role="tablist">
+        <button type="button" class="alert-tab on" data-alert-tab="active">Active</button>
+        <button type="button" class="alert-tab" data-alert-tab="history">History</button>
+        <button id="alert-notify-enable" type="button" class="alert-notify">Enable notifications</button>
+      </div>
+      <div id="alerts-list"></div>
+      <div id="alerts-history" hidden></div>
+      <button id="alerts-history-clear" type="button" class="alerts-history-clear" hidden>Clear history</button>
+    </div>
+    <div class="side-resizer" data-side-resize="alerts" hidden title="Resize price alerts" role="separator" aria-label="Resize price alerts"></div>
+
+     <div id="wl-import-box" class="side-box import-box">
+      <div class="side-box-title">Import watchlist</div>
+      <textarea id="wl-import-text" rows="3" placeholder="Paste a TradingView list (NSE:RELIANCE per line) or symbols…"></textarea>
+      <div class="row">
+        <button id="wl-import-btn" type="button">Import pasted</button>
+        <label class="file-btn">Upload .txt/.csv<input id="wl-file" type="file" accept=".txt,.csv,text/plain,text/csv" hidden /></label>
+     </div>
+     <div class="side-resizer" data-side-resize="import" title="Resize import watchlist" role="separator" aria-label="Resize import watchlist"></div>
+    </div>
+  </aside>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="config.js"></script>
+<script src="indicators.js"></script>
+<script src="data.js"></script>
+<script src="chart.js"></script>
+<script src="watchlist.js"></script>
+<script src="pine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
