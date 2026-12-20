@@ -134,6 +134,21 @@ exchange-grade real time without authenticated Dhan credentials.
 - Open via the **⚙** topbar button → **Theme & appearance**; **Reset** returns
   to Midnight + Light + Blue
 
+### Chart templates
+
+- Seven built-in one-click presets: Default, Scalping, Swing, Position,
+  Technical, Momentum, and Clean
+- Applying a template sets chart type, active indicators, chart theme, grid,
+  last-price line, volume pane, legend, auto-scale, and price scale mode; pane
+  symbols, timeframes, interface theme, accent color, and drawings are left
+  untouched
+- Save the current chart setup as a named custom template; saving again with
+  the same name updates it, and × deletes it
+- Built-in template names are reserved; custom templates persist in
+  `am-fast-templates-v1`
+- Open via the **Templates ▾** topbar button or chart context menu →
+  **Chart templates…**
+
 ### Layouts
 
 - 1 through 12 chart panes
@@ -446,6 +461,9 @@ MARKETVIEWER.pollQuotes();
 MARKETVIEWER.runPineFromEditor();
 MARKETVIEWER.theme();
 MARKETVIEWER.setTheme({ chartTheme: 'slate', uiTheme: 'dark', accent: '#7c4dff' });
+MARKETVIEWER.templates();
+MARKETVIEWER.applyTemplate('swing');
+MARKETVIEWER.saveTemplate('My setup');
 MARKETVIEWER.clearCache();
 ```
 

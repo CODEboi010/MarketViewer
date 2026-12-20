@@ -344,6 +344,23 @@ applies chart colors to every pane, and sets CSS custom properties
 layouts store `settings.chartTheme`, `settings.uiTheme`, and `settings.accent`
 alongside the legacy `settings.theme` value.
 
+### Chart templates
+
+`app.js` defines `BUILTIN_TEMPLATES` (Default, Scalping, Swing, Position,
+Technical, Momentum, Clean). Each template lists a chart type, enabled
+indicator keys, an optional chart theme and timezone, and chart settings.
+`normalizeTemplate()` validates those values against the DOM (indicator
+checkboxes, chart type options, chart themes, timezone options) so malformed
+custom templates cannot inject unknown keys.
+
+`applyChartTemplate(idOrName)` syncs the indicator checkboxes and
+`state.enabled`, updates the settings inputs, applies the chart theme, sets the
+chart type on every pane, clears manual price scales, bumps pane versions, and
+recomputes indicators. `saveCurrentTemplate(name)` snapshots the current
+chart type, enabled indicators, chart theme, and chart settings into
+`am-fast-templates-v1`; `deleteCustomTemplate(name)` removes it. Custom
+template rows are rendered with text nodes.
+
 ## 10. Indicators
 
 `indicators.js` contains pure calculations. Each indicator receives candles
@@ -460,6 +477,7 @@ MarketViewer uses browser localStorage for:
 | `am-fast-chartsize-v1` | Chart theme, interface theme, accent, scale, pane sizes, axis width, gaps, and indicator preferences |
 | `am-fast-pine-v1` | Saved Pine scripts |
 | `am-fast-layouts-v1` | Named layouts |
+| `am-fast-templates-v1` | Custom chart templates |
 | `am-fast-watchlist-v1` | Legacy single watchlist |
 | `am-fast-watchlists-v2` | Multiple watchlists |
 

@@ -71,6 +71,15 @@
     <div id="layouts-list"></div>
     <p class="hint">Saves pane symbols, timeframe, indicators, chart type and settings.</p>
   </div>
+  <button id="templates-btn" type="button" title="Chart templates">Templates ▾</button>
+  <div id="templates-panel" class="ind-panel templates-panel" hidden>
+    <div class="set-title">Chart templates</div>
+    <p class="hint">One-click presets for chart type, indicators, chart theme, and chart settings.</p>
+    <div id="templates-list" class="templates-list"></div>
+    <div class="set-sub">Save current as template</div>
+    <div class="row"><input id="template-name" maxlength="40" placeholder="Template name…" aria-label="Template name"><button id="template-save" type="button">Save current</button></div>
+    <p class="hint">Saves chart type, active indicators, chart theme, and chart settings.</p>
+  </div>
   <div class="tf-group" id="engine-group" role="tablist" aria-label="Chart engine">
     <button data-engine="canvas" class="on">My chart</button><button data-engine="tv">TradingView</button>
   </div>

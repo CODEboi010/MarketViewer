@@ -13,7 +13,7 @@
 (function () {
   const CFG = window.AM_CONFIG;
   const $ = (s) => document.querySelector(s);
-  const LS = { drawings: 'am-fast-drawings-v1', alerts: 'am-fast-alerts-v1', alertHistory: 'am-fast-alert-history-v1', splits: 'am-fast-splits-v1', chartSize: 'am-fast-chartsize-v1' };
+  const LS = { drawings: 'am-fast-drawings-v1', alerts: 'am-fast-alerts-v1', alertHistory: 'am-fast-alert-history-v1', splits: 'am-fast-splits-v1', chartSize: 'am-fast-chartsize-v1', templates: 'am-fast-templates-v1' };
   function loadChartSize() { try { return JSON.parse(localStorage.getItem(LS.chartSize)) || {}; } catch { return {}; } }
   const savedSize = loadChartSize();
   function saveChartSize() { try { localStorage.setItem(LS.chartSize, JSON.stringify(savedSize)); } catch { /* ignore */ } }
@@ -2025,6 +2025,7 @@
       { label: 'Lock vertical cursor line by time', checked: !!chart.lockCursor, fn: () => { chart.lockCursor = !chart.lockCursor; chart.dirty = true; showToast(chart.lockCursor ? 'Vertical cursor locked' : 'Vertical cursor unlocked'); } },
       { label: 'Table view', checked: state.toolsPanelMode === 'table', fn: () => toggleToolsPanel('table') },
       { label: 'Object tree', checked: state.toolsPanelMode === 'tree', fn: () => toggleToolsPanel('tree') },
+      { label: 'Chart templates…', fn: () => setTemplatesPanel(true) },
       { label: 'Chart template: Default', fn: applyDefaultTemplate },
       { sep: true },
       { label: `Remove ${chart.drawings.length} drawing${chart.drawings.length === 1 ? '' : 's'}`, disabled: !chart.drawings.length, fn: () => { chart.setDrawings([]); applyDrawings(pane.symbol, [], pane); } },
@@ -2047,21 +2048,172 @@
     menu.style.left = Math.min(Math.max(4, e.clientX - wr.left), Math.max(4, wr.width - menu.offsetWidth - 6)) + 'px';
     menu.style.top = Math.min(Math.max(4, e.clientY - wr.top), Math.max(4, wr.height - menu.offsetHeight - 6)) + 'px';
   }
-  function applyDefaultTemplate() {
-    document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = cb.dataset.ind === 'volume'; state.enabled[cb.dataset.ind] = cb.checked; });
-    state.pineEnabled = false;
-    state.chartTheme = 'midnight';
-    $('#set-grid').checked = true; $('#set-lastline').checked = true;
-    $('#set-volume').checked = true; $('#set-legend').checked = true; $('#set-autoscale').checked = true;
-    const r = document.querySelector('input[name="scalemode"][value="regular"]'); if (r) r.checked = true;
-    $('#set-tz').value = 'Asia/Kolkata';
-    applyChartSettings();
-    panes.forEach((p) => { p.chart.type = 'candles'; });
-    const ct = $('#chart-type'); if (ct) ct.value = 'candles';
-    panes.forEach((p) => { p.chart.manualScale = null; p.version++; });
-    recomputeAll();
-    showToast('Default chart template applied');
+  /* ---- chart templates (Feature 9): one-click chart setup presets ---- */
+  const TPL_SETTINGS = (o = {}) => ({ grid: o.grid !== false, lastLine: o.lastLine !== false, volume: o.volume !== false, legend: o.legend !== false, autoScale: o.autoScale !== false, scaleMode: o.scaleMode || 'regular' });
+  const BUILTIN_TEMPLATES = [
+    { id: 'default', name: 'Default', desc: 'Candles + volume · Midnight', chartType: 'candles', ind: ['volume'], theme: 'midnight', tz: 'Asia/Kolkata', settings: TPL_SETTINGS() },
+    { id: 'scalping', name: 'Scalping', desc: 'EMA 20/50 + VWAP + Volume · Slate', chartType: 'candles', ind: ['ema', 'vwap', 'volume'], theme: 'slate', settings: TPL_SETTINGS() },
+    { id: 'swing', name: 'Swing', desc: 'EMA 20/50 + RSI + MACD + Volume · Daylight', chartType: 'candles', ind: ['ema', 'rsi', 'macd', 'volume'], theme: 'daylight', settings: TPL_SETTINGS() },
+    { id: 'position', name: 'Position', desc: 'SMA 200 + EMA 20/50 + Volume · Paper', chartType: 'candles', ind: ['sma200', 'ema', 'volume'], theme: 'paper', settings: TPL_SETTINGS() },
+    { id: 'technical', name: 'Technical', desc: 'Bollinger + RSI + MACD + Volume · Graphite', chartType: 'candles', ind: ['bb', 'rsi', 'macd', 'volume'], theme: 'graphite', settings: TPL_SETTINGS() },
+    { id: 'momentum', name: 'Momentum', desc: 'Heikin Ashi + Supertrend + ADX + Volume · Slate', chartType: 'heikin', ind: ['st', 'adx', 'volume'], theme: 'slate', settings: TPL_SETTINGS() },
+    { id: 'clean', name: 'Clean', desc: 'Candles only, no grid or volume · Daylight', chartType: 'candles', ind: [], theme: 'daylight', settings: TPL_SETTINGS({ grid: false, volume: false }) },
+  ];
+  const indicatorKeys = () => [...document.querySelectorAll('[data-ind]')].map((cb) => cb.dataset.ind);
+  function loadCustomTemplates() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(LS.templates) || '[]');
+      if (!Array.isArray(arr)) return [];
+      return arr.filter((t) => t && typeof t.name === 'string' && t.name.trim()).slice(0, 50);
+    } catch { return []; }
   }
+  function saveCustomTemplates(list) { try { localStorage.setItem(LS.templates, JSON.stringify(list.slice(0, 50))); } catch { /* ignore */ } }
+  function normalizeTemplate(tpl) {
+    const keys = new Set(indicatorKeys());
+    const s = tpl.settings || {};
+    const type = $('#chart-type')?.querySelector(`option[value="${tpl.chartType}"]`) ? tpl.chartType : 'candles';
+    const ind = Array.isArray(tpl.ind) ? [...new Set(tpl.ind.filter((k) => keys.has(k)))] : [];
+    return {
+      chartType: type,
+      ind,
+      theme: AM.chartThemes?.[tpl.theme] ? tpl.theme : null,
+      tz: typeof tpl.tz === 'string' && $('#set-tz')?.querySelector(`option[value="${tpl.tz}"]`) ? tpl.tz : null,
+      settings: TPL_SETTINGS(s),
+    };
+  }
+  function findTemplate(idOrName) {
+    const q = String(idOrName || '').trim().toLowerCase();
+    if (!q) return null;
+    const b = BUILTIN_TEMPLATES.find((t) => t.id === q || t.name.toLowerCase() === q);
+    if (b) return { tpl: b, builtin: true };
+    const c = loadCustomTemplates().find((t) => t.name.trim().toLowerCase() === q);
+    return c ? { tpl: c, builtin: false } : null;
+  }
+  function customTemplateDesc(tpl) {
+    const n = normalizeTemplate(tpl);
+    const typeLabel = $('#chart-type')?.querySelector(`option[value="${n.chartType}"]`)?.textContent || 'Candles';
+    const inds = n.ind.length ? n.ind.map((k) => IND_LABELS[k] || k).join(' + ') : 'No indicators';
+    const themeLabel = AM.chartThemes?.[n.theme || state.chartTheme]?.label || 'Midnight';
+    return `${typeLabel} · ${inds} · ${themeLabel}`;
+  }
+  function renderTemplatesList() {
+    const host = $('#templates-list'); if (!host) return;
+    host.textContent = '';
+    const addSection = (label) => { const h = document.createElement('div'); h.className = 'set-sub'; h.textContent = label; host.appendChild(h); };
+    const addRow = (tpl, key, builtin) => {
+      const row = document.createElement('div'); row.className = 'tpl-row'; row.dataset.tpl = key;
+      const n = normalizeTemplate(tpl);
+      const pal = AM.resolveChartTheme(n.theme || state.chartTheme, state.accent);
+      const sw = document.createElement('span'); sw.className = 'tpl-swatch';
+      sw.style.setProperty('--t-bg', pal.bg); sw.style.setProperty('--t-grid', pal.grid);
+      sw.style.setProperty('--t-up', pal.up); sw.style.setProperty('--t-down', pal.down);
+      sw.append(document.createElement('i'), document.createElement('i'), document.createElement('i'));
+      const info = document.createElement('span'); info.className = 'tpl-info';
+      const nm = document.createElement('span'); nm.className = 'tpl-name'; nm.textContent = tpl.name;
+      const ds = document.createElement('span'); ds.className = 'tpl-desc'; ds.textContent = builtin ? (tpl.desc || '') : customTemplateDesc(tpl); ds.title = ds.textContent;
+      info.append(nm, ds);
+      const apply = document.createElement('button'); apply.type = 'button'; apply.className = 'tpl-apply'; apply.textContent = 'Apply'; apply.dataset.applyTpl = key; apply.title = `Apply template: ${tpl.name}`;
+      row.append(sw, info, apply);
+      if (!builtin) {
+        const del = document.createElement('button'); del.type = 'button'; del.className = 'tpl-del'; del.textContent = '×'; del.title = `Delete template: ${tpl.name}`; del.dataset.delTpl = key;
+        row.appendChild(del);
+      }
+      host.appendChild(row);
+    };
+    addSection('Built-in');
+    for (const t of BUILTIN_TEMPLATES) addRow(t, t.id, true);
+    addSection('My templates');
+    const custom = loadCustomTemplates();
+    if (!custom.length) { const e = document.createElement('div'); e.className = 'tpl-empty'; e.textContent = 'No custom templates yet — configure the chart, then save it above.'; host.appendChild(e); }
+    else for (const t of custom) addRow(t, t.name, false);
+  }
+  function setTemplatesPanel(open) {
+    const panel = $('#templates-panel'); if (!panel) return;
+    panel.hidden = open == null ? !panel.hidden : !open;
+    if (!panel.hidden) {
+      $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true;
+      renderTemplatesList();
+    }
+  }
+  function applyChartTemplate(idOrName) {
+    const hit = findTemplate(idOrName);
+    if (!hit) { showToast(`Template not found: ${idOrName}`); return null; }
+    const tpl = normalizeTemplate(hit.tpl);
+    const allowed = new Set(tpl.ind);
+    document.querySelectorAll('[data-ind]').forEach((cb) => {
+      const on = allowed.has(cb.dataset.ind);
+      cb.checked = on; state.enabled[cb.dataset.ind] = on;
+    });
+    state.pineEnabled = false;
+    state.hiddenInd.clear();
+    if (tpl.theme) state.chartTheme = tpl.theme;
+    $('#set-grid').checked = tpl.settings.grid;
+    $('#set-lastline').checked = tpl.settings.lastLine;
+    $('#set-volume').checked = tpl.settings.volume;
+    $('#set-legend').checked = tpl.settings.legend;
+    $('#set-autoscale').checked = tpl.settings.autoScale;
+    const radio = document.querySelector(`input[name="scalemode"][value="${tpl.settings.scaleMode}"]`);
+    if (radio) radio.checked = true;
+    if (tpl.tz) $('#set-tz').value = tpl.tz;
+    applyChartSettings();
+    const ct = $('#chart-type'); if (ct) ct.value = tpl.chartType;
+    panes.forEach((p) => { p.chart.type = tpl.chartType; p.chart.manualScale = null; p.version++; });
+    recomputeAll();
+    showToast(`Template "${hit.tpl.name}" applied`);
+    return hit.tpl.name;
+  }
+  function saveCurrentTemplate(rawName) {
+    const name = String(rawName || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+    if (!name) { showToast('Enter a template name first'); return null; }
+    const lower = name.toLowerCase();
+    if (BUILTIN_TEMPLATES.some((t) => t.id === lower || t.name.toLowerCase() === lower)) {
+      showToast('That name is reserved by a built-in template'); return null;
+    }
+    const tpl = {
+      name,
+      chartType: activePane()?.chart.type || $('#chart-type')?.value || 'candles',
+      ind: indicatorKeys().filter((k) => state.enabled[k]),
+      theme: state.chartTheme,
+      settings: {
+        grid: $('#set-grid').checked, lastLine: $('#set-lastline').checked, volume: $('#set-volume').checked,
+        legend: $('#set-legend').checked, autoScale: $('#set-autoscale').checked,
+        scaleMode: document.querySelector('input[name="scalemode"]:checked')?.value || 'regular',
+      },
+    };
+    const list = loadCustomTemplates();
+    const i = list.findIndex((t) => t.name.trim().toLowerCase() === lower);
+    if (i >= 0) list[i] = tpl; else list.push(tpl);
+    saveCustomTemplates(list);
+    renderTemplatesList();
+    showToast(i >= 0 ? `Template "${name}" updated` : `Template "${name}" saved`);
+    return tpl;
+  }
+  function deleteCustomTemplate(name) {
+    const lower = String(name || '').trim().toLowerCase();
+    const list = loadCustomTemplates();
+    const next = list.filter((t) => t.name.trim().toLowerCase() !== lower);
+    if (next.length === list.length) return false;
+    saveCustomTemplates(next);
+    renderTemplatesList();
+    showToast(`Template "${String(name).trim()}" deleted`);
+    return true;
+  }
+  function applyDefaultTemplate() { return applyChartTemplate('default'); }
+  $('#templates-btn')?.addEventListener('click', () => setTemplatesPanel());
+  $('#templates-list')?.addEventListener('click', (e) => {
+    const applyBtn = e.target.closest('[data-apply-tpl]');
+    if (applyBtn) { applyChartTemplate(applyBtn.dataset.applyTpl); return; }
+    const delBtn = e.target.closest('[data-del-tpl]');
+    if (delBtn) { deleteCustomTemplate(delBtn.dataset.delTpl); return; }
+  });
+  $('#template-save')?.addEventListener('click', () => {
+    const inp = $('#template-name');
+    const saved = saveCurrentTemplate(inp.value);
+    if (saved) inp.value = '';
+  });
+  $('#template-name')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); $('#template-save')?.click(); }
+  });
   function removeAllIndicators() {
     document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = false; state.enabled[cb.dataset.ind] = false; });
     state.pineEnabled = false;
@@ -2108,7 +2260,7 @@
   $('#ctp-close').addEventListener('click', () => { $('#chart-tools-panel').hidden = true; state.toolsPanelMode = ''; });
 
   /* indicator legend (eye toggles, TV-style) */
-  const IND_LABELS = { ema: 'EMA 20/50', vwap: 'VWAP', st: 'Supertrend', bb: 'Bollinger Bands', ich: 'Ichimoku', piv: 'Pivots', sma200: 'SMA 200', psar: 'Parabolic SAR', rsi: 'RSI', stoch: 'Stochastic', adx: 'ADX', macd: 'MACD', atr: 'ATR', obv: 'OBV', cci: 'CCI' };
+  const IND_LABELS = { ema: 'EMA 20/50', vwap: 'VWAP', volume: 'Volume', st: 'Supertrend', bb: 'Bollinger Bands', ich: 'Ichimoku', piv: 'Pivots', sma200: 'SMA 200', psar: 'Parabolic SAR', rsi: 'RSI', stoch: 'Stochastic', adx: 'ADX', macd: 'MACD', atr: 'ATR', obv: 'OBV', cci: 'CCI' };
   const IND_SETTING_FIELDS = {
     sma200: [['period', 'Length', 'number', 200], ['color', 'Line color', 'color', '#f06292'], ['width', 'Line width', 'number', 1.5]],
     psar: [['step', 'Step (AF)', 'number', 0.02], ['max', 'Max step', 'number', 0.2], ['color', 'Dot color', 'color', '#66bb6a']],
@@ -2286,7 +2438,7 @@
   $('#layouts-btn').addEventListener('click', () => {
     const panel = $('#layouts-panel');
     panel.hidden = !panel.hidden;
-    $('#ind-panel').hidden = true; $('#settings-panel').hidden = true;
+    $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#templates-panel').hidden = true;
     if (!panel.hidden) { renderLayoutsList(); $('#layout-name').focus(); }
   });
   $('#layout-save').addEventListener('click', () => {
@@ -2315,8 +2467,8 @@
   });
 
   /* ---- topbar panels, chart settings, ranges, clock ---- */
-  $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; $('#settings-panel').hidden = true; });
-  $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; $('#ind-panel').hidden = true; });
+  $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; $('#settings-panel').hidden = true; $('#templates-panel').hidden = true; });
+  $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; $('#ind-panel').hidden = true; $('#templates-panel').hidden = true; });
   $('#alert-top').addEventListener('click', () => {
     const inp = $('#alert-price'); inp.focus(); inp.select();
     showToast('Enter a price, then Add alert — symbol: ' + (activePane()?.symbol || '—'));
@@ -2471,6 +2623,10 @@
     calendar: () => calendarData,
     theme: () => ({ chartTheme: state.chartTheme, uiTheme: state.uiTheme, accent: state.accent }),
     chartThemes: () => AM.chartThemes,
+    templates: () => ({ builtin: BUILTIN_TEMPLATES.map((t) => ({ ...t })), custom: loadCustomTemplates() }),
+    applyTemplate: (idOrName) => applyChartTemplate(idOrName),
+    saveTemplate: (name) => saveCurrentTemplate(name),
+    deleteTemplate: (name) => deleteCustomTemplate(name),
     setTheme: (opts = {}) => {
       if (opts.chartTheme && AM.chartThemes?.[opts.chartTheme]) state.chartTheme = opts.chartTheme;
       if (opts.uiTheme === 'light' || opts.uiTheme === 'dark') state.uiTheme = opts.uiTheme;
@@ -2483,6 +2639,7 @@
 
   buildThemeGrid();
   applyThemeToChrome();
+  renderTemplatesList();
   renderAlerts();
   syncRailToggles();
   setLayout(1);
