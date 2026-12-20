@@ -392,6 +392,8 @@ demand. It is separate from the local canvas engine:
 ### Mouse, pointer, and touch
 
 - Drag the chart to pan
+- Pan and zoom endlessly past the first and last candle - the view is not
+  clamped to the data, and `Home`/`End` jump back to the data edges
 - Wheel over the chart to zoom around the cursor
 - Drag the price axis to set a manual scale
 - Wheel over the price axis to zoom prices

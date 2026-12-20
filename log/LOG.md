@@ -321,4 +321,9 @@ TradingView widget toggle, console-verified at each step.
 - **Computer (1000x700 real window, 1280x800, 1366x768, 1920x1080):** desktop layout intact - the topbar action strip stays `display: contents` (no reordering regressions), dropdown panels keep their anchors, the chart fills the available height, and there is no horizontal overflow.
 - **Bug found and fixed while drawing on the touch layout:** undo/redo updated localStorage and mirrored panes but never the active pane, because `broadcastDrawings` intentionally skips the source pane. `undoDrawings`/`redoDrawings` now reload the active pane from the store; verified 4 -> undo 3 -> redo 4 -> undo 3 with storage in sync.
 - **Verified:** 0 console errors at every viewport; harness removed afterwards.
+## Iter 41 - Endless chart navigation
+- **Offset is no longer clamped to the data:** drag pan, shift/horizontal wheel pan, two-finger pinch pan and zoom, time-axis drag, the zoom tool, wheel zoom, and arrow keys now go through `_clampOffset()`, which only caps at +/-1e6 bars for numeric sanity. Home/End still jump to the real data edges via `_offsetBounds()`.
+- **Empty viewport handling:** when the view is entirely past the data, `draw()` now keeps the last price scale (stable axis labels), paints the empty grid and axis separators, and returns before any series code that assumes a visible bar; previously it bailed out with a blank frame and could crash on the first draw after a resize.
+- **Verified live:** dragging 9 screenfuls past the old limit reached offset 450 (old max 366); offsets of +/-5000 render with no errors; wheel zoom in empty space no longer snaps back; shift-wheel pan reached -115 (old min -7); Home -> 366, End -> -7; drawing in empty space anchors to the nearest real bar; hover in empty space is safe; returning to offset 0 restores the normal chart; 0 console errors.
+- **Docs:** README controls and HOWITWORKS pane/rendering model updated.
 <!-- NEXT -->

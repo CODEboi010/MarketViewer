@@ -340,6 +340,13 @@ window.AM = window.AM || {};
       const count = Math.max(5, Math.floor(this.plotW() / this.spacing));
       return { min: -(Math.floor(count * 0.08) + 2), max: Math.max(0, seqLen - 10) };
     }
+    /* Endless navigation: panning is no longer pinned to the data edges. The
+       cap only exists to keep the bar math numerically sane (1e6 bars is years
+       of panning). Home/End still jump to the real data edges. */
+    _clampOffset(v) {
+      const lim = 1e6;
+      return Math.min(lim, Math.max(-lim, Number.isFinite(v) ? v : 0));
+    }
     _panPrice(dir) {
       if (!this._scale || !this.bars().length) return;
       const cur = this.manualScale || { mn: this._scale.mn, mx: this._scale.mx };
@@ -399,7 +406,27 @@ window.AM = window.AM || {};
           vmax = volumeValues[Math.min(volumeValues.length - 1, Math.floor(volumeValues.length * 0.98))];
         }
       }
-      if (!isFinite(mn)) return 0;
+      if (!isFinite(mn)) {
+        /* Endless navigation: the viewport is entirely past the data. Keep the
+           last price scale so the axis stays stable, draw an empty grid, and
+           skip everything that expects a visible bar. */
+        const keep = this._scale, keepY = this._yFn;
+        if (keep && keepY) {
+          ctx.font = '11px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+          for (let g = 0; g <= 4; g++) {
+            const pp = keep.mn + (keep.mx - keep.mn) * g / 4, yy = keepY(pp);
+            if (this.showGrid) { ctx.strokeStyle = GRID; ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke(); }
+            ctx.fillStyle = TXT; ctx.textAlign = 'left';
+            ctx.fillText(keep.mode === 'percent' ? ((pp / keep.base - 1) * 100).toFixed(2) + '%' : fmtP(pp), plotW + 8, yy);
+          }
+        }
+        ctx.strokeStyle = PAL.axis;
+        ctx.beginPath();
+        ctx.moveTo(plotW + 0.5, 0); ctx.lineTo(plotW + 0.5, H);
+        ctx.moveTo(0, H - TIME_H + 0.5); ctx.lineTo(plotW, H - TIME_H + 0.5);
+        ctx.stroke();
+        return performance.now() - t0;
+      }
       const pad = (mx - mn) * 0.07 || 1; mn -= pad; mx += pad;
       if (this.manualScale && !useTicks) { mn = this.manualScale.mn; mx = this.manualScale.mx; }
       const base = useTicks ? this.series.ticks[tickStart].p : (bars[start]?.o || mn);
@@ -922,8 +949,7 @@ window.AM = window.AM || {};
             const anchorF = this._idxFloatAtX(x);
             this.spacing = Math.min(40, Math.max(2.5, this.spacing * (e.altKey ? 1 / 1.35 : 1.35)));
             const endAt = anchorF + (this.plotW() - x) / this.spacing;
-            const bnd = this._offsetBounds();
-            this.offset = Math.min(bnd.max, Math.max(bnd.min, this.candles.length - endAt));
+            this.offset = this._clampOffset(this.candles.length - endAt);
             this.dirty = true; return;
           }
           if (ONE_POINT.has(mode) && inPricePane(y)) {
@@ -974,8 +1000,7 @@ window.AM = window.AM || {};
           const midClientX = (pts[0].x + pts[1].x) / 2;
           const midX = midClientX - r.left;
           const seqLen = (this.type === 'ticks' && Array.isArray(this.series.ticks)) ? this.series.ticks.length : this.candles.length;
-          const b = this._offsetBounds(seqLen);
-          this.offset = Math.min(b.max, Math.max(b.min, this.offset + (midClientX - this._pinch.lastMidX) / this.spacing));
+          this.offset = this._clampOffset(this.offset + (midClientX - this._pinch.lastMidX) / this.spacing);
           { // two-finger vertical pan (content follows fingers, same flipped sign as drag)
             const midClientY = (pts[0].y + pts[1].y) / 2;
             const dyMid = midClientY - (this._pinch.lastMidY ?? midClientY);
@@ -990,7 +1015,7 @@ window.AM = window.AM || {};
           const anchorF = this._idxFloatAtX(midX);
           this.spacing = Math.min(40, Math.max(2.5, this.spacing * (dist / this._pinch.dist)));
           const endAt = anchorF + (this.plotW() - midX) / this.spacing;
-          this.offset = Math.min(b.max, Math.max(b.min, seqLen - endAt));
+          this.offset = this._clampOffset(seqLen - endAt);
           this._pinch.dist = dist; this._pinch.lastMidX = midClientX;
           this.dirty = true;
         } else if (this._axisDrag) {
@@ -1001,8 +1026,7 @@ window.AM = window.AM || {};
           } else if (ad.type === 'time') {
             this.spacing = Math.min(40, Math.max(2.5, ad.startSpacing * Math.exp(-(e.clientX - ad.startX) * 0.004)));
             const endAt = ad.anchorF + (this.plotW() - ad.x0) / this.spacing;
-            const bnd = this._offsetBounds(ad.seqLen);
-            this.offset = Math.min(bnd.max, Math.max(bnd.min, ad.seqLen - endAt));
+            this.offset = this._clampOffset(ad.seqLen - endAt);
           } else if (ad.type === 'vol') {
             this.volFrac = Math.min(0.45, Math.max(0.04, ad.startFrac + (ad.startY - e.clientY) / Math.max(1, this.H)));
           }
@@ -1045,8 +1069,7 @@ window.AM = window.AM || {};
           this.drag.moved = true;
           const dx = e.clientX - this.drag.x;
           if (Math.abs(dx) > 2) {
-            const bnd = this._offsetBounds();
-            this.offset = Math.min(bnd.max, Math.max(bnd.min, this.offset + dx / this.spacing));
+            this.offset = this._clampOffset(this.offset + dx / this.spacing);   // endless pan
             this.drag.x = e.clientX;
           }
           const dyv = e.clientY - (this.drag.y ?? e.clientY);
@@ -1147,16 +1170,14 @@ window.AM = window.AM || {};
         // shift+wheel / horizontal trackpad scroll: pan time
         if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
           const dx = e.shiftKey ? e.deltaY : e.deltaX;
-          const bnd = this._offsetBounds();
-          this.offset = Math.min(bnd.max, Math.max(bnd.min, this.offset - dx / this.spacing));
+          this.offset = this._clampOffset(this.offset - dx / this.spacing);
           this.dirty = true; return;
         }
         // wheel over time axis / chart: zoom time anchored at cursor
         const anchor = this._idxFloatAtX(mx);
         this.spacing = Math.min(40, Math.max(2.5, this.spacing * Math.exp(-e.deltaY * 0.0012)));
         const endAt = anchor + (plotW - mx) / this.spacing;
-        const bnd2 = this._offsetBounds();
-        this.offset = Math.min(bnd2.max, Math.max(bnd2.min, this.candles.length - endAt));
+        this.offset = this._clampOffset(this.candles.length - endAt);
         this.dirty = true;
       }, { passive: false });
       cv.addEventListener('dblclick', (e) => {
@@ -1169,10 +1190,9 @@ window.AM = window.AM || {};
         const tag = document.activeElement?.tagName || '';
         if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
         const bnd = this._offsetBounds();
-        const clampOff = (v) => Math.min(bnd.max, Math.max(bnd.min, v));
         if (e.key === ' ') { this._spacePan = true; cv.style.cursor = 'grab'; }
-        else if (e.key === 'ArrowLeft') { e.preventDefault(); this.offset = clampOff(this.offset + (e.shiftKey ? 10 : 1)); this.dirty = true; }
-        else if (e.key === 'ArrowRight') { e.preventDefault(); this.offset = clampOff(this.offset - (e.shiftKey ? 10 : 1)); this.dirty = true; }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); this.offset = this._clampOffset(this.offset + (e.shiftKey ? 10 : 1)); this.dirty = true; }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); this.offset = this._clampOffset(this.offset - (e.shiftKey ? 10 : 1)); this.dirty = true; }
         else if (e.key === 'ArrowUp' && e.altKey) { e.preventDefault(); this.spacing = Math.min(40, this.spacing * 1.15); this.dirty = true; }
         else if (e.key === 'ArrowDown' && e.altKey) { e.preventDefault(); this.spacing = Math.max(2.5, this.spacing / 1.15); this.dirty = true; }
         else if (e.key === 'ArrowUp') { e.preventDefault(); this._panPrice(-1); }

@@ -295,6 +295,15 @@ The layout system changes the number of panes from 1 through 12 and assigns
 grid rows/columns. Pane loading is staggered so a 12-pane layout does not
 create one large burst of network work.
 
+Time navigation is endless: `chart.offset` (bars scrolled back from the live
+edge) is not clamped to the data range. Dragging, wheel-pan, pinch, axis drags,
+the zoom tool, and the arrow keys all move through `_clampOffset()`, which only
+guards against absurd magnitudes. `_offsetBounds()` is still used by `Home` and
+`End`, which jump to the real data edges. When the viewport is entirely past
+the data, `draw()` keeps the last price scale (so the axis stays stable),
+paints an empty grid, and skips series drawing instead of failing on missing
+bars.
+
 ## 9. Canvas renderer
 
 `chart.js` renders a pane to a single canvas. It calculates:
