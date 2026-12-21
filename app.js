@@ -2071,8 +2071,8 @@
   // fetches it via /api/sheet and names are resolved to NSE symbols with Yahoo.
   const WLS_KEY = 'am-fast-wl-sync-v1';
   const PORTFOLIO_SHEET_LISTS = [
-    { name: 'STOCKS', sheet: 'TOP STOCK' },
-    { name: 'MF STOCKS', sheet: 'MF STOCKS' },
+    { name: 'STOCKS', sheet: 'STOCKS' },
+    { name: 'MF STOCKS', sheet: 'MF stock' },
   ];
   const wlsDefaults = () => ({
     enabled: true,
