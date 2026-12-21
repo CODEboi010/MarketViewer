@@ -314,7 +314,9 @@ only the loop indices (`from = max(0, start)`). When the viewport is entirely
 past the data, `draw()` keeps the last price scale (so the axis stays stable),
 paints an empty grid, and skips series drawing instead of failing on missing
 bars. The time axis extrapolates timestamps past the data edges with the
-average bar step, so panning always shows time moving. Static files are served
+average bar step, so panning always shows time moving. User drawings are still
+painted in that empty view (`_paintDrawings`), and clicks there anchor to
+virtual bar slots extrapolated the same way (see §11). Static files are served
 with `Cache-Control: no-cache` so a plain reload always picks up updated JS.
 
 ## 9. Canvas renderer
@@ -430,6 +432,20 @@ Drawings are stored by symbol, not by timeframe:
 Anchors use time and price rather than screen coordinates. This allows a
 drawing to remain attached when the user changes zoom, pane size, or
 timeframe.
+
+Anchors on real bars store the bar's exact timestamp. Clicks in the whitespace
+after the last candle (or before the first) snap to virtual bar slots whose
+timestamps are extrapolated from the nearest data edge with the average bar step
+(`_stepSec`) — the same formula `_timeAxis` uses — so drawings can be placed in
+future or past empty space. `_floatIdxForTime()` is the inverse mapping: exact
+bar timestamps resolve through the active series map, virtual timestamps beyond
+the data edge extend from the last/first bar, and timestamps that fall between
+bars interpolate by time. That round trip is exact for virtual slots, so
+endpoint and body drags stay continuous even when a drawing crosses the last
+candle or spans calendar gaps (weekends, overnight sessions). `_paintDrawings()`
+takes the price scale as arguments and runs both in the normal render path and
+in the fully empty viewport branch, so a drawing made while panned past the data
+is visible immediately.
 
 The active chart owns the editing interaction. After a change:
 

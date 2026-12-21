@@ -290,6 +290,10 @@ Drawings support:
 - Undo and redo
 - Color, eyedropper, width, opacity, duplicate, lock, and delete editor
 - Per-symbol persistence across timeframes and panes
+- Drawing in the empty space after the last candle (or before the first): anchors
+  use virtual future/past bar slots, so lines and zones placed in the right-side
+  whitespace stay where placed, resize/drag smoothly, and remain visible when
+  panned into the empty future
 
 ### Watchlists
 
@@ -409,6 +413,8 @@ demand. It is separate from the local canvas engine:
 - Drag the chart to pan
 - Pan and zoom endlessly past the first and last candle - the view is not
   clamped to the data, and `Home`/`End` jump back to the data edges
+- Draw beyond the data: place and edit drawings in the whitespace after the last
+  candle, or while panned into the empty future or past
 - Wheel over the chart to zoom around the cursor
 - Drag the price axis to set a manual scale
 - Wheel over the price axis to zoom prices

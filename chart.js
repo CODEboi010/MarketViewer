@@ -308,13 +308,16 @@ window.AM = window.AM || {};
       if (!seq.length) return { t: 0, p: NaN };
       const idxF = this._idxFloatAtX(x);
       const idx = Math.round(idxF);
-      // Keep drawing anchors tied to real bars. Extrapolating timestamps in the
-      // right-side whitespace made rectangle endpoint drags jump to the last
-      // candle and expand unexpectedly.
-      const anchorIdx = Math.max(0, Math.min(seq.length - 1, idx));
-      const t = seq[anchorIdx].t;
+      const n = seq.length;
+      // Anchors on real bars use the bar's exact timestamp. Clicks in the
+      // whitespace after the last candle (or before the first) use virtual
+      // future/past bar slots with timestamps extrapolated the same way as the
+      // time axis, so drawings can be placed beyond the data edge.
+      const t = idx < 0 ? seq[0].t + idx * this._stepSec
+        : idx >= n ? seq[n - 1].t + (idx - (n - 1)) * this._stepSec
+        : seq[idx].t;
       let p = this._priceAtY(y);
-      if (this.magnet && idx >= 0 && idx < seq.length) {   // snap to nearest OHLC of that bar
+      if (this.magnet && idx >= 0 && idx < n) {   // snap to nearest OHLC of that bar
         const c = seq[idx];
         let best = c.c, bd = Infinity;
         for (const v of [c.o, c.h, c.l, c.c]) { const dd = Math.abs(v - p); if (dd < bd) { bd = dd; best = v; } }
@@ -339,11 +342,26 @@ window.AM = window.AM || {};
       else if (i === 2) d.c = { ...anchor };
       if (i === 0 && ['hline', 'vline', 'text', 'arrowUp', 'arrowDown', 'arrowLeft', 'arrowRight'].includes(d.kind)) d.b = { ...anchor };
     }
-    _anchorPx(a, start, yFn) {
+    // Float bar index for a time anchor. Real bars resolve through the active
+    // series map; virtual bars outside the data extend from the first/last bar
+    // (inverse of the anchor extrapolation); times between bars interpolate by
+    // timestamp so drawings dragged across gaps stay continuous.
+    _floatIdxForTime(t) {
       const seq = this.bars();
-      const tm = this._mapForActive();
-      let f = tm.get(a.t);
-      if (f == null) f = seq.length ? (a.t - seq[0].t) / this._stepSec : 0;
+      const n = seq.length;
+      if (!n) return 0;
+      const hit = this._mapForActive().get(t);
+      if (hit != null) return hit;
+      if (t < seq[0].t) return (t - seq[0].t) / this._stepSec;
+      const lastT = seq[n - 1].t;
+      if (t > lastT) return (n - 1) + (t - lastT) / this._stepSec;
+      let lo = 0, hi = n - 1;
+      while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (seq[mid].t <= t) lo = mid; else hi = mid; }
+      const span = seq[hi].t - seq[lo].t;
+      return span > 0 ? lo + (t - seq[lo].t) / span : lo;
+    }
+    _anchorPx(a, start, yFn) {
+      const f = this._floatIdxForTime(a.t);
       return { x: this._xOfFloat(f, start), y: yFn(a.p) };
     }
     _hitDrawing(x, y, start, yFn) {
@@ -474,6 +492,9 @@ window.AM = window.AM || {};
             ctx.fillStyle = TXT; ctx.textAlign = 'left';
             ctx.fillText(keep.mode === 'percent' ? ((pp / keep.base - 1) * 100).toFixed(2) + '%' : fmtP(pp), plotW + 8, yy);
           }
+          // Drawings stay visible and editable when the whole viewport is
+          // past the last candle (endless panning into the future).
+          this._paintDrawings(ctx, PAL, start, keepY, plotW, keep.priceTop, keep.priceH);
         }
         ctx.strokeStyle = PAL.axis;
         ctx.beginPath();
@@ -685,6 +706,56 @@ window.AM = window.AM || {};
       }
 
       /* user drawings (clipped to price pane) */
+      this._paintDrawings(ctx, PAL, start, y, plotW, priceTop, priceH);
+
+      /* MACD mini-bars hook (drawn on price pane bottom if enabled) */
+      if (this.series.macd && Array.isArray(this.series.macd.hist)) {
+        const m = this.series.macd;
+        let mm = 0; for (let i = from; i < end; i++) { const v = Math.abs(m.hist[i] || 0); if (v > mm) mm = v; }
+        if (mm > 0) {
+          const baseY = priceTop + priceH * 0.86, amp = priceH * 0.1;
+          for (let i = from; i < end; i++) {
+            const v = m.hist[i]; if (Number.isNaN(v)) continue;
+            ctx.fillStyle = v >= 0 ? PAL.volUp : PAL.volDn;
+            const x = this.xOf(i, start); ctx.fillRect(x - bodyW / 2, baseY - v / mm * amp, bodyW, Math.abs(v / mm * amp));
+          }
+        }
+      }
+
+      /* time axis (labels extrapolate past the data edges so endless panning
+         always shows time moving) */
+      const seq = useTicks ? this.series.ticks : bars;
+      if (useTicks) this._timeAxis(ctx, tickStart, tickEnd, seq, plotW, H, TXT);
+      else this._timeAxis(ctx, start, end, seq, plotW, H, TXT);
+      // Clear separators for the price scale and time scale. These are drawn
+      // at the actual axis boundaries rather than only around the canvas.
+      ctx.strokeStyle = PAL.axis;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(plotW + 0.5, 0); ctx.lineTo(plotW + 0.5, H);
+      ctx.moveTo(0, H - TIME_H + 0.5); ctx.lineTo(plotW, H - TIME_H + 0.5);
+      ctx.stroke();
+
+      /* crosshair */
+      if (this.hover && this.hoverIdx >= start && this.hoverIdx < end) {
+        const x = this.xOf(this.hoverIdx, start);
+        ctx.strokeStyle = PAL.crosshair; ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H - TIME_H); ctx.stroke();
+        if (this.hover.y < priceTop + priceH) { ctx.beginPath(); ctx.moveTo(0, this.hover.y); ctx.lineTo(plotW, this.hover.y); ctx.stroke(); }
+        ctx.setLineDash([]);
+        const p = this._priceAtY(this.hover.y);
+        if (this.hover.y >= priceTop && this.hover.y <= priceTop + priceH) {
+          ctx.fillStyle = PAL.hoverBg; ctx.fillRect(plotW, this.hover.y - 9, this.axisW, 18);
+          ctx.fillStyle = PAL.hoverText; ctx.textAlign = 'left'; ctx.fillText(fmtP(p), plotW + 8, this.hover.y);
+        }
+      }
+      return performance.now() - t0;
+    }
+
+    /* User drawings + the in-progress preview. Takes the price scale as
+       arguments so the empty-viewport branch can keep painting drawings. */
+    _paintDrawings(ctx, PAL, start, y, plotW, priceTop, priceH) {
+      /* user drawings (clipped to price pane) */
       if (!this.hideDrawings) {
         ctx.save(); ctx.beginPath(); ctx.rect(0, priceTop, plotW, priceH); ctx.clip();
         const P = (a) => this._anchorPx(a, start, y);
@@ -857,49 +928,6 @@ window.AM = window.AM || {};
           }
         }
       }
-
-      /* MACD mini-bars hook (drawn on price pane bottom if enabled) */
-      if (this.series.macd && Array.isArray(this.series.macd.hist)) {
-        const m = this.series.macd;
-        let mm = 0; for (let i = from; i < end; i++) { const v = Math.abs(m.hist[i] || 0); if (v > mm) mm = v; }
-        if (mm > 0) {
-          const baseY = priceTop + priceH * 0.86, amp = priceH * 0.1;
-          for (let i = from; i < end; i++) {
-            const v = m.hist[i]; if (Number.isNaN(v)) continue;
-            ctx.fillStyle = v >= 0 ? PAL.volUp : PAL.volDn;
-            const x = this.xOf(i, start); ctx.fillRect(x - bodyW / 2, baseY - v / mm * amp, bodyW, Math.abs(v / mm * amp));
-          }
-        }
-      }
-
-      /* time axis (labels extrapolate past the data edges so endless panning
-         always shows time moving) */
-      const seq = useTicks ? this.series.ticks : bars;
-      if (useTicks) this._timeAxis(ctx, tickStart, tickEnd, seq, plotW, H, TXT);
-      else this._timeAxis(ctx, start, end, seq, plotW, H, TXT);
-      // Clear separators for the price scale and time scale. These are drawn
-      // at the actual axis boundaries rather than only around the canvas.
-      ctx.strokeStyle = PAL.axis;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(plotW + 0.5, 0); ctx.lineTo(plotW + 0.5, H);
-      ctx.moveTo(0, H - TIME_H + 0.5); ctx.lineTo(plotW, H - TIME_H + 0.5);
-      ctx.stroke();
-
-      /* crosshair */
-      if (this.hover && this.hoverIdx >= start && this.hoverIdx < end) {
-        const x = this.xOf(this.hoverIdx, start);
-        ctx.strokeStyle = PAL.crosshair; ctx.setLineDash([4, 4]);
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H - TIME_H); ctx.stroke();
-        if (this.hover.y < priceTop + priceH) { ctx.beginPath(); ctx.moveTo(0, this.hover.y); ctx.lineTo(plotW, this.hover.y); ctx.stroke(); }
-        ctx.setLineDash([]);
-        const p = this._priceAtY(this.hover.y);
-        if (this.hover.y >= priceTop && this.hover.y <= priceTop + priceH) {
-          ctx.fillStyle = PAL.hoverBg; ctx.fillRect(plotW, this.hover.y - 9, this.axisW, 18);
-          ctx.fillStyle = PAL.hoverText; ctx.textAlign = 'left'; ctx.fillText(fmtP(p), plotW + 8, this.hover.y);
-        }
-      }
-      return performance.now() - t0;
     }
 
     /* Time-axis labels. Times are extrapolated past the data edges with the
