@@ -374,4 +374,8 @@ TradingView widget toggle, console-verified at each step.
 - **TradingView scanner provider:** added `tvQuotes()` in `server.mjs` using `scanner.tradingview.com/india/scan` (POST, no account or key) as a batched NSE/BSE quote source in the chain after ISM and before NSE/Yahoo. It maps `SENSEX` to `BSE:SENSEX`, `NIFTYIT` to `NSE:CNXIT`, retries dash-symbols with underscores (`BAJAJ-AUTO` -> `NSE:BAJAJ_AUTO`), and returns price, prevClose, change, %, volume and company name with source "TradingView (NSE)".
 - **Verified live:** `/api/quotes?symbols=BAJAJ_AUTO` returned `provider: "tradingview"` with a real Bajaj Auto quote (10337, prevClose 10351) while a bogus symbol stayed missing; a 600-ticker scan takes ~450 ms so the full 1000-symbol watchlist fits in one call; indices NIFTY, BANKNIFTY and SENSEX resolve.
 - **Docs:** README data sources and HOWITWORKS quote chain updated.
+## Iter 50 - NSE fallback through the lighter marketStatus endpoint
+- **Why:** the NSE `.in` website is the only official keyless source, but its Akamai WAF allows or blocks individual endpoints unpredictably (`quote-equity` was consistently 403 while `allIndices`/`marketStatus` alternated between 200 and blocked).
+- **Change:** `nseQuote()` for indices now tries `allIndices` first and, if that fails or lacks the index, falls back to the smaller `/api/marketStatus` payload (last price plus variation-derived prevClose, refreshed live during market hours).
+- **Verified:** with the market open, `marketStatus` returned NIFTY 50 last 25557.1 and variation -171.45, giving prevClose 25728.55 - exactly the Friday close captured earlier from `allIndices`, so the derived values are consistent. Equity quotes remain WAF-blocked (403) and keep the Yahoo fallback.
 <!-- NEXT -->

@@ -159,11 +159,17 @@ async function nseIndices() {
 }
 async function nseQuote(sym) {
   if (INDEX_NAME[sym]) {
-    const rows = await nseIndices();
     const want = INDEX_NAME[sym];
-    const row = rows.find((x) => x.index === want || x.indexSymbol === want);
-    if (!row || row.last == null) throw new Error('nse index not found');
-    return { price: row.last, prevClose: row.previousClose, open: row.open, high: row.high, low: row.low, asOf: Math.floor(Date.now() / 1000), source: 'NSE website' };
+    try {
+      const rows = await nseIndices();
+      const row = rows.find((x) => x.index === want || x.indexSymbol === want);
+      if (row && row.last != null) return { price: row.last, prevClose: row.previousClose, open: row.open, high: row.high, low: row.low, asOf: Math.floor(Date.now() / 1000), source: 'NSE website' };
+    } catch { /* lighter endpoint below */ }
+    // marketStatus is a smaller request and often answers when allIndices is blocked.
+    const j = await nseFetchJson('/api/marketStatus');
+    const row = (j.marketState || []).find((x) => x.index === want && x.last != null);
+    if (!row) throw new Error('nse index not found');
+    return { price: row.last, prevClose: Number.isFinite(row.variation) ? row.last - row.variation : null, open: null, high: null, low: null, asOf: Math.floor(Date.now() / 1000), source: 'NSE website' };
   }
   const j = await nseFetchJson('/api/quote-equity?symbol=' + encodeURIComponent(sym));
   const p = j.priceInfo || {};
