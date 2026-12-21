@@ -240,6 +240,18 @@ window.AM = window.AM || {};
       return list;
     }
 
+    /* Replace the active list's symbols in place (used by the Google Sheets
+       sync). Keeps the array identity shared with the list object. */
+    setSymbols(symbols) {
+      const next = [...new Set((symbols || []).map((s) => String(s).trim().toUpperCase()).filter(Boolean))].slice(0, 1000);
+      this.symbols.length = 0;
+      this.symbols.push(...next);
+      for (const s of next) if (!this.prices.has(s)) this.prices.set(s, emptyEntry());
+      for (const s of [...this.prices.keys()]) if (!next.includes(s)) this.prices.delete(s);
+      this._save(); this.render();
+      return next.length;
+    }
+
     remove(sym) {
       this.symbols = this.symbols.filter((s) => s !== sym);
       this.prices.delete(sym); this._save(); this.render();

@@ -1753,6 +1753,111 @@
   $('#wl-filter')?.addEventListener('input', (e) => watchlist.setFilter(e.target.value));
   $('#wl-sort')?.addEventListener('change', (e) => watchlist.setSort(e.target.value));
 
+  /* ---------------- Google Sheets -> watchlist sync ---------------- */
+  // The sheet must be shared as "Anyone with the link can view"; the server
+  // fetches it via /api/sheet and names are resolved to NSE symbols with Yahoo.
+  const WLS_KEY = 'am-fast-wl-sync-v1';
+  const wlsDefaults = () => ({
+    enabled: true,
+    lists: [{ name: 'STOCKS', sheet: 'STOCKS' }, { name: 'MF STOCKS', sheet: 'MF stock' }],
+    map: {},       // sheet company name -> NSE symbol
+    synced: {},    // list name -> symbols written by the last sync
+    lastSync: {},  // list name -> epoch ms
+  });
+  function loadWlSync() {
+    const base = wlsDefaults();
+    try {
+      const raw = JSON.parse(localStorage.getItem(WLS_KEY));
+      if (raw && typeof raw === 'object') {
+        return { ...base, ...raw, map: { ...(raw.map || {}) }, synced: { ...(raw.synced || {}) }, lastSync: { ...(raw.lastSync || {}) } };
+      }
+    } catch { /* defaults */ }
+    return base;
+  }
+  let wlSync = loadWlSync();
+  function saveWlSync() { try { localStorage.setItem(WLS_KEY, JSON.stringify(wlSync)); } catch { /* ignore */ } }
+  function wlSyncStatusText() {
+    const parts = wlSync.lists.map((l) => {
+      const at = wlSync.lastSync[l.name];
+      return at ? `${l.name}: ${new Date(at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}` : null;
+    }).filter(Boolean);
+    return parts.length ? 'Last sync · ' + parts.join(' · ') : 'Not synced yet';
+  }
+  function paintWlSyncStatus(msg) {
+    const el = $('#wlsync-status'); if (!el) return;
+    el.textContent = msg || wlSyncStatusText();
+    const auto = $('#wlsync-auto'); if (auto) auto.checked = !!wlSync.enabled;
+  }
+  async function resolveSheetName(name) {
+    if (wlSync.map[name]) return wlSync.map[name];
+    try {
+      const r = await fetch('/api/ism/search?q=' + encodeURIComponent(name));
+      const j = await r.json().catch(() => ({}));
+      const hit = (j.results || []).find((x) => x.symbol);
+      if (hit) { wlSync.map[name] = hit.symbol; return hit.symbol; }
+    } catch { /* leave unresolved */ }
+    return null;
+  }
+  let wlSyncRunning = false;
+  async function runWatchlistSync(opts = {}) {
+    if (wlSyncRunning) return { busy: true };
+    if (!wlSync.enabled && !opts.force) return { disabled: true };
+    wlSyncRunning = true;
+    const activeBefore = watchlist.activeId;
+    const out = { lists: {}, errors: [] };
+    try {
+      paintWlSyncStatus('Syncing…');
+      for (const cfg of wlSync.lists) {
+        try {
+          let rows;
+          if (opts.override && Array.isArray(opts.override[cfg.name])) rows = opts.override[cfg.name].map((v) => [v]);
+          else {
+            const r = await fetch('/api/sheet?sheet=' + encodeURIComponent(cfg.sheet));
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok) throw new Error(j.error || ('sheet HTTP ' + r.status));
+            rows = j.rows || [];
+          }
+          const names = [...new Set(rows.map((row) => String(row?.[0] ?? '').trim()).filter((v) => v && !/^stock(\s*name)?$/i.test(v)))];
+          let lookups = 0;
+          const symbols = [];
+          for (const name of names) {
+            let sym = wlSync.map[name];
+            if (!sym && lookups < 40) { lookups++; sym = await resolveSheetName(name); }
+            if (sym) symbols.push(sym);
+          }
+          let list = watchlist.lists.find((l) => l.name === cfg.name);
+          if (!list) { watchlist.createList(cfg.name); list = watchlist.lists.find((l) => l.name === cfg.name); }
+          else watchlist.setActiveList(list.id);
+          if (!list) throw new Error('could not create list');
+          const prev = Array.isArray(wlSync.synced[cfg.name]) ? wlSync.synced[cfg.name] : [];
+          const manual = watchlist.symbols.filter((s) => !prev.includes(s));
+          const total = watchlist.setSymbols([...symbols, ...manual]);
+          wlSync.synced[cfg.name] = symbols;
+          wlSync.lastSync[cfg.name] = Date.now();
+          out.lists[cfg.name] = { names: names.length, resolved: symbols.length, kept: manual.length, total };
+        } catch (e) {
+          out.errors.push(`${cfg.name}: ${e.message || e}`);
+        }
+      }
+      saveWlSync();
+      if (watchlist.lists.some((l) => l.id === activeBefore)) watchlist.setActiveList(activeBefore);
+      refreshWlSelect();
+      pollQuotes();
+      paintWlSyncStatus(out.errors.length ? 'Sync failed · ' + out.errors[0] : wlSyncStatusText());
+      return out;
+    } finally {
+      wlSyncRunning = false;
+    }
+  }
+  $('#wlsync-now')?.addEventListener('click', () => runWatchlistSync({ force: true }));
+  $('#wlsync-auto')?.addEventListener('change', (e) => { wlSync.enabled = e.target.checked; saveWlSync(); paintWlSyncStatus(); });
+  paintWlSyncStatus();
+  setTimeout(() => {
+    const stale = wlSync.lists.some((l) => Date.now() - (wlSync.lastSync[l.name] || 0) > 60 * 1000);
+    if (wlSync.enabled && stale) runWatchlistSync();
+  }, 2500);
+  setInterval(() => { if (!document.hidden && wlSync.enabled) runWatchlistSync(); }, 15 * 60 * 1000);
+
   /* ---------------- toolbar wiring ---------------- */
   $('#symbol-form').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -2928,6 +3033,8 @@
     exportData: (kind, format) => exportData(kind, format),
     isMobile: () => isMobileLayout(),
     watchlistDrawer: (open) => setWlDrawer(open),
+    syncWatchlists: (override) => runWatchlistSync({ override, force: true }),
+    wlSync: () => JSON.parse(JSON.stringify({ enabled: wlSync.enabled, lists: wlSync.lists, synced: wlSync.synced, lastSync: wlSync.lastSync, mapSize: Object.keys(wlSync.map).length })),
     setTheme: (opts = {}) => {
       if (opts.chartTheme && AM.chartThemes?.[opts.chartTheme]) state.chartTheme = opts.chartTheme;
       if (opts.uiTheme === 'light' || opts.uiTheme === 'dark') state.uiTheme = opts.uiTheme;

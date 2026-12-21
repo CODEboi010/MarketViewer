@@ -304,6 +304,12 @@ Drawings support:
 - Up to 20 lists and 1000 symbols per list
 - Import pasted symbols (from the **⚙ Settings** panel)
 - Upload `.txt` or `.csv` (from the **⚙ Settings** panel)
+- Optional Google Sheets sync (Settings → Watchlist & sidebar): keeps the
+  `STOCKS` and `MF STOCKS` lists in step with the portfolio spreadsheet on
+  load, every 15 minutes, or with **Sync now**. Company names are resolved to
+  NSE symbols (cached mapping, Yahoo lookup for new names); symbols you add by
+  hand are preserved. The sheet must be shared as "Anyone with the link can
+  view". Synced state lives in `am-fast-wl-sync-v1`
 - TradingView-style symbols such as `NSE:RELIANCE`
 - Yahoo symbols such as `RELIANCE.NS`
 - Plain symbols such as `RELIANCE`
@@ -481,6 +487,7 @@ editing source files.
 | `GET /api/ism/search?q=reliance` | Company/symbol search |
 | `GET /api/ism/stock?symbol=RELIANCE` | Stock detail data |
 | `GET /api/news?symbol=RELIANCE` | Real market headlines |
+| `GET /api/sheet?sheet=STOCKS` | Rows of a sheet from the portfolio spreadsheet (CSV via gviz) |
 | `GET /api/fundamentals?symbol=RELIANCE` | Company fundamentals and profile |
 | `GET /api/calendar` | India + US economic calendar events |
 | `GET /api/chart?ticker=RELIANCE.NS&interval=5m&range=5d` | Yahoo chart proxy |
@@ -508,6 +515,8 @@ MARKETVIEWER.applyTemplate('swing');
 MARKETVIEWER.saveTemplate('My setup');
 MARKETVIEWER.buildExport('chart', 'csv');
 MARKETVIEWER.exportData('chart', 'json');
+MARKETVIEWER.syncWatchlists();
+MARKETVIEWER.wlSync();
 MARKETVIEWER.clearCache();
 ```
 

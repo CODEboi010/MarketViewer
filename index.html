@@ -178,6 +178,13 @@
         <button id="wl-import-btn" type="button">Import pasted</button>
         <label class="file-btn">Upload .txt/.csv<input id="wl-file" type="file" accept=".txt,.csv,text/plain,text/csv" hidden /></label>
       </div>
+      <div class="set-sub">Google Sheets sync</div>
+      <div class="wlsync-row">
+        <button id="wlsync-now" type="button">↻ Sync now</button>
+        <label class="wlsync-auto"><input type="checkbox" id="wlsync-auto" checked> Auto</label>
+      </div>
+      <div id="wlsync-status" class="hint">Not synced yet</div>
+      <p class="hint">Keeps the STOCKS and MF STOCKS watchlists in step with the portfolio spreadsheet. The sheet must be shared as “Anyone with the link can view”.</p>
     </section>
 
     <section class="set-section">

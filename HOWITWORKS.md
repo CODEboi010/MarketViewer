@@ -493,6 +493,29 @@ The legacy single-list key is read when the multi-list key does not exist.
 Keeping these keys unchanged preserves existing user watchlists after the
 MarketViewer rebrand.
 
+### 13.1 Google Sheets sync
+
+Settings -> Watchlist & sidebar can mirror watchlists from the portfolio
+spreadsheet. `runWatchlistSync()` (app.js):
+
+1. Calls `GET /api/sheet?sheet=STOCKS` for each configured list. The server
+   fetches the gviz CSV of `PORTFOLIO_SHEET_ID`, caches it for 60 s, and returns
+   `{ rows }`. Private sheets are rejected with a 409 explaining the required
+   "Anyone with the link can view" sharing setting.
+2. Takes column A of each row (skipping the header) as company names, resolves
+   each name through `map` (a cached name -> NSE symbol table) or
+   `/api/ism/search` for new names (at most 40 lookups per run).
+3. Finds or creates the target watchlist, then writes
+   `sheet symbols + manually added symbols` with `watchlist.setSymbols()`.
+   Symbols written by the previous sync are tracked in `synced`, so removing a
+   row from the sheet removes that symbol while manual additions survive.
+4. Saves the state under `am-fast-wl-sync-v1` and refreshes the selector and
+   quotes.
+
+It runs on load (when the last sync is older than a minute), every 15 minutes
+while the tab is visible, and from the **Sync now** button. A failed sync never
+touches the lists.
+
 ## 14. Other persisted data
 
 MarketViewer uses browser localStorage for:
@@ -509,6 +532,7 @@ MarketViewer uses browser localStorage for:
 | `am-fast-templates-v1` | Custom chart templates |
 | `am-fast-watchlist-v1` | Legacy single watchlist |
 | `am-fast-watchlists-v2` | Multiple watchlists |
+| `am-fast-wl-sync-v1` | Google Sheets sync config, cached name -> symbol map, last sync state |
 
 These are browser-profile-local. They are not sent to the server.
 

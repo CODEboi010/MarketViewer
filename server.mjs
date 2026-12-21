@@ -540,6 +540,28 @@ async function marketNews(sym) {
   catch { return yahooNews(sym); }
 }
 
+/* ================= Google Sheets (portfolio watchlist sync) ================= */
+// The portfolio sheet. It must be shared as "Anyone with the link can view" -
+// Google refuses gviz access to private sheets without OAuth.
+const PORTFOLIO_SHEET_ID = '1o3lvUKpu6xAMa0z4v-kQNpIYBfiqVfiqf1P3jAxvWUQ';
+const sheetCache = new Map();
+async function fetchSheetRows(sheet) {
+  const hit = sheetCache.get(sheet);
+  if (hit && Date.now() - hit.at < 60 * 1000) return hit.data;
+  const target = `https://docs.google.com/spreadsheets/d/${PORTFOLIO_SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheet)}`;
+  const r = await fetch(target, { headers: { 'User-Agent': UA, Accept: 'text/csv, text/plain, */*' } });
+  const text = await r.text();
+  if (!r.ok || /^\s*<!DOCTYPE html/i.test(text) || /ACCESS_DENIED|not publicly viewable/i.test(text)) {
+    const e = new Error('Sheet not accessible - share it as "Anyone with the link can view"');
+    e.status = 409;
+    throw e;
+  }
+  const rows = text.split(/\r?\n/).filter((l) => l.trim()).map(parseCsvLine);
+  const data = { rows, count: rows.length };
+  sheetCache.set(sheet, { at: Date.now(), data });
+  return data;
+}
+
 /* ================= Company fundamentals ================= */
 async function yahooFundamentals(sym) {
   const ticker = yahooTicker(sym);
@@ -703,6 +725,12 @@ const server = http.createServer(async (req, res) => {
       const sym = (url.searchParams.get('symbol') || 'NIFTY').toUpperCase().replace(/\.(NS|BO)$/, '');
       try { return json(res, 200, await marketNews(sym)); }
       catch (e) { return json(res, 502, { error: `No news for ${sym}: ${String(e.message || e)}`, symbol: sym, news: [] }); }
+    }
+    if (url.pathname === '/api/sheet') {
+      const sheet = url.searchParams.get('sheet') || '';
+      if (!sheet) return json(res, 400, { error: 'sheet is required' });
+      try { return json(res, 200, { sheet, ...(await fetchSheetRows(sheet)) }); }
+      catch (e) { return json(res, e.status || 502, { error: String(e.message || e), sheet }); }
     }
     if (url.pathname === '/api/calendar') {
       const now = new Date();
