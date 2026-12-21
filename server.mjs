@@ -540,6 +540,51 @@ async function marketNews(sym) {
   catch { return yahooNews(sym); }
 }
 
+/* ================= TradingView scanner (keyless NSE quotes) ================= */
+// scanner.tradingview.com answers without an account or API key and covers
+// NSE/BSE symbols in one batched request. Some symbols differ from NSE naming
+// (dashes become underscores, NIFTYIT is CNXIT), so misses are retried.
+const TV_TICKER = { SENSEX: 'BSE:SENSEX', NIFTYIT: 'NSE:CNXIT' };
+async function tvScan(tickers) {
+  if (!tickers.length) return [];
+  const j = await fetchJson('https://scanner.tradingview.com/india/scan', {
+    method: 'POST',
+    headers: { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ symbols: { tickers }, columns: ['close', 'change', 'change_abs', 'volume', 'name', 'description'] }),
+  }, 12000);
+  return Array.isArray(j.data) ? j.data : [];
+}
+function tvRowQuote(row) {
+  const [close, changePct, changeAbs, volume, name, description] = row.d || [];
+  if (close == null) return null;
+  return {
+    price: close, prevClose: changeAbs != null ? close - changeAbs : null,
+    change: changeAbs ?? null, changePct: changePct ?? null,
+    open: null, high: null, low: null, volume: volume ?? null,
+    companyName: description || name || null,
+    asOf: Math.floor(Date.now() / 1000), source: 'TradingView (NSE)',
+  };
+}
+async function tvQuotes(symbols) {
+  const out = {};
+  const want = symbols.filter((s) => !/^(BTC|ETH)$/.test(s));
+  if (!want.length) return out;
+  const tick = (s) => TV_TICKER[s] || ('NSE:' + s);
+  const apply = (rows, tickerOf) => {
+    for (const row of rows) {
+      const sym = tickerOf.get(row.s); if (!sym || out[sym]) continue;
+      const q = tvRowQuote(row); if (q) out[sym] = q;
+    }
+  };
+  apply(await tvScan(want.map(tick)), new Map(want.map((s) => [tick(s), s])));
+  const miss = want.filter((s) => !out[s] && /-/.test(s));
+  if (miss.length) {
+    const tk = (s) => 'NSE:' + s.replace(/-/g, '_');
+    apply(await tvScan(miss.map(tk)), new Map(miss.map((s) => [tk(s), s])));
+  }
+  return out;
+}
+
 /* ================= Google Sheets (portfolio watchlist sync) ================= */
 // The portfolio sheet. It must be shared as "Anyone with the link can view" -
 // Google refuses gviz access to private sheets without OAuth.
@@ -666,24 +711,29 @@ async function handleQuotes(res, url) {
       return json(res, 200, { provider: 'dhan', at: Date.now(), ms: Date.now() - t0, quotes, missing: symbols.filter((s) => !quotes[s]) });
     } catch (e) { /* fall through to ISM/NSE/Yahoo */ }
   }
-  const quotes = {}; let ismOk = false, nseOk = false;
+  const quotes = {}; let ismOk = false, nseOk = false, tvOk = false;
   // 2) ISM batch: one /stock/list call per 300 symbols (standalone original) +
   //    Yahoo v7 batch for indices & stragglers (delayed ~15 min, exchange rule).
   try {
     const ism = await ismQuotes(symbols.filter((s) => !quotes[s]));
     for (const [s, q] of Object.entries(ism)) { quotes[s] = q; ismOk = true; }
   } catch { /* fall through */ }
-  // 3) NSE website per remaining symbol (best effort - NSE's WAF often blocks
+  // 3) TradingView scanner: keyless NSE/BSE quotes in one batch.
+  try {
+    const tv = await tvQuotes(symbols.filter((s) => !quotes[s]).slice(0, 1000));
+    for (const [s, q] of Object.entries(tv)) { quotes[s] = q; tvOk = true; }
+  } catch { /* fall through */ }
+  // 4) NSE website per remaining symbol (best effort - NSE's WAF often blocks
   //    server-side requests; the breaker stops retrying every poll).
   if (Date.now() >= nseDownUntil) {
     const afterIsm = symbols.filter((s) => !quotes[s]);
     await mapLimit(afterIsm, 6, async (s) => { try { quotes[s] = await nseQuote(s); nseOk = true; } catch { /* next */ } });
   }
-  // 4) Yahoo chart per remaining symbol (delayed but reliable), 6-way parallel.
+  // 5) Yahoo chart per remaining symbol (delayed but reliable), 6-way parallel.
   await mapLimit(symbols.filter((s) => !quotes[s]), 6, async (s) => {
     try { const y = await yahooCandlesAny(yahooTicker(s), '1d', '1d'); const last = y.candles[y.candles.length - 1]; if (last) quotes[s] = { price: y.price ?? last.c, prevClose: y.prevClose ?? last.o, open: last.o, high: last.h, low: last.l, volume: last.v, asOf: y.asOf, source: 'Yahoo (delayed)' }; } catch { /* skip */ }
   });
-  json(res, 200, { provider: ismOk ? 'ism' : nseOk ? 'nse' : 'yahoo', at: Date.now(), ms: Date.now() - t0, quotes, missing: symbols.filter((s) => !quotes[s]) });
+  json(res, 200, { provider: ismOk ? 'ism' : tvOk ? 'tradingview' : nseOk ? 'nse' : 'yahoo', at: Date.now(), ms: Date.now() - t0, quotes, missing: symbols.filter((s) => !quotes[s]) });
 }
 
 const server = http.createServer(async (req, res) => {

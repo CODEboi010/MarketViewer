@@ -369,4 +369,9 @@ TradingView widget toggle, console-verified at each step.
 - **Name map:** regenerated the name -> NSE symbol map (1325 sheet names, 1297 resolved) and seeded it into `am-fast-wl-sync-v1`, so existing rows need no lookups.
 - **Verified in Chrome:** auto-sync against the private sheet reports "Sync failed · STOCKS: Sheet not accessible - share it as "Anyone with the link can view"" without changing lists; an injected sync payload mirrored additions/removals (794 -> kept 792 + 2 resolved = 794 after adding one manual symbol and removing one synced symbol; MF 484 -> 483), manual symbols survived, and the original lists were restored afterwards (325 / 794 / 484).
 - **Docs:** README and HOWITWORKS updated.
+## Iter 49 - Keyless TradingView quote provider
+- **Web search was unavailable in this session** (HTTP 402), so candidate keyless Indian data sources were probed directly from the machine: TradingView scanner, MoneyControl pricefeed, BSE API, Tickertape and NiftyIndices all answered; Groww returned 404.
+- **TradingView scanner provider:** added `tvQuotes()` in `server.mjs` using `scanner.tradingview.com/india/scan` (POST, no account or key) as a batched NSE/BSE quote source in the chain after ISM and before NSE/Yahoo. It maps `SENSEX` to `BSE:SENSEX`, `NIFTYIT` to `NSE:CNXIT`, retries dash-symbols with underscores (`BAJAJ-AUTO` -> `NSE:BAJAJ_AUTO`), and returns price, prevClose, change, %, volume and company name with source "TradingView (NSE)".
+- **Verified live:** `/api/quotes?symbols=BAJAJ_AUTO` returned `provider: "tradingview"` with a real Bajaj Auto quote (10337, prevClose 10351) while a bogus symbol stayed missing; a 600-ticker scan takes ~450 ms so the full 1000-symbol watchlist fits in one call; indices NIFTY, BANKNIFTY and SENSEX resolve.
+- **Docs:** README data sources and HOWITWORKS quote chain updated.
 <!-- NEXT -->

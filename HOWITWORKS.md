@@ -168,6 +168,7 @@ Dhan batch OHLC
 ```text
 standalone ISM /stock/list
   → built-in ISM/Yahoo implementation
+  → TradingView scanner (keyless NSE/BSE batch)
   → NSE website for missing symbols
   → Yahoo daily quote for remaining symbols
 ```
