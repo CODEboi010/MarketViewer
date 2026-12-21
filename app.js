@@ -2070,19 +2070,33 @@
   // The sheet must be shared as "Anyone with the link can view"; the server
   // fetches it via /api/sheet and names are resolved to NSE symbols with Yahoo.
   const WLS_KEY = 'am-fast-wl-sync-v1';
+  const PORTFOLIO_SHEET_LISTS = [
+    { name: 'STOCKS', sheet: 'TOP STOCK' },
+    { name: 'MF STOCKS', sheet: 'MF STOCKS' },
+  ];
   const wlsDefaults = () => ({
     enabled: true,
-    lists: [{ name: 'STOCKS', sheet: 'STOCKS' }, { name: 'MF STOCKS', sheet: 'MF stock' }],
+    lists: PORTFOLIO_SHEET_LISTS.map((x) => ({ ...x })),
     map: {},       // sheet company name -> NSE symbol
     synced: {},    // list name -> symbols written by the last sync
     lastSync: {},  // list name -> epoch ms
   });
+  function normalizeWlSyncLists(lists) {
+    const byName = new Map((Array.isArray(lists) ? lists : []).map((l) => [String(l?.name || ''), l]));
+    // Keep the two portfolio lists wired to the requested sheet tabs.
+    return PORTFOLIO_SHEET_LISTS.map((def) => {
+      const prev = byName.get(def.name) || {};
+      return { name: def.name, sheet: def.sheet, ...((prev && typeof prev === 'object') ? {} : {}) };
+    });
+  }
   function loadWlSync() {
     const base = wlsDefaults();
     try {
       const raw = JSON.parse(localStorage.getItem(WLS_KEY));
       if (raw && typeof raw === 'object') {
-        return { ...base, ...raw, map: { ...(raw.map || {}) }, synced: { ...(raw.synced || {}) }, lastSync: { ...(raw.lastSync || {}) } };
+        const merged = { ...base, ...raw, map: { ...(raw.map || {}) }, synced: { ...(raw.synced || {}) }, lastSync: { ...(raw.lastSync || {}) } };
+        merged.lists = normalizeWlSyncLists(raw.lists || merged.lists);
+        return merged;
       }
     } catch { /* defaults */ }
     return base;
