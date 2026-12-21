@@ -436,7 +436,72 @@ async function ismFetchJson(path) {
     return await r.json();
   } finally { clearTimeout(t); }
 }
-const ISM_INDICES = new Set(['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX']);
+async function tvSymbolSearch(query) {
+  try {
+    const u = `https://symbol-search.tradingview.com/symbol_search/v3/?text=${encodeURIComponent(query)}&hl=1&exchange=NSE&lang=en&search_type=undefined&domain=production&sort_by_country=IN`;
+    const j = await fetchJson(u, { headers: { 'User-Agent': UA, Accept: 'application/json', Origin: 'https://in.tradingview.com' } });
+    const out = [];
+    for (const it of (j?.symbols || [])) {
+      const sym = String(it.symbol || '').replace(/<[^>]+>/g, '').toUpperCase();
+      const ex = String(it.exchange || '').toUpperCase();
+      const type = String(it.type || '').toLowerCase();
+      if (!sym) continue;
+      if (ex && !/^(NSE|BSE)$/.test(ex)) continue;
+      if (type && !/stock|equity|common/.test(type)) continue;
+      out.push({ symbol: sym.replace(/\.(NS|BO)$/, ''), company_name: it.description || sym, source: 'tradingview' });
+    }
+    return out.slice(0, 10);
+  } catch { return []; }
+}
+
+function cleanResolveName(name) {
+  return String(name || '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/[.\-_,]/g, ' ')
+    .replace(/\b(ltd|limited|pvt|private|plc|inc|co|company|corp|corporation|india|indian|the)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+async function resolveSymbolName(name) {
+  const raw = String(name || '').trim();
+  if (!raw) return null;
+  const variants = [...new Set([raw, cleanResolveName(raw), raw.replace(/[.\-_,]/g, ' ').replace(/\s+/g, ' ').trim()])].filter((v) => v.length >= 2);
+  const seen = new Set(); const results = [];
+  for (const v of variants) {
+    const [ism, tv] = await Promise.all([ismSearch(v).catch(() => []), tvSymbolSearch(v).catch(() => [])]);
+    for (const r of [...ism, ...tv]) {
+      const sym = String(r.symbol || '').toUpperCase().replace(/\.(NS|BO)$/, '');
+      if (!sym || seen.has(sym)) continue;
+      seen.add(sym); results.push({ ...r, symbol: sym });
+    }
+    if (results.length) break; // first variant that yields candidates
+  }
+  // prefer exact-ish name match, else first NSE-ish result
+  const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const q = norm(cleanResolveName(raw) || raw);
+  const score = (r) => {
+    const n = norm(r.company_name || r.symbol || '');
+    if (!q || !n) return 0;
+    if (n === q) return 100;
+    if (n.includes(q) || q.includes(n)) return 80;
+    const qWords = new Set(q.split(' ').filter(w => w.length > 2));
+    const nWords = new Set(n.split(' ').filter(w => w.length > 2));
+    let inter = 0; for (const w of qWords) if (nWords.has(w)) inter++;
+    return inter * 10;
+  };
+  results.sort((a, b) => score(b) - score(a) || String(a.symbol).length - String(b.symbol).length);
+  const best = results[0] || null;
+  if (!best) return null;
+  const s = score(best);
+  // Require a confident name match to avoid wrong-symbol mappings.
+  // >=80: strong substring match; >=30: at least 3 meaningful words overlap.
+  // Also accept exact symbol match.
+  const qSym = norm(raw).replace(/\s+/g, '');
+  const bestSym = norm(best.symbol).replace(/\s+/g, '');
+  if (s < 30 && qSym !== bestSym) return null;
+  return best;
+}
 async function ismSearch(query) {
   if (await ismStandaloneUp()) {
     try {
@@ -770,6 +835,12 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/ism/search') {
       const q = url.searchParams.get('q') || '';
       return json(res, 200, { status: 'success', query: q, results: await ismSearch(q) });
+    }
+    if (url.pathname === '/api/resolve') {
+      const name = url.searchParams.get('name') || url.searchParams.get('q') || '';
+      if (!name.trim()) return json(res, 400, { error: 'name is required' });
+      const hit = await resolveSymbolName(name);
+      return json(res, 200, { status: 'success', name, symbol: hit?.symbol || null, company_name: hit?.company_name || null, source: hit?.source || null });
     }
     if (url.pathname === '/api/ism/stock') {
       const sym = (url.searchParams.get('symbol') || 'RELIANCE').toUpperCase().replace(/\.(NS|BO)$/, '');

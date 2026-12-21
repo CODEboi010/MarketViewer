@@ -2117,12 +2117,24 @@
   }
   async function resolveSheetName(name) {
     if (wlSync.map[name]) return wlSync.map[name];
-    try {
-      const r = await fetch('/api/ism/search?q=' + encodeURIComponent(name));
-      const j = await r.json().catch(() => ({}));
-      const hit = (j.results || []).find((x) => x.symbol);
-      if (hit) { wlSync.map[name] = hit.symbol; return hit.symbol; }
-    } catch { /* leave unresolved */ }
+    // Try the dedicated resolver first (NSE/Yahoo/TradingView web search), then
+    // fall back to the legacy ISM search. Cache hits/misses by original name.
+    const queries = [name, name.replace(/\([^)]*\)/g, ' ').replace(/[.\-_,]/g, ' ').replace(/\s+/g, ' ').trim()].filter((v, i, a) => v && a.indexOf(v) === i);
+    for (const q of queries) {
+      try {
+        const r = await fetch('/api/resolve?name=' + encodeURIComponent(q));
+        const j = await r.json().catch(() => ({}));
+        if (j?.symbol) { wlSync.map[name] = j.symbol; return j.symbol; }
+      } catch { /* try next */ }
+    }
+    for (const q of queries) {
+      try {
+        const r = await fetch('/api/ism/search?q=' + encodeURIComponent(q));
+        const j = await r.json().catch(() => ({}));
+        const hit = (j.results || []).find((x) => x.symbol);
+        if (hit) { wlSync.map[name] = hit.symbol; return hit.symbol; }
+      } catch { /* leave unresolved */ }
+    }
     return null;
   }
   let wlSyncRunning = false;
@@ -2149,7 +2161,7 @@
           const symbols = [];
           for (const name of names) {
             let sym = wlSync.map[name];
-            if (!sym && lookups < 40) { lookups++; sym = await resolveSheetName(name); }
+            if (!sym && lookups < 200) { lookups++; sym = await resolveSheetName(name); }
             if (sym) symbols.push(sym);
           }
           let list = watchlist.lists.find((l) => l.name === cfg.name);
