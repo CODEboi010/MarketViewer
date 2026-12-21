@@ -417,6 +417,46 @@ Indicator settings are stored inside the chart-size preference object as
 `indPrefs`. Changing a setting increments pane versions and recomputes every
 pane immediately.
 
+## 10.5 Multi-pane layout sync
+
+The **Sync** button in the top bar opens a **Sync in layout** popover (same
+bottom-sheet treatment on mobile). Sync is per-layout (state in
+`am-fast-sync-v1`, defaults symbol/timeframe/indicators/crosshair ON,
+drawings/range OFF) and only applies when 2+ charts are in the layout.
+
+Options:
+
+- **Symbol** — loading/searching a symbol on one chart loads it on the others.
+- **Timeframe** — the active chart's timeframe button applies to all charts.
+- **Indicators** — the indicator toggles/templates/legend visibility apply to
+  all charts (chart type remains global; volume visibility remains chart-wide).
+- **Drawings** — one shared drawing store (`am-fast-sync-drawings-v1`) is
+  mirrored to every chart regardless of symbol; turning it OFF copies the shared
+  drawings back into each chart's per-symbol store so visuals don't change.
+- **Crosshair** — hover time mirrors to other charts by timestamp index.
+- **Date range** — pan/zoom is mirrored across charts by time range (so mixed
+  timeframes stay aligned).
+
+Implementation notes:
+
+- Each pane owns `symbol`, `tf`, `enabled`, `pineOn`, and `hiddenInd`.
+  `state.*` is aliased to the active pane on pane switch (`refreshActiveIndAliases`,
+  `syncTfUi`) so existing indicator/template code works unchanged.
+- `setLayout()` preserves existing pane config by index; new panes seed from the
+  active pane. Loads are staggered (90 ms) to avoid provider bursts.
+- `loadSymbol()` loads the active pane and, when Symbol sync is ON, loads the
+  same symbol on other panes (keeping their own TF when Timeframe sync is OFF).
+- `chart.js` exposes `onViewChange` / `viewRange()` / `applyTimeRange()` for
+  range sync; keyboard pan/zoom targets the active chart only (`isActive` guard)
+  and is mirrored through `onViewChange` when Date range sync is ON.
+- **All / None** bulk actions seed from the active chart (symbol+timeframe
+  reloads are awaited before range is linked; in-flight "All" is cancelled by
+  "None" or any manual toggle).
+- Named layouts (`am-fast-layouts-v1`) persist per-pane
+  `{symbol,tf,enabled,pineEnabled,hiddenInd}` plus `sync`; loading restores the
+  sync state, rebuilds panes, and loads each pane with its own timeframe.
+  The layouts list shows per-pane timeframes (e.g. `5m / 1D`).
+
 ## 11. Drawings
 
 Drawings are stored by symbol, not by timeframe:

@@ -47,7 +47,34 @@
   };
   document.querySelectorAll('[data-ind]').forEach((cb) => { state.enabled[cb.dataset.ind] = cb.checked; });
 
-  /* panes[i] = { idx, el, canvas, chart, legendEl, symbol, tf, candles, version, seq, aborter, info } */
+  /* ---------------- Sync in layout settings ----------------
+     Each pane owns its symbol, timeframe, indicator set and drawings. These
+     toggles choose which of those follow the active chart to the other charts
+     in the layout (TradingView-style). Persisted in localStorage. Defaults
+     keep the historical global timeframe/indicators/crosshair behaviour and
+     make new multi-chart layouts open on the same symbol. */
+  const SYNC_KEY = 'am-fast-sync-v1';
+  const SYNC_DEFAULTS = { symbol: true, timeframe: true, indicators: true, drawings: false, crosshair: true, range: false };
+  const SYNC_META = [
+    { key: 'symbol', label: 'Symbol', desc: 'Same stock or index on every chart' },
+    { key: 'timeframe', label: 'Timeframe', desc: 'Same interval — turn off for multi-timeframe charts' },
+    { key: 'indicators', label: 'Indicators', desc: 'Same indicator set on every chart' },
+    { key: 'drawings', label: 'Drawings', desc: 'Share drawings across every chart' },
+    { key: 'crosshair', label: 'Crosshair', desc: 'Show the crosshair at the same time on all charts' },
+    { key: 'range', label: 'Date range', desc: 'Sync scroll and zoom to the same time range' },
+  ];
+  function loadSyncSettings() {
+    const out = { ...SYNC_DEFAULTS };
+    try {
+      const raw = JSON.parse(localStorage.getItem(SYNC_KEY));
+      if (raw && typeof raw === 'object') for (const k of Object.keys(SYNC_DEFAULTS)) if (typeof raw[k] === 'boolean') out[k] = raw[k];
+    } catch { /* defaults */ }
+    return out;
+  }
+  let sync = loadSyncSettings();
+  function saveSync() { try { localStorage.setItem(SYNC_KEY, JSON.stringify(sync)); } catch { /* ignore */ } }
+
+  /* panes[i] = { idx, el, canvas, chart, legendEl, symbol, tf, enabled, pineOn, hiddenInd, candles, version, seq, aborter, info } */
   let panes = [];
   const activePane = () => panes[state.activeIdx];
   const chart = () => activePane()?.chart;   // active pane's chart (legacy name kept short)
@@ -119,32 +146,96 @@
   }
 
   /* ---------------- drawings & alerts storage ---------------- */
+  const SYNC_DRAW_KEY = 'am-fast-sync-drawings-v1';
   function loadAllDrawings() { try { return JSON.parse(localStorage.getItem(LS.drawings)) || {}; } catch { return {}; } }
   function saveDrawings(sym, arr) {
     const all = loadAllDrawings(); all[sym] = arr;
     try { localStorage.setItem(LS.drawings, JSON.stringify(all)); } catch { /* ignore */ }
   }
-  function loadDrawingsForPane(p) { if (p?.chart) p.chart.setDrawings(cloneDrawings(drawStore[p.symbol] || [])); }
+  function loadSyncDrawStore() {
+    try { const a = JSON.parse(localStorage.getItem(SYNC_DRAW_KEY)); return Array.isArray(a) ? a : null; } catch { return null; }
+  }
+  function saveSyncDrawStore(arr) { try { localStorage.setItem(SYNC_DRAW_KEY, JSON.stringify(arr || [])); } catch { /* ignore */ } }
+  function loadDrawingsForPane(p) {
+    if (!p?.chart) return;
+    if (sync.drawings) {
+      if (!syncDrawLoaded) { syncDrawStore = cloneDrawings(drawStore[p.symbol] || []); syncDrawLoaded = true; saveSyncDrawStore(syncDrawStore); }
+      p.chart.setDrawings(cloneDrawings(syncDrawStore));
+      return;
+    }
+    p.chart.setDrawings(cloneDrawings(drawStore[p.symbol] || []));
+  }
 
   /* Central drawing store: one source of truth per symbol. Every pane showing
      that symbol (any timeframe — anchors are time+price) mirrors it live,
-     including mid-drag via onDrawingDrag broadcasts. Undo/redo per symbol. */
+     including mid-drag via onDrawingDrag broadcasts. Undo/redo per symbol.
+     When "Drawings" sync is ON, one shared array in am-fast-sync-drawings-v1
+     is mirrored to every chart regardless of symbol; turning sync OFF copies
+     that shared set into each pane's symbol store so nothing visually changes. */
   const drawStore = loadAllDrawings();
   const drawUndo = {}, drawRedo = {};
+  let syncDrawStore = loadSyncDrawStore();
+  let syncDrawLoaded = Array.isArray(syncDrawStore);
+  if (!Array.isArray(syncDrawStore)) syncDrawStore = [];
+  let syncDrawUndo = [], syncDrawRedo = [];
   function cloneDrawings(a) { return JSON.parse(JSON.stringify(a || [])); }
+  /* Live mirror while an anchor is being dragged. The stored/undo snapshot is
+     only committed by applyDrawings when the drag ends, so the whole drag is a
+     single undo step (and a cancelled drag never persists). */
   function broadcastDrawings(sym, arr, srcPane) {
-    drawStore[sym] = cloneDrawings(arr);
+    if (sync.drawings) {
+      for (const p of panes) if (p !== srcPane && p.chart) p.chart.setDrawings(cloneDrawings(arr));
+      return;
+    }
     for (const p of panes) if (p !== srcPane && p.symbol === sym && p.chart) p.chart.setDrawings(cloneDrawings(arr));
   }
   function applyDrawings(sym, arr, srcPane, record = true) {
+    if (sync.drawings) {
+      const cur = syncDrawStore || [];
+      if (record && JSON.stringify(cur) !== JSON.stringify(arr)) {
+        syncDrawUndo.push(cloneDrawings(cur));
+        if (syncDrawUndo.length > 60) syncDrawUndo.shift();
+        syncDrawRedo = [];
+      }
+      syncDrawStore = cloneDrawings(arr);
+      saveSyncDrawStore(syncDrawStore);
+      for (const p of panes) if (p !== srcPane && p.chart) p.chart.setDrawings(cloneDrawings(arr));
+      return;
+    }
     const cur = drawStore[sym] || [];
     if (record && JSON.stringify(cur) !== JSON.stringify(arr)) {
       (drawUndo[sym] ||= []).push(cloneDrawings(cur));
       if (drawUndo[sym].length > 60) drawUndo[sym].shift();
       drawRedo[sym] = [];
     }
+    drawStore[sym] = cloneDrawings(arr);
     saveDrawings(sym, arr);
     broadcastDrawings(sym, arr, srcPane);
+  }
+  function enableDrawingsSync() {
+    const a = activePane();
+    syncDrawStore = cloneDrawings(a ? (drawStore[a.symbol] || a.chart?.drawings || []) : []);
+    syncDrawLoaded = true;
+    syncDrawUndo = []; syncDrawRedo = [];
+    saveSyncDrawStore(syncDrawStore);
+    for (const p of panes) if (p.chart) { p.chart.setDrawings(cloneDrawings(syncDrawStore)); p.chart.dirty = true; }
+  }
+  function disableDrawingsSync() {
+    const canon = cloneDrawings(syncDrawStore);
+    const touched = new Set();
+    for (const p of panes) {
+      touched.add(p.symbol);
+      if (p.chart) { p.chart.setDrawings(cloneDrawings(canon)); p.chart.dirty = true; }
+    }
+    for (const sym of touched) { saveDrawings(sym, cloneDrawings(canon)); drawUndo[sym] = []; drawRedo[sym] = []; }
+    if (touched.size) {
+      const fresh = loadAllDrawings();
+      for (const k of Object.keys(drawStore)) delete drawStore[k];
+      Object.assign(drawStore, fresh);
+    }
+    syncDrawUndo = []; syncDrawRedo = [];
+    syncDrawStore = []; syncDrawLoaded = false;
+    try { localStorage.removeItem(SYNC_DRAW_KEY); } catch { /* ignore */ }
   }
   let editedDrawing = null, editedDrawingPane = null;
   function closeDrawingEditor() {
@@ -211,6 +302,12 @@
   }
   function undoDrawings() {
     const p = activePane(); if (!p) return;
+    if (sync.drawings) {
+      if (!syncDrawUndo.length) { showToast('Nothing to undo'); return; }
+      syncDrawRedo.push(cloneDrawings(syncDrawStore));
+      applyDrawings(p.symbol, syncDrawUndo.pop(), null, false);
+      return;
+    }
     const st = drawUndo[p.symbol];
     if (!st?.length) { showToast('Nothing to undo on ' + p.symbol); return; }
     (drawRedo[p.symbol] ||= []).push(cloneDrawings(drawStore[p.symbol] || []));
@@ -219,6 +316,12 @@
   }
   function redoDrawings() {
     const p = activePane(); if (!p) return;
+    if (sync.drawings) {
+      if (!syncDrawRedo.length) { showToast('Nothing to redo'); return; }
+      syncDrawUndo.push(cloneDrawings(syncDrawStore));
+      applyDrawings(p.symbol, syncDrawRedo.pop(), null, false);
+      return;
+    }
     const st = drawRedo[p.symbol];
     if (!st?.length) { showToast('Nothing to redo on ' + p.symbol); return; }
     (drawUndo[p.symbol] ||= []).push(cloneDrawings(drawStore[p.symbol] || []));
@@ -421,7 +524,7 @@
       .then((out) => {
         state.pinePending.delete(key);
         state.pineCache.set(key, out);
-        if (p === activePane()) { p.version++; recomputePane(p); }
+        if (panes.includes(p)) { p.version++; recomputePane(p); }
       })
       .catch((err) => {
         state.pinePending.delete(key);
@@ -447,7 +550,8 @@
         state.pineScripts = state.pineScripts.filter((x) => x.id !== sc.id);
         for (const k of [...state.pineCache.keys()]) if (k.startsWith(sc.id + '|')) state.pineCache.delete(k);
         savePineScripts(); renderPineChips();
-        const p = activePane(); if (p) { p.version++; recomputePane(p); }
+        panes.forEach((q) => { q.hiddenInd.delete('pine:' + sc.id); q.version++; });
+        recomputeAll();
       });
       chip.append(label, del);
       host.appendChild(chip);
@@ -474,7 +578,10 @@
       const key = sc.id + '|' + p.symbol + '|' + p.tf + '|' + eff.length + '|' + (eff[eff.length - 1]?.t || 0);
       state.pineCache.set(key, out);
       renderPineChips();
-      p.version++; recomputePane(p);
+      // Pine scripts are shared: the chart(s) running indicators show the new script.
+      (sync.indicators ? panes : [p]).forEach((q) => { q.pineOn = true; });
+      panes.forEach((q) => { q.version++; });
+      recomputeAll();
       pineStatus(`✓ "${out.title}" — ${out.series.length} plot(s) ${out.overlay ? 'on the price pane' : 'in their own sub-pane'}${out.drawingObjects ? ` · note: script also draws ${out.drawingObjects} label/line/box object(s) (not rendered yet)` : ''}. Saved — it re-runs automatically on symbol/timeframe changes.`, false);
     } catch (err) {
       pineStatus('Error: ' + ((err && err.message) || err), true);
@@ -488,13 +595,35 @@
     if (p === activePane() && state.replay.on) return p.candles.slice(0, Math.max(1, state.replay.idx));
     return p.candles;
   }
+  /* Copy one pane's indicator setup onto another (used by "Indicators" sync). */
+  function copyIndState(src, dst) {
+    dst.enabled = { ...src.enabled };
+    dst.pineOn = src.pineOn;
+    dst.hiddenInd = new Set(src.hiddenInd);
+    dst.version++;
+  }
+  /* Built-in + Pine indicator edits target the active chart only, or every
+     chart when "Indicators" sync is on. */
+  function indTargets() {
+    const a = activePane();
+    if (sync.indicators) return panes.slice();
+    return a ? [a] : [];
+  }
+  /* state.enabled / state.hiddenInd / state.pineEnabled are aliases of the
+     active pane's objects. Refresh them plus the indicator checkboxes. */
+  function refreshActiveIndAliases() {
+    const p = activePane(); if (!p) return;
+    state.enabled = p.enabled; state.hiddenInd = p.hiddenInd; state.pineEnabled = p.pineOn;
+    document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = !!p.enabled[cb.dataset.ind]; });
+  }
   function recomputePane(p) {
     if (!p?.chart) return;
     const eff = effCandlesFor(p);
-    const series = AM.computeAll(eff, state.enabled, p.version, state.indPrefs);
+    const en = p.enabled || {};
+    const H = p.hiddenInd || new Set();
+    const series = AM.computeAll(eff, en, p.version, state.indPrefs);
     series.indPrefs = state.indPrefs;
     { // indicator-legend eye toggles: hidden series are dropped before sub-pane selection
-      const H = state.hiddenInd;
       if (H.has('ema')) { delete series.emaFast; delete series.emaSlow; }
       if (H.has('vwap')) delete series.vwap;
       if (H.has('st')) delete series.supertrend;
@@ -511,29 +640,29 @@
       if (H.has('obv')) delete series.obv;
       if (H.has('cci')) delete series.cci;
     }
-    if (p === activePane()) {
-      series.panes = [];
-      const ip = state.indPrefs;
-      if (state.enabled.rsi && series.rsi) series.panes.push({ label: 'RSI', lines: [ip.rsi?.oversold ?? 30, ip.rsi?.overbought ?? 70], scale: '0-100', plots: [{ data: series.rsi, color: ip.rsi?.color || '#ab47bc' }] });
-      if (state.enabled.stoch && series.stoch) series.panes.push({ label: 'Stochastic', lines: [20, 80], scale: '0-100', plots: [{ data: series.stoch.k, color: ip.stoch?.kColor || '#4fc3f7' }, { data: series.stoch.d, color: ip.stoch?.dColor || '#ff8a65' }] });
-      if (state.enabled.adx && series.adx) series.panes.push({ label: 'ADX', lines: [25], scale: '0-100', plots: [{ data: series.adx, color: ip.adx?.color || '#26a69a' }] });
-      if (state.enabled.atr && series.atr) series.panes.push({ label: 'ATR', lines: [], plots: [{ data: series.atr, color: ip.atr?.color || '#ffb74d' }] });
-      if (state.enabled.obv && series.obv) series.panes.push({ label: 'OBV', lines: [], plots: [{ data: series.obv, color: ip.obv?.color || '#4fc3f7' }] });
-      if (state.enabled.cci && series.cci) series.panes.push({ label: 'CCI', lines: [ip.cci?.overbought ?? 100, ip.cci?.oversold ?? -100], plots: [{ data: series.cci, color: ip.cci?.color || '#26a69a' }] });
-      // Pine scripts: overlay plots on the price pane, the rest get their own sub-pane
-      series.pineOverlay = [];
-      for (const sc of (state.pineEnabled ? state.pineScripts : [])) {
-        if (state.hiddenInd.has('pine:' + sc.id)) continue;
-        const key = sc.id + '|' + p.symbol + '|' + p.tf + '|' + eff.length + '|' + (eff[eff.length - 1]?.t || 0);
-        const hit = state.pineCache.get(key);
-        if (!hit) { queuePineRun(p, sc, eff, key); continue; }
-        if (hit.overlay) {
-          for (const s of hit.series) series.pineOverlay.push({ data: s.values, color: s.color || '#4fc3f7', width: s.width, label: s.name });
-        } else if (hit.series.length) {
-          series.panes.push({ label: hit.title || sc.title, lines: [], scale: pineScale(hit.series), plots: hit.series.map((s) => ({ data: s.values, color: s.color || '#4fc3f7', style: s.style, width: s.width })) });
-        }
+    series.panes = [];
+    const ip = state.indPrefs;
+    if (en.rsi && series.rsi) series.panes.push({ label: 'RSI', lines: [ip.rsi?.oversold ?? 30, ip.rsi?.overbought ?? 70], scale: '0-100', plots: [{ data: series.rsi, color: ip.rsi?.color || '#ab47bc' }] });
+    if (en.stoch && series.stoch) series.panes.push({ label: 'Stochastic', lines: [20, 80], scale: '0-100', plots: [{ data: series.stoch.k, color: ip.stoch?.kColor || '#4fc3f7' }, { data: series.stoch.d, color: ip.stoch?.dColor || '#ff8a65' }] });
+    if (en.adx && series.adx) series.panes.push({ label: 'ADX', lines: [25], scale: '0-100', plots: [{ data: series.adx, color: ip.adx?.color || '#26a69a' }] });
+    if (en.atr && series.atr) series.panes.push({ label: 'ATR', lines: [], plots: [{ data: series.atr, color: ip.atr?.color || '#ffb74d' }] });
+    if (en.obv && series.obv) series.panes.push({ label: 'OBV', lines: [], plots: [{ data: series.obv, color: ip.obv?.color || '#4fc3f7' }] });
+    if (en.cci && series.cci) series.panes.push({ label: 'CCI', lines: [ip.cci?.overbought ?? 100, ip.cci?.oversold ?? -100], plots: [{ data: series.cci, color: ip.cci?.color || '#26a69a' }] });
+    // Pine scripts: overlay plots on the price pane, the rest get their own sub-pane
+    series.pineOverlay = [];
+    for (const sc of (p.pineOn ? state.pineScripts : [])) {
+      if (H.has('pine:' + sc.id)) continue;
+      const key = sc.id + '|' + p.symbol + '|' + p.tf + '|' + eff.length + '|' + (eff[eff.length - 1]?.t || 0);
+      const hit = state.pineCache.get(key);
+      if (!hit) { queuePineRun(p, sc, eff, key); continue; }
+      if (hit.overlay) {
+        for (const s of hit.series) series.pineOverlay.push({ data: s.values, color: s.color || '#4fc3f7', width: s.width, label: s.name });
+      } else if (hit.series.length) {
+        series.panes.push({ label: hit.title || sc.title, lines: [], scale: pineScale(hit.series), plots: hit.series.map((s) => ({ data: s.values, color: s.color || '#4fc3f7', style: s.style, width: s.width })) });
       }
-      series.ticks = state.ticks[p.symbol] || [];
+    }
+    series.ticks = state.ticks[p.symbol] || [];
+    if (p === activePane()) {
       state.lastSeries = series;
       renderIndLegend();
     }
@@ -613,20 +742,28 @@
     'TCS', 'INFY', 'HDFCBANK', 'SBIN',
     'ITC', 'ADANIENT', 'ICICIBANK', 'AXISBANK',
   ];
-  function createPane(idx, symbol) {
+  function createPane(idx, symbol, init) {
     const el = document.createElement('div');
     el.className = 'pane' + (idx === state.activeIdx ? ' active' : '');
     el.innerHTML = `<canvas class="chart-canvas" aria-label="Price chart"></canvas><div class="pane-legend"></div>`;
     const p = {
       idx, el, canvas: el.querySelector('canvas'), legendEl: el.querySelector('.pane-legend'),
-      symbol: symbol.toUpperCase(), tf: state.tf, candles: [], version: 0, seq: 0, aborter: null, info: null, chart: null,
+      symbol: symbol.toUpperCase(),
+      tf: init?.tf || state.tf,
+      enabled: { ...(init?.enabled || state.enabled) },
+      pineOn: init?.pineOn != null ? !!init.pineOn : state.pineEnabled,
+      hiddenInd: new Set(init?.hiddenInd || state.hiddenInd || []),
+      candles: [], version: 0, seq: 0, aborter: null, info: null, chart: null,
     };
     p.chart = new AM.FastChart(p.canvas, {
       onHover: (c, hidx) => {
         paintPaneLegend(p, c);
         if (p === activePane()) paintLegend(c || effCandlesFor(p).slice(-1)[0], hidx);
-        for (const q of panes) if (q !== p && q.chart) q.chart.setHoverAt(c ? c.t : null);   // time-synced crosshair
+        // Crosshair follows the mouse across charts only when Crosshair sync is on.
+        if (sync.crosshair) for (const q of panes) if (q !== p && q.chart) q.chart.setHoverAt(c ? c.t : null);
       },
+      onViewChange: (src) => broadcastTimeRange(src),
+      isActive: () => p === activePane(),
       onDrawingChange: (arr) => applyDrawings(p.symbol, arr, p),
       onDrawingDrag: (arr) => broadcastDrawings(p.symbol, arr, p),
       onDrawingComplete: (d) => {
@@ -686,12 +823,21 @@
     el.addEventListener('pointerdown', () => { if (state.activeIdx !== idx) setActivePane(idx); });
     return p;
   }
+  function syncTfUi() {
+    const tf = activePane()?.tf || state.tf;
+    document.querySelectorAll('#tf-group button').forEach((x) => x.classList.toggle('on', x.dataset.tf === tf));
+  }
   function setActivePane(idx) {
     state.activeIdx = idx;
     panes.forEach((p, i) => p.el.classList.toggle('active', i === idx));
     const p = activePane(); if (!p) return;
+    // The global state objects are aliases of whichever chart is active.
+    state.enabled = p.enabled; state.hiddenInd = p.hiddenInd; state.pineEnabled = p.pineOn; state.tf = p.tf;
     p.chart.drawingMode = currentTool;   // tools follow the active pane
     $('#symbol-input').value = p.symbol;
+    syncTfUi();
+    refreshActiveIndAliases();
+    indLegendSig = '';
     document.title = `${p.symbol} ${p.tf} · MarketViewer`;
     paintLegend(effCandlesFor(p).slice(-1)[0]);
     paintPaneLegend(p, effCandlesFor(p).slice(-1)[0]);
@@ -724,16 +870,34 @@
     });
     return d;
   }
-  function setLayout(n) {
+  /* opts.fresh: ignore existing panes (named-layout load builds from scratch).
+     opts.deferLoad: caller loads each pane itself.
+     Otherwise existing indices keep their symbol/timeframe/indicators, new
+     panes inherit the active chart (same symbol when Symbol sync is on). */
+  function setLayout(n, opts = {}) {
     const host = $('#panes');
-    const keep = panes.map((p) => p.symbol);
+    const keep = opts.fresh ? [] : panes.map((p) => ({
+      symbol: p.symbol, tf: p.tf, enabled: { ...p.enabled }, pineOn: p.pineOn, hiddenInd: new Set(p.hiddenInd),
+    }));
+    const seedPane = opts.fresh ? null : (activePane() || panes[panes.length - 1] || null);
+    const seed = seedPane ? {
+      symbol: seedPane.symbol, tf: seedPane.tf,
+      enabled: { ...seedPane.enabled }, pineOn: seedPane.pineOn, hiddenInd: new Set(seedPane.hiddenInd),
+    } : {
+      symbol: null, tf: state.tf,
+      enabled: { ...state.enabled }, pineOn: state.pineEnabled, hiddenInd: new Set(state.hiddenInd),
+    };
     n = Math.min(12, Math.max(1, Number(n) || 1));
     state.activeIdx = Math.min(state.activeIdx, n - 1);
     host.className = 'panes layout-' + n;
     host.innerHTML = '';
     panes = [];
     const mk = (i) => {
-      const p = createPane(i, keep[i] || PANE_DEFAULTS[i] || CFG.popularSymbols?.[i] || 'TCS');
+      const k = keep[i];
+      const fallbackSym = PANE_DEFAULTS[i] || CFG.popularSymbols?.[i] || 'TCS';
+      const symbol = k?.symbol || (sync.symbol && seed.symbol ? seed.symbol : fallbackSym);
+      const init = k || { tf: seed.tf, enabled: seed.enabled, pineOn: seed.pineOn, hiddenInd: seed.hiddenInd };
+      const p = createPane(i, symbol, init);
       host.appendChild(p.el); panes[i] = p; return p;
     };
     for (let i = 0; i < n; i++) mk(i);
@@ -741,14 +905,15 @@
     // Avoid firing a dozen provider requests in the same event loop when a
     // large layout is selected; that caused intermittent empty/error panes
     // with Yahoo/ISM rate limits.
-    panes.forEach((p, i) => setTimeout(() => {
-      if (panes.includes(p)) loadPane(p, p.symbol, state.tf);
+    if (!opts.deferLoad) panes.forEach((p, i) => setTimeout(() => {
+      if (panes.includes(p)) loadPane(p, p.symbol, p.tf);
     }, i * 90));
     setActivePane(state.activeIdx);
+    paintSyncUi();
   }
   function loadAllPanes() {
     panes.forEach((p, i) => setTimeout(() => {
-      if (panes.includes(p)) loadPane(p, p.symbol, state.tf);
+      if (panes.includes(p)) loadPane(p, p.symbol, p.tf);
     }, i * 90));
   }
 
@@ -760,6 +925,7 @@
     if (p.aborter) p.aborter.abort();
     p.aborter = new AbortController();
     const isActive = p === activePane();
+    if (isActive) { state.tf = p.tf; syncTfUi(); }
     if (isActive && state.engine === 'canvas') { loadingEl.hidden = false; badge.textContent = 'loading…'; badge.classList.remove('demo'); }
     document.querySelectorAll('.wl-row').forEach((r) => r.classList.toggle('active', r.dataset.sym === p.symbol && isActive));
     try {
@@ -812,11 +978,16 @@
       if (isActive && mySeq === p.seq) loadingEl.hidden = true;
     }
   }
+  /* Load a symbol on the active chart. With Symbol sync ON the same symbol is
+     loaded on every chart in the layout; each chart keeps its own timeframe
+     unless Timeframe sync is also on. Resolves when the active chart is done. */
   async function loadSymbol(symbol, tf) {
     const p = activePane(); if (!p) return;
-    state.tf = tf;
+    symbol = (AM.parseSymbols(String(symbol))[0] || String(symbol)).toUpperCase();
+    tf = tf || p.tf || state.tf;
+    p.tf = tf; state.tf = tf; syncTfUi();
     if (state.engine === 'tv') {
-      p.symbol = (AM.parseSymbols(String(symbol))[0] || String(symbol)).toUpperCase();
+      p.symbol = symbol;
       loadingEl.hidden = true;
       const ts = tvSymbol(p.symbol);
       badge.textContent = 'TradingView widget · ' + ts +
@@ -829,7 +1000,148 @@
       renderTvWidget(p.symbol, tf);
       return;
     }
-    return loadPane(p, symbol, tf);
+    const first = loadPane(p, symbol, tf);
+    if (!sync.symbol || panes.length < 2) return first;
+    const jobs = [first];
+    let delay = 0;
+    for (const q of panes) {
+      if (q === p) continue;
+      const qtf = sync.timeframe ? tf : q.tf;
+      delay += 90;
+      jobs.push(new Promise((res) => setTimeout(() => {
+        if (panes.includes(q)) loadPane(q, symbol, qtf).then(res, res); else res();
+      }, delay)));
+    }
+    return Promise.all(jobs);
+  }
+
+  /* ---------------- Sync in layout: range sync + panel ---------------- */
+  let syncingRange = false;
+  let syncAllSeq = 0;   // cancels a pending "All" callback if the user clicks "None"
+  /* Mirror a user pan/zoom on one chart to every other chart as the same
+     visible time window (each chart converts it to its own bar spacing). */
+  function broadcastTimeRange(src) {
+    if (!sync.range || syncingRange || !src) return;
+    const r = src.viewRange ? src.viewRange() : null; if (!r) return;
+    syncingRange = true;
+    try {
+      for (const q of panes) if (q.chart && q.chart !== src) q.chart.applyTimeRange(r);
+    } finally { syncingRange = false; }
+  }
+  function buildSyncList() {
+    const host = $('#sync-list'); if (!host || host.childElementCount) return;
+    for (const m of SYNC_META) {
+      const row = document.createElement('label'); row.className = 'sync-row';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.dataset.syncKey = m.key;
+      const text = document.createElement('span'); text.className = 'sync-text';
+      const name = document.createElement('span'); name.className = 'sync-name'; name.textContent = m.label;
+      const desc = document.createElement('span'); desc.className = 'sync-desc'; desc.textContent = m.desc;
+      text.append(name, desc); row.append(cb, text); host.appendChild(row);
+    }
+  }
+  function paintSyncUi() {
+    buildSyncList();
+    const on = SYNC_META.filter((m) => sync[m.key]);
+    document.querySelectorAll('#sync-list [data-sync-key]').forEach((cb) => {
+      const v = !!sync[cb.dataset.syncKey];
+      cb.checked = v;
+      cb.closest('.sync-row')?.classList.toggle('on', v);
+    });
+    const cnt = $('#sync-count');
+    if (cnt) { cnt.textContent = String(on.length); cnt.hidden = on.length === 0; }
+    const btn = $('#sync-btn');
+    if (btn) {
+      btn.classList.toggle('on', on.length > 0 && panes.length > 1);
+      btn.setAttribute('aria-expanded', String(!$('#sync-panel')?.hidden));
+    }
+    const sum = $('#sync-summary'); if (sum) sum.textContent = on.length ? `${on.length} of ${SYNC_META.length} on` : 'All off';
+    const note = $('#sync-layout-note');
+    if (note) note.textContent = panes.length > 1 ? `${panes.length} charts in this layout` : '1 chart — add charts to sync';
+  }
+  /* Turning a sync ON seeds the other charts from the active chart. */
+  function syncIndicatorsToAll() {
+    const a = activePane(); if (!a) return;
+    for (const q of panes) {
+      if (q === a) continue;
+      copyIndState(a, q);
+      recomputePane(q);
+    }
+  }
+  function syncTimeframeToAll(tf, cancelled) {
+    const a = activePane(); if (!a) return Promise.resolve();
+    const jobs = [];
+    let delay = 0;
+    for (const q of panes) {
+      if (q === a) continue;
+      q.tf = tf;
+      if (state.engine === 'tv') continue;
+      delay += 90;
+      jobs.push(new Promise((res) => setTimeout(() => {
+        // Skip if another timeframe click happened while this staggered load waited.
+        if (!cancelled?.() && panes.includes(q) && q.tf === tf) loadPane(q, q.symbol, q.tf).then(res, res); else res();
+      }, delay)));
+    }
+    return Promise.all(jobs);
+  }
+  function syncSymbolToAll(cancelled) {
+    const a = activePane(); if (!a || state.engine === 'tv') return Promise.resolve();
+    const sym = a.symbol;
+    const jobs = [];
+    let delay = 0;
+    for (const q of panes) {
+      if (q === a) continue;
+      delay += 90;
+      jobs.push(new Promise((res) => setTimeout(() => {
+        if (cancelled?.() || !panes.includes(q)) { res(); return; }
+        // Resolve the timeframe when the load actually runs: Timeframe sync may
+        // have been switched on after this Symbol-sync click was scheduled.
+        const tf = sync.timeframe ? (activePane()?.tf || q.tf) : q.tf;
+        loadPane(q, sym, tf).then(res, res);
+      }, delay)));
+    }
+    return Promise.all(jobs);
+  }
+  /* "Sync all": load the active chart's symbol + timeframe on every other
+     chart in one pass (one reload per chart instead of symbol then timeframe). */
+  function syncAllChartsToActive(cancelled) {
+    const a = activePane(); if (!a || state.engine === 'tv') return Promise.resolve();
+    const sym = a.symbol, tf = a.tf;
+    const jobs = [];
+    let delay = 0;
+    for (const q of panes) {
+      if (q === a) continue;
+      delay += 90;
+      jobs.push(new Promise((res) => setTimeout(() => {
+        if (!cancelled?.() && panes.includes(q)) loadPane(q, sym, tf).then(res, res); else res();
+      }, delay)));
+    }
+    return Promise.all(jobs);
+  }
+  function setSyncKey(key, on, opts = {}) {
+    if (!(key in SYNC_DEFAULTS)) return null;
+    on = !!on;
+    const was = !!sync[key];
+    if (was === on) { paintSyncUi(); return null; }
+    syncAllSeq++; // a manual toggle supersedes any in-flight "Sync all" seeding
+    sync[key] = on; saveSync();
+    const a = activePane();
+    let job = null;
+    if (key === 'drawings') {
+      if (on) enableDrawingsSync(); else disableDrawingsSync();
+    } else if (key === 'crosshair' && !on) {
+      for (const q of panes) q.chart?.setHoverAt(null);
+    } else if (on && a && !opts.silent) {
+      if (key === 'indicators') syncIndicatorsToAll();
+      else if (key === 'timeframe') { syncTfUi(); job = syncTimeframeToAll(a.tf); }
+      else if (key === 'symbol') job = syncSymbolToAll();
+      else if (key === 'range') broadcastTimeRange(a.chart);
+    }
+    paintSyncUi();
+    if (!opts.silent && !opts.quiet) {
+      const label = SYNC_META.find((m) => m.key === key)?.label || key;
+      showToast(on ? `🔗 ${label} sync on — charts linked` : `🔗 ${label} sync off — charts can differ`);
+    }
+    return job;
   }
 
   /* ---------------- replay ---------------- */
@@ -1684,12 +1996,13 @@
   /* ---------------- mobile layout: watchlist drawer + panel dismissal (Feature 11) ---------------- */
   const mobileMQ = window.matchMedia('(max-width: 820px), (max-height: 500px)');
   const isMobileLayout = () => mobileMQ.matches;
-  const topPanelSelectors = ['#ind-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel'];
+  const topPanelSelectors = ['#ind-panel', '#sync-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel'];
   function closeTopPanels(except) {
     for (const sel of topPanelSelectors) {
       if (sel === except) continue;
       const p = $(sel); if (p) p.hidden = true;
     }
+    $('#sync-btn')?.setAttribute('aria-expanded', String(!$('#sync-panel')?.hidden));
   }
   function setWlDrawer(open) {
     const on = open == null ? !document.body.classList.contains('wl-open') : !!open;
@@ -1866,10 +2179,14 @@
   });
   $('#tf-group').addEventListener('click', (e) => {
     const b = e.target.closest('[data-tf]'); if (!b) return;
-    document.querySelectorAll('#tf-group button').forEach((x) => x.classList.toggle('on', x === b));
-    state.tf = b.dataset.tf;
-    if (state.engine === 'tv') { const p = activePane(); if (p) loadSymbol(p.symbol, state.tf); }
-    else loadAllPanes();
+    const tf = b.dataset.tf;
+    const p = activePane(); if (!p) return;
+    p.tf = tf; state.tf = tf;
+    syncTfUi();
+    if (state.engine === 'tv') { loadSymbol(p.symbol, tf); return; }
+    // Timeframe sync OFF: only the active chart changes interval.
+    loadPane(p, p.symbol, tf);
+    if (sync.timeframe) syncTimeframeToAll(tf);
   });
   $('#engine-group').addEventListener('click', (e) => {
     const b = e.target.closest('[data-engine]'); if (!b) return;
@@ -1965,21 +2282,34 @@
     });
   }
   document.querySelectorAll('[data-ind]').forEach((cb) => cb.addEventListener('change', () => {
-    if (cb.dataset.ind === 'volume') {
+    const key = cb.dataset.ind;
+    const a = activePane();
+    if (key === 'volume') {
+      // Volume visibility is a chart setting shared by all charts.
+      if (a) a.enabled.volume = cb.checked;
+      for (const p of panes) p.enabled.volume = cb.checked;
       $('#set-volume').checked = cb.checked;
       applyChartSettings();
       return;
     }
-    state.enabled[cb.dataset.ind] = cb.checked;
-    panes.forEach((p) => p.version++);
-    recomputeAll();
+    if (!a) return;
+    a.enabled[key] = cb.checked;
+    const targets = sync.indicators ? panes.slice() : [a];
+    if (sync.indicators) for (const p of panes) {
+      p.enabled[key] = cb.checked;
+      if (p !== a) p.version++;
+    }
+    a.version++;
+    targets.forEach(recomputePane);
   }));
   $('#remove-indicators')?.addEventListener('click', () => {
+    const hadPine = panes.some((p) => p.pineOn && state.pineScripts.length);
     removeAllIndicators();
     state.pineScripts = [];
     state.pineCache.clear();
     savePineScripts();
     renderPineChips();
+    if (hadPine) { panes.forEach((p) => { p.version++; recomputePane(p); }); }
     pineStatus('All built-in indicators and Pine scripts removed.');
   });
 
@@ -2060,7 +2390,7 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !inField) { e.preventDefault(); e.shiftKey ? redoDrawings() : undoDrawings(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !inField) { e.preventDefault(); redoDrawings(); return; }
     if (e.key === '/' && !inField) { e.preventDefault(); $('#symbol-input').focus(); $('#symbol-input').select(); return; }
-    if (e.key === 'Escape') { setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#draw-palette').hidden = true; }
+    if (e.key === 'Escape') { setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#sync-panel').hidden = true; $('#sync-btn')?.setAttribute('aria-expanded', 'false'); $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#draw-palette').hidden = true; }
   });
 
   /* ---- Pine editor wiring ---- */
@@ -2075,7 +2405,8 @@
     state.pineScripts = []; state.pineCache.clear();
     savePineScripts(); renderPineChips();
     pineStatus('All Pine scripts removed.');
-    const p = activePane(); if (p) { p.version++; recomputePane(p); }
+    panes.forEach((q) => { q.version++; });
+    recomputeAll();
   });
 
   $('#chart-type').addEventListener('change', (e) => { panes.forEach((p) => { p.chart.type = e.target.value; p.chart.dirty = true; }); });
@@ -2509,12 +2840,16 @@
     if (!hit) { showToast(`Template not found: ${idOrName}`); return null; }
     const tpl = normalizeTemplate(hit.tpl);
     const allowed = new Set(tpl.ind);
-    document.querySelectorAll('[data-ind]').forEach((cb) => {
-      const on = allowed.has(cb.dataset.ind);
-      cb.checked = on; state.enabled[cb.dataset.ind] = on;
-    });
-    state.pineEnabled = false;
-    state.hiddenInd.clear();
+    const keys = indicatorKeys();
+    // Indicator set follows the active chart, or every chart when Indicators sync is on.
+    for (const p of indTargets()) {
+      const en = {}; for (const k of keys) en[k] = allowed.has(k);
+      p.enabled = en;
+      p.pineOn = false;
+      p.hiddenInd.clear();
+      p.version++;
+    }
+    refreshActiveIndAliases();
     if (tpl.theme) state.chartTheme = tpl.theme;
     $('#set-grid').checked = tpl.settings.grid;
     $('#set-lastline').checked = tpl.settings.lastLine;
@@ -2584,10 +2919,15 @@
     if (e.key === 'Enter') { e.preventDefault(); $('#template-save')?.click(); }
   });
   function removeAllIndicators() {
-    document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = false; state.enabled[cb.dataset.ind] = false; });
-    state.pineEnabled = false;
-    panes.forEach((p) => p.version++);
-    recomputeAll();
+    const targets = indTargets();
+    for (const p of targets) {
+      for (const k of Object.keys(p.enabled)) p.enabled[k] = false;
+      p.pineOn = false;
+      p.hiddenInd.clear();
+      p.version++;
+    }
+    refreshActiveIndAliases();
+    targets.forEach(recomputePane);
   }
   function toggleToolsPanel(mode) {
     const panel = $('#chart-tools-panel');
@@ -2622,7 +2962,7 @@
         state.pineScripts = state.pineScripts.filter((x) => x.id !== id);
         for (const k of [...state.pineCache.keys()]) if (k.startsWith(id + '|')) state.pineCache.delete(k);
         savePineScripts(); renderPineChips();
-        p.version++; recomputePane(p); renderToolsPanel();
+        panes.forEach((q) => { q.hiddenInd.delete('pine:' + id); q.version++; }); recomputeAll(); renderToolsPanel();
       }));
     }
   }
@@ -2722,13 +3062,20 @@
     if (settings) { openIndicatorSettings(settings.dataset.key, settings); return; }
     const b = e.target.closest('.ind-eye'); if (!b) return;
     const k = b.dataset.key;
-    if (state.hiddenInd.has(k)) state.hiddenInd.delete(k); else state.hiddenInd.add(k);
-    panes.forEach((p) => p.version++);
-    recomputeAll();
+    const a = activePane(); if (!a) return;
+    const targets = sync.indicators ? panes.slice() : [a];
+    const hide = !a.hiddenInd.has(k);
+    for (const p of targets) {
+      if (p.hiddenInd.has(k) === hide) continue;
+      if (hide) p.hiddenInd.add(k); else p.hiddenInd.delete(k);
+      p.version++;
+    }
+    targets.forEach(recomputePane);
   });
   $('#ind-legend').addEventListener('click', (e) => {
     const b = e.target.closest('.ind-delete'); if (!b) return;
     const key = b.dataset.key;
+    const a = activePane(); if (!a) return;
     if (key.startsWith('pine:')) {
       const id = key.slice(5);
       state.pineScripts = state.pineScripts.filter((x) => x.id !== id);
@@ -2736,15 +3083,19 @@
       state.hiddenInd.delete(key);
       savePineScripts();
       renderPineChips();
-    } else {
-      state.enabled[key] = false;
-      state.hiddenInd.delete(key);
-      const cb = document.querySelector(`[data-ind="${key}"]`);
-      if (cb) cb.checked = false;
+      panes.forEach((p) => { p.hiddenInd.delete(key); p.version++; });
+      recomputeAll();
+      return;
     }
-    panes.forEach((p) => p.version++);
-    recomputeAll();
-    renderIndLegend();
+    const targets = sync.indicators ? panes.slice() : [a];
+    for (const p of targets) {
+      p.enabled[key] = false;
+      p.hiddenInd.delete(key);
+      if (p !== a) p.version++;
+    }
+    a.version++;
+    refreshActiveIndAliases();
+    targets.forEach(recomputePane);
   });
 
   /* ---- named layouts (save / load / delete) ---- */
@@ -2761,7 +3112,9 @@
       const lay = all[name];
       const row = document.createElement('div'); row.className = 'ctp-row';
       const span = document.createElement('span');
-      span.textContent = `${name} · ${lay.n} chart(s) · ${lay.tf}`;
+      const tfs = [...new Set((lay.panes || []).map((p) => p && p.tf).filter(Boolean))];
+      const tfLabel = tfs.length ? tfs.join(' / ') : (lay.tf || '');
+      span.textContent = `${name} · ${lay.n} chart(s)${tfLabel ? ' · ' + tfLabel : ''}`;
       const load = document.createElement('button'); load.type = 'button'; load.textContent = 'Load';
       const del = document.createElement('button'); del.className = 'del'; del.textContent = '×'; del.title = 'Delete layout';
       load.addEventListener('click', () => { applyNamedLayout(name); $('#layouts-panel').hidden = true; });
@@ -2772,10 +3125,14 @@
   }
   function applyNamedLayout(name) {
     const lay = loadLayouts()[name]; if (!lay) return;
-    state.tf = lay.tf || state.tf;
-    document.querySelectorAll('#tf-group button').forEach((x) => x.classList.toggle('on', x.dataset.tf === state.tf));
-    document.querySelectorAll('[data-ind]').forEach((cb) => { cb.checked = !!lay.enabled?.[cb.dataset.ind]; state.enabled[cb.dataset.ind] = cb.checked; });
-    state.pineEnabled = lay.pineEnabled !== false;
+    const layPanes = Array.isArray(lay.panes) ? lay.panes : [];
+    const oldSync = { ...sync };
+    // Layouts saved before sync existed have no `sync` field and leave the
+    // current sync toggles untouched.
+    if (lay.sync && typeof lay.sync === 'object') {
+      for (const k of Object.keys(SYNC_DEFAULTS)) if (typeof lay.sync[k] === 'boolean') sync[k] = lay.sync[k];
+      saveSync();
+    }
     const st = lay.settings || {};
     if (st.chartTheme && AM.chartThemes?.[st.chartTheme]) state.chartTheme = st.chartTheme;
     else if (st.theme) state.chartTheme = st.theme === 'light' ? 'daylight' : 'midnight';
@@ -2796,12 +3153,46 @@
     document.querySelector(`input[name="scalemode"][value="${savedSize.scaleMode || 'regular'}"]`)?.click();
     if (savedSize.tz) $('#set-tz').value = savedSize.tz;
     applyChartSettings();
-    setLayout(lay.n || 1);
-    const ct = $('#chart-type'); if (ct) ct.value = lay.chartType || 'candles';
+    // Seed the fresh panes with the layout's legacy/global timeframe and
+    // indicator set, then override each pane with its saved per-chart state.
+    const seedTf = lay.tf || layPanes[0]?.tf || state.tf;
+    state.tf = seedTf;
+    const keys = indicatorKeys();
+    const baseEn = {};
+    for (const k of keys) baseEn[k] = lay.enabled ? !!lay.enabled[k] : !!(lay.panes?.[0]?.enabled?.[k] ?? state.enabled[k]);
+    state.enabled = baseEn;
+    state.pineEnabled = lay.pineEnabled !== false;
+    state.hiddenInd = new Set();
+    const ct = $('#chart-type'); const ctVal = lay.chartType || 'candles';
+    if (ct) ct.value = ctVal;
+    setLayout(lay.n || 1, { fresh: true, deferLoad: true });
+    // Shared-drawings store transitions with the layout's Drawings sync flag.
+    if (oldSync.drawings !== sync.drawings) {
+      if (sync.drawings) {
+        const ai = Math.min(state.activeIdx, panes.length - 1);
+        const sym = String(layPanes[ai]?.symbol || panes[ai]?.symbol || '').toUpperCase();
+        syncDrawStore = cloneDrawings(drawStore[sym] || []);
+        syncDrawLoaded = true; syncDrawUndo = []; syncDrawRedo = [];
+        saveSyncDrawStore(syncDrawStore);
+      } else {
+        syncDrawStore = []; syncDrawLoaded = false; syncDrawUndo = []; syncDrawRedo = [];
+        try { localStorage.removeItem(SYNC_DRAW_KEY); } catch { /* ignore */ }
+      }
+    }
+    const globalEn = lay.enabled && typeof lay.enabled === 'object' ? lay.enabled : null;
     panes.forEach((p, i) => {
-      p.chart.type = lay.chartType || 'candles';
-      loadPane(p, lay.panes?.[i]?.symbol || p.symbol, lay.tf || state.tf);
+      const lp = layPanes[i] || {};
+      p.chart.type = ctVal;
+      const srcEn = (lp.enabled && typeof lp.enabled === 'object') ? lp.enabled : globalEn;
+      const en = {}; for (const k of keys) en[k] = !!(srcEn && srcEn[k]);
+      en.volume = savedSize.showVolume !== false;   // volume visibility is chart-wide
+      p.enabled = en;
+      p.pineOn = lp.pineEnabled != null ? lp.pineEnabled !== false : (lay.pineEnabled !== false);
+      p.hiddenInd = new Set(Array.isArray(lp.hiddenInd) ? lp.hiddenInd : []);
+      loadPane(p, lp.symbol || p.symbol, lp.tf || lay.tf || state.tf);
     });
+    setActivePane(state.activeIdx);
+    paintSyncUi();
     showToast(`Layout "${name}" loaded`);
   }
   $('#layouts-btn').addEventListener('click', () => {
@@ -2816,10 +3207,14 @@
     const all = loadLayouts();
     all[name] = {
       n: panes.length,
-      panes: panes.map((p) => ({ symbol: p.symbol })),
-      tf: state.tf,
+      panes: panes.map((p) => ({
+        symbol: p.symbol, tf: p.tf,
+        enabled: { ...p.enabled }, pineEnabled: p.pineOn, hiddenInd: [...p.hiddenInd],
+      })),
+      tf: activePane()?.tf || state.tf,
       enabled: { ...state.enabled },
       pineEnabled: state.pineEnabled,
+      sync: { ...sync },
       chartType: activePane()?.chart.type || 'candles',
       settings: {
         theme: AM.resolveChartTheme(state.chartTheme, state.accent).light ? 'light' : 'dark',
@@ -2833,6 +3228,50 @@
     $('#layout-name').value = '';
     renderLayoutsList();
     showToast(`Layout "${name}" saved`);
+  });
+
+  /* ---- Sync in layout panel wiring ---- */
+  $('#sync-btn')?.addEventListener('click', () => {
+    const panel = $('#sync-panel'); if (!panel) return;
+    panel.hidden = !panel.hidden;
+    closeTopPanels('#sync-panel');
+    paintSyncUi();
+    if (!panel.hidden) { const cb = $('#sync-list input:checked') || $('#sync-list input'); if (cb && !isMobileLayout()) cb.focus(); }
+  });
+  $('#sync-list')?.addEventListener('change', (e) => {
+    const cb = e.target.closest('[data-sync-key]'); if (!cb) return;
+    setSyncKey(cb.dataset.syncKey, cb.checked);
+  });
+  $('#sync-all')?.addEventListener('click', async () => {
+    // Switch every toggle on immediately, then seed the other charts from the
+    // active one. Drawings and indicators are copied from the active chart up
+    // front (so a quick "None" can never see an empty shared store), Symbol +
+    // Timeframe reloads run next, and Date range is linked last so those
+    // reloads can't reset the copied scroll/zoom. One toast.
+    const seq = ++syncAllSeq;
+    const was = { ...sync };
+    const cancelled = () => seq !== syncAllSeq;
+    for (const m of SYNC_META) sync[m.key] = true;
+    saveSync();
+    if (!was.drawings) enableDrawingsSync();
+    if (!was.indicators) syncIndicatorsToAll();
+    paintSyncUi();
+    if (!was.range) broadcastTimeRange(activePane()?.chart);
+    if (!was.symbol && !was.timeframe) {
+      await syncAllChartsToActive(cancelled);
+    } else {
+      if (!was.symbol) await syncSymbolToAll(cancelled);
+      if (cancelled()) return;
+      if (!was.timeframe) await syncTimeframeToAll(activePane()?.tf, cancelled);
+    }
+    if (cancelled()) return;
+    broadcastTimeRange(activePane()?.chart);
+    paintSyncUi(); showToast('🔗 All layout sync options on');
+  });
+  $('#sync-none')?.addEventListener('click', () => {
+    syncAllSeq++;
+    for (const m of SYNC_META) if (sync[m.key]) setSyncKey(m.key, false, { silent: true });
+    paintSyncUi(); showToast('🔗 Sync off — every chart is independent');
   });
 
   /* ---- topbar panels, chart settings, ranges, clock ---- */
@@ -2914,14 +3353,18 @@
     state.chartTheme = pal.name;
     const scaleMode = document.querySelector('input[name="scalemode"]:checked')?.value || 'regular';
     const autoScale = $('#set-autoscale').checked;
+    const showVolume = $('#set-volume').checked;
     state.tz = $('#set-tz').value;
+    state.enabled.volume = showVolume;
+    document.querySelectorAll('[data-ind="volume"]').forEach((cb) => { cb.checked = showVolume; });
     for (const p of panes) {
+      p.enabled.volume = showVolume;
       p.chart.theme = state.chartTheme;
       p.chart.accent = state.accent;
       p.chart.customColors = state.customColors;
       p.chart.showGrid = $('#set-grid').checked;
       p.chart.showLastLine = $('#set-lastline').checked;
-      p.chart.showVolume = $('#set-volume').checked;
+      p.chart.showVolume = showVolume;
       p.chart.scaleMode = scaleMode;
       p.chart.logScale = scaleMode === 'log';
       p.chart.tz = state.tz;
@@ -3033,6 +3476,9 @@
     exportData: (kind, format) => exportData(kind, format),
     isMobile: () => isMobileLayout(),
     watchlistDrawer: (open) => setWlDrawer(open),
+    sync: () => ({ ...sync }),
+    setSync: (key, on) => setSyncKey(key, on, { silent: true }),
+    loadSymbol,
     syncWatchlists: (override) => runWatchlistSync({ override, force: true }),
     wlSync: () => JSON.parse(JSON.stringify({ enabled: wlSync.enabled, lists: wlSync.lists, synced: wlSync.synced, lastSync: wlSync.lastSync, mapSize: Object.keys(wlSync.map).length })),
     setTheme: (opts = {}) => {
@@ -3052,5 +3498,7 @@
   renderTemplatesList();
   renderAlerts();
   syncRailToggles();
+  applyChartSettings();
   setLayout(1);
+  paintSyncUi();
 })();

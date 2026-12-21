@@ -173,6 +173,8 @@ window.AM = window.AM || {};
       this.onTextRequest = opts.onTextRequest || null;
       this._scale = null;           // last draw's price scale (for hit-testing)
       this._timeMap = new Map(); this._stepSec = 300;
+      this.onViewChange = opts.onViewChange || null;   // fired after user pan/zoom (time-range sync)
+      this.isActiveChart = opts.isActive || null;      // keyboard shortcuts target the active chart only
       this._bind();
       new ResizeObserver(() => this.resize()).observe(canvas.parentElement);
     }
@@ -359,6 +361,48 @@ window.AM = window.AM || {};
       while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (seq[mid].t <= t) lo = mid; else hi = mid; }
       const span = seq[hi].t - seq[lo].t;
       return span > 0 ? lo + (t - seq[lo].t) / span : lo;
+    }
+    /* Inverse of _floatIdxForTime: timestamp at a (possibly virtual) bar slot.
+       Interior slots follow the real bar timestamps; outside the data the
+       average bar step extrapolates exactly like anchors and time-axis labels. */
+    timeAtFloat(f) {
+      const seq = this.bars(); const n = seq.length;
+      if (!n) return NaN;
+      if (f <= 0) return seq[0].t + f * this._stepSec;
+      if (f >= n - 1) return seq[n - 1].t + (f - (n - 1)) * this._stepSec;
+      const lo = Math.floor(f), hi = Math.ceil(f);
+      if (lo === hi) return seq[lo].t;
+      return seq[lo].t + (seq[hi].t - seq[lo].t) * (f - lo);
+    }
+    /* Visible time window (plot-edge timestamps) for date-range sync. */
+    viewRange() {
+      const n = this.bars().length; if (!n) return null;
+      const { start, end, count } = this.visible();
+      const t0 = this.timeAtFloat(start - 0.5), t1 = this.timeAtFloat(end - 0.5);
+      if (!Number.isFinite(t0) || !Number.isFinite(t1) || t1 <= t0) return null;
+      return { t0, t1, count, spacing: this.spacing };
+    }
+    /* Match another chart's visible time window: same right-edge time, with
+       spacing scaled so the same date span fills this chart's plot width. */
+    applyTimeRange(r) {
+      const n = this.bars().length; const plotW = this.plotW();
+      if (!n || plotW <= 0 || !r || !Number.isFinite(r.t0) || !Number.isFinite(r.t1) || r.t1 <= r.t0) return false;
+      const f0 = this._floatIdxForTime(r.t0), f1 = this._floatIdxForTime(r.t1);
+      const span = f1 - f0;
+      if (!(span > 0) || !Number.isFinite(span) || !Number.isFinite(f1)) return false;
+      // Subtract a hair so floor(plotW / spacing) lands on the exact bar count
+      // when the source spacing is not clamped (avoids a 1-bar rounding drift).
+      const spacing = Math.min(40, Math.max(2.5, (plotW - 1e-4) / span));
+      const count = Math.max(5, Math.floor(plotW / spacing));
+      const margin = Math.min(Math.floor(count * 0.08), Math.max(2, Math.floor(n * 0.08)));
+      this.spacing = spacing;
+      this.offset = this._clampOffset(n + margin - f1 - 0.5);
+      this.dirty = true;
+      return true;
+    }
+    _notifyView() {
+      if (!this.onViewChange) return;
+      try { this.onViewChange(this); } catch { /* ignore */ }
     }
     _anchorPx(a, start, yFn) {
       const f = this._floatIdxForTime(a.t);
@@ -1042,7 +1086,7 @@ window.AM = window.AM || {};
             this.spacing = Math.min(40, Math.max(2.5, this.spacing * (e.altKey ? 1 / 1.35 : 1.35)));
             const endAt = anchorF + (this.plotW() - x) / this.spacing;
             this.offset = this._clampOffset(this.candles.length - endAt);
-            this.dirty = true; return;
+            this.dirty = true; this._notifyView(); return;
           }
           if (ONE_POINT.has(mode) && inPricePane(y)) {
             const a = this._anchorFromXY(x, y);
@@ -1110,6 +1154,7 @@ window.AM = window.AM || {};
           this.offset = this._clampOffset(seqLen - endAt);
           this._pinch.dist = dist; this._pinch.lastMidX = midClientX;
           this.dirty = true;
+          this._notifyView();
         } else if (this._axisDrag) {
           const ad = this._axisDrag;
           if (ad.type === 'price') {
@@ -1119,6 +1164,7 @@ window.AM = window.AM || {};
             this.spacing = Math.min(40, Math.max(2.5, ad.startSpacing * Math.exp(-(e.clientX - ad.startX) * 0.004)));
             const endAt = ad.anchorF + (this.plotW() - ad.x0) / this.spacing;
             this.offset = this._clampOffset(ad.seqLen - endAt);
+            this._notifyView();
           } else if (ad.type === 'vol') {
             this.volFrac = Math.min(0.45, Math.max(0.04, ad.startFrac + (ad.startY - e.clientY) / Math.max(1, this.H)));
           }
@@ -1163,6 +1209,7 @@ window.AM = window.AM || {};
           if (Math.abs(dx) > 2) {
             this.offset = this._clampOffset(this.offset + dx / this.spacing);   // endless pan
             this.drag.x = e.clientX;
+            this._notifyView();
           }
           const dyv = e.clientY - (this.drag.y ?? e.clientY);
           if (Math.abs(dyv) > 2 && this._scale) {
@@ -1263,7 +1310,7 @@ window.AM = window.AM || {};
         if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
           const dx = e.shiftKey ? e.deltaY : e.deltaX;
           this.offset = this._clampOffset(this.offset - dx / this.spacing);
-          this.dirty = true; return;
+          this.dirty = true; this._notifyView(); return;
         }
         // wheel over time axis / chart: zoom time anchored at cursor
         const anchor = this._idxFloatAtX(mx);
@@ -1271,31 +1318,36 @@ window.AM = window.AM || {};
         const endAt = anchor + (plotW - mx) / this.spacing;
         this.offset = this._clampOffset(this.candles.length - endAt);
         this.dirty = true;
+        this._notifyView();
       }, { passive: false });
       cv.addEventListener('dblclick', (e) => {
         const r = cv.getBoundingClientRect();
         if (e.clientX - r.left >= this.plotW()) { this.manualScale = null; this.dirty = true; return; }   // dbl-click axis = autoscale
         this.offset = 0; this.spacing = 9; this.manualScale = null; this.dirty = true;
+        this._notifyView();
       });
-      // Keyboard navigation (applies to every pane — time-synced like TradingView layouts)
+      // Keyboard navigation applies to the active chart; with Date range sync
+      // on, its pan/zoom is mirrored to the other charts through onViewChange.
       document.addEventListener('keydown', (e) => {
+        if (this.isActiveChart && !this.isActiveChart()) return;
         const tag = document.activeElement?.tagName || '';
         if (/INPUT|TEXTAREA|SELECT/.test(tag)) return;
         const bnd = this._offsetBounds();
         if (e.key === ' ') { this._spacePan = true; cv.style.cursor = 'grab'; }
-        else if (e.key === 'ArrowLeft') { e.preventDefault(); this.offset = this._clampOffset(this.offset + (e.shiftKey ? 10 : 1)); this.dirty = true; }
-        else if (e.key === 'ArrowRight') { e.preventDefault(); this.offset = this._clampOffset(this.offset - (e.shiftKey ? 10 : 1)); this.dirty = true; }
-        else if (e.key === 'ArrowUp' && e.altKey) { e.preventDefault(); this.spacing = Math.min(40, this.spacing * 1.15); this.dirty = true; }
-        else if (e.key === 'ArrowDown' && e.altKey) { e.preventDefault(); this.spacing = Math.max(2.5, this.spacing / 1.15); this.dirty = true; }
+        else if (e.key === 'ArrowLeft') { e.preventDefault(); this.offset = this._clampOffset(this.offset + (e.shiftKey ? 10 : 1)); this.dirty = true; this._notifyView(); }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); this.offset = this._clampOffset(this.offset - (e.shiftKey ? 10 : 1)); this.dirty = true; this._notifyView(); }
+        else if (e.key === 'ArrowUp' && e.altKey) { e.preventDefault(); this.spacing = Math.min(40, this.spacing * 1.15); this.dirty = true; this._notifyView(); }
+        else if (e.key === 'ArrowDown' && e.altKey) { e.preventDefault(); this.spacing = Math.max(2.5, this.spacing / 1.15); this.dirty = true; this._notifyView(); }
         else if (e.key === 'ArrowUp') { e.preventDefault(); this._panPrice(-1); }
         else if (e.key === 'ArrowDown') { e.preventDefault(); this._panPrice(1); }
-        else if (e.key === 'Home') { this.offset = bnd.max; this.dirty = true; }
-        else if (e.key === 'End') { this.offset = bnd.min; this.dirty = true; }
-        else if (e.key === '+' || e.key === '=') { this.spacing = Math.min(40, this.spacing * 1.2); this.dirty = true; }
-        else if (e.key === '-' || e.key === '_') { this.spacing = Math.max(2.5, this.spacing / 1.2); this.dirty = true; }
-        else if (e.key === '0') { this.offset = 0; this.spacing = 9; this.manualScale = null; this.dirty = true; }
+        else if (e.key === 'Home') { this.offset = bnd.max; this.dirty = true; this._notifyView(); }
+        else if (e.key === 'End') { this.offset = bnd.min; this.dirty = true; this._notifyView(); }
+        else if (e.key === '+' || e.key === '=') { this.spacing = Math.min(40, this.spacing * 1.2); this.dirty = true; this._notifyView(); }
+        else if (e.key === '-' || e.key === '_') { this.spacing = Math.max(2.5, this.spacing / 1.2); this.dirty = true; this._notifyView(); }
+        else if (e.key === '0') { this.offset = 0; this.spacing = 9; this.manualScale = null; this.dirty = true; this._notifyView(); }
       });
       document.addEventListener('keyup', (e) => {
+        if (this.isActiveChart && !this.isActiveChart()) return;
         if (e.key === ' ') { this._spacePan = false; cv.style.cursor = 'crosshair'; }
       });
     }

@@ -195,10 +195,15 @@ exchange-grade real time without authenticated Dhan credentials.
 - Click a pane to make it active
 - The active pane receives symbol changes, alerts, replay, and drawing
   actions
+- **Sync in layout** (🔗 Sync): choose what is linked across charts — Symbol,
+  Timeframe, Indicators, Drawings, Crosshair, or Date range (All/None). This lets
+  you keep the same stock on multiple charts with different timeframes (turn
+  Timeframe sync off) while still syncing symbol/crosshair/drawings as needed.
 - Pane gaps, column widths, row heights, sidebar width, axis width, and sidebar
   section heights are resizable and persisted
-- Named layouts can save and restore pane symbols, timeframe, indicators,
-  chart type, chart settings, and theme (chart theme, interface theme, accent)
+- Named layouts save and restore per-pane symbols/timeframes/indicators plus
+  the sync state, chart type, chart settings, and theme (chart theme, interface
+  theme, accent)
 
 ### Indicators
 

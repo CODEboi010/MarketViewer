@@ -60,18 +60,26 @@
     <label><input type="checkbox" data-ind="obv"> OBV (On-Balance Volume)</label>
     <label><input type="checkbox" data-ind="cci"> CCI (Commodity Channel Index)</label>
     <button id="remove-indicators" type="button">Remove all indicators</button>
-    <p class="hint">Plus any Pine scripts from the Pine Editor.</p>
+    <p class="hint">Applies to the active chart when indicator sync is off, or every chart when it is on. Plus any Pine scripts from the Pine Editor.</p>
   </div>
   <div class="layout-picker" id="layout-group" aria-label="Number of charts">
     <label>Charts <select id="layout-count" aria-label="Number of charts"><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
     <label>Gap <input id="layout-gap" type="range" min="0" max="24" value="4" aria-label="Space between charts"></label>
+  </div>
+  <button id="sync-btn" type="button" title="Sync in layout — link symbols, timeframes, indicators, drawings and more across charts" aria-controls="sync-panel" aria-expanded="false">🔗 Sync <span id="sync-count" class="sync-count" hidden>0</span></button>
+  <div id="sync-panel" class="ind-panel sync-panel" hidden role="dialog" aria-label="Sync in layout">
+    <div class="sync-head"><div class="set-title">Sync in layout</div><span id="sync-summary" class="hint"></span></div>
+    <p class="hint sync-lead">Link the charts in this layout. Turn off any setting you want to control per chart.</p>
+    <div id="sync-list" class="sync-list"></div>
+    <div class="sync-actions"><button id="sync-all" type="button">All</button><button id="sync-none" type="button">None</button><span id="sync-layout-note" class="hint"></span></div>
+    <p class="hint sync-foot">Tip: turn <b>Timeframe</b> off to view the same stock on different timeframes — each chart then keeps its own interval.</p>
   </div>
   <button id="layouts-btn" type="button" title="Saved layouts">Layouts ▾</button>
   <div id="layouts-panel" class="ind-panel layouts-panel" hidden>
     <div class="set-title">Saved layouts</div>
     <div class="row"><input id="layout-name" placeholder="Layout name…" aria-label="Layout name"><button id="layout-save" type="button">Save current</button></div>
     <div id="layouts-list"></div>
-    <p class="hint">Saves pane symbols, timeframe, indicators, chart type and settings.</p>
+    <p class="hint">Saves pane symbols, timeframes, indicators, chart type, sync settings and chart settings.</p>
   </div>
   <button id="templates-btn" type="button" title="Chart templates">Templates ▾</button>
   <div id="templates-panel" class="ind-panel templates-panel" hidden>
