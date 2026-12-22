@@ -4088,31 +4088,152 @@
     host.addEventListener('pointerup', end);
     host.addEventListener('pointercancel', end);
   }
-  /* ---- AI Screener (Chartink preset for now; simple text conditions) ----
-     Supported condition syntax (one per line, all must hold; the symbol
-     prefix is optional and informational):
-       price > N | price < N | price >= N | price <= N
-       change > N% | change < N% | ... (change vs prev close)
-     A stock matches when it satisfies every condition; data comes from
-     the live quote store. */
-  function parseAiCond(line) {
-    const m = /^\s*([A-Za-z0-9&^._-]+\s+)?(price|change|close)\s*(>=|<=|>|<)\s*(-?[\d.]+)(%?)\s*$/.exec(String(line || ''));
-    if (!m) return null;
-    return { sym: m[1] ? m[1].toUpperCase() : null, field: m[2], op: m[3], val: parseFloat(m[4]), pct: m[5] === '%' };
+  /* ---- AI Screener (Chartink preset for now; Chartink-style conditions) ----
+     One clause per line; a stock matches when every line holds. The accepted
+     grammar is a practical subset of Chartink's screener language:
+       [ {segment} ] [ ( ] expr [ ) ]
+       expr := cmp ( ('and'|'or') cmp )*
+       cmp  := value ( > | < | >= | <= | = | == | != ) value
+       value:= latest close | close | price | 1 day ago close | previous close
+             | latest change | change | <number> [ % ]
+     {cash}/{nse} mean every stock, {SYMBOL} narrows the scan to that symbol;
+     numeric Chartink security IDs are not mapped. Indicator clauses
+     (sma/ema/rsi/volume/open/high/low/...) are recognized but reported as
+     unsupported, because the app only keeps a live price and previous close
+     per symbol. */
+  const AI_FIELDS = new Set([
+    'latest close', 'close', 'price', 'latest price', 'last', 'ltp',
+    '1 day ago close', 'previous close', 'prev close', '1 day ago price',
+    'latest change', 'change',
+  ]);
+  function aiTokenize(src) {
+    const toks = [];
+    const s = String(src || '');
+    let i = 0;
+    while (i < s.length) {
+      const c = s[i];
+      if (/\s/.test(c)) { i++; continue; }
+      if ('(){}'.includes(c)) { toks.push({ t: c }); i++; continue; }
+      const two = s.slice(i, i + 2);
+      if (['>=', '<=', '==', '!='].includes(two)) { toks.push({ t: 'op', v: two }); i += 2; continue; }
+      if ('><='.includes(c)) { toks.push({ t: 'op', v: c }); i++; continue; }
+      if (c === '%') { toks.push({ t: '%' }); i++; continue; }
+      const num = /^-?\d[\d,]*(?:\.\d+)?/.exec(s.slice(i));
+      if (num) { toks.push({ t: 'num', v: parseFloat(num[0].replace(/,/g, '')) }); i += num[0].length; continue; }
+      const id = /^[A-Za-z_][A-Za-z0-9_.&-]*/.exec(s.slice(i));
+      if (id) { toks.push({ t: 'id', v: id[0].toLowerCase() }); i += id[0].length; continue; }
+      return null;
+    }
+    return toks;
   }
-  function aiCondValue(sym, field) {
+  function aiNormField(s) {
+    return String(s).toLowerCase().replace(/\s+/g, ' ').replace(/\s*\(\s*/g, ' ( ').replace(/\s*\)\s*/g, ' )').trim();
+  }
+  function parseAiCond(line) {
+    const raw = aiTokenize(line);
+    if (!raw) return null;
+    let segment = null;
+    const toks = [];
+    for (let i = 0; i < raw.length; i++) {
+      if (raw[i].t !== '{') { toks.push(raw[i]); continue; }
+      const j = raw.findIndex((x, k) => k > i && x.t === '}');
+      if (j < 0) return null;
+      segment = raw.slice(i + 1, j).map((x) => (x.v != null ? x.v : x.t)).join(' ').trim().toLowerCase();
+      i = j;
+    }
+    let pos = 0;
+    const peek = () => toks[pos];
+    const isKw = (v) => peek() && peek().t === 'id' && peek().v === v;
+    const eat = (t) => { if (peek() && peek().t === t) return toks[pos++]; return null; };
+    function parseValue() {
+      const parts = [];
+      while (peek()) {
+        const tk = peek();
+        if (tk.t === 'op' || tk.t === ')') break;
+        if (tk.t === '%' && !parts.length) break;
+        if (tk.t === 'id' && (tk.v === 'and' || tk.v === 'or')) break;
+        pos++;
+        if (tk.t === 'num' || tk.t === 'id') parts.push(String(tk.v));
+        else if (tk.t === '%') parts.push('%');
+        else if (tk.t === '(') {
+          let depth = 1; const inner = [];
+          while (peek() && depth > 0) {
+            const x = toks[pos++];
+            if (x.t === '(') depth++;
+            else if (x.t === ')') depth--;
+            if (depth > 0) inner.push(x.v != null ? String(x.v) : x.t);
+          }
+          if (depth) return null;
+          parts.push('( ' + inner.join(' ') + ' )');
+        } else return null;
+      }
+      const text = aiNormField(parts.join(' '));
+      if (!text) return null;
+      const bare = text.replace(/\s*%$/, '');
+      if (/^-?\d+(?:\.\d+)?$/.test(bare)) return { num: parseFloat(bare) };
+      return { field: bare };
+    }
+    function parseCmp() {
+      const lhs = parseValue();
+      const op = eat('op');
+      if (!lhs || !op) return null;
+      const rhs = parseValue();
+      if (!rhs) return null;
+      const bad = [lhs.field, rhs.field].filter((f) => f && !AI_FIELDS.has(f));
+      return { k: 'cmp', lhs, rhs, cmp: op.v, bad };
+    }
+    function parsePrimary() {
+      if (eat('(')) { const e = parseExpr(); if (!eat(')')) return null; return e; }
+      return parseCmp();
+    }
+    function parseAnd() {
+      let node = parsePrimary();
+      while (node && isKw('and')) { pos++; const right = parsePrimary(); node = right ? { k: 'and', a: node, b: right } : null; }
+      return node;
+    }
+    function parseExpr() {
+      let node = parseAnd();
+      while (node && isKw('or')) { pos++; const right = parseAnd(); node = right ? { k: 'or', a: node, b: right } : null; }
+      return node;
+    }
+    const expr = parseExpr();
+    if (!expr || pos !== toks.length) return null;
+    const unsupported = [];
+    (function walk(n) {
+      if (!n) return;
+      if (n.k === 'and' || n.k === 'or') { walk(n.a); walk(n.b); }
+      else if (n.bad && n.bad.length) unsupported.push(...n.bad);
+    })(expr);
+    return { expr, segment, unsupported: [...new Set(unsupported)] };
+  }
+  function aiFieldValue(sym, field) {
     const p = watchlist.prices ? watchlist.prices.get(sym) : null;
     if (!p || p.price == null) return null;
-    if (field === 'change') { const ref = p.prevClose ?? p.prev; if (ref == null) return null; return ((p.price - ref) / ref) * 100; }
-    return p.price;
+    const ref = p.prevClose ?? p.prev;
+    if (field === 'latest close' || field === 'close' || field === 'price' || field === 'latest price' || field === 'last' || field === 'ltp') return p.price;
+    if (field === '1 day ago close' || field === 'previous close' || field === 'prev close' || field === '1 day ago price') return ref == null ? null : ref;
+    if (field === 'latest change' || field === 'change') return ref == null ? null : ((p.price - ref) / ref) * 100;
+    return null;
   }
-  function aiCondHolds(cond, sym) {
-    const v = aiCondValue(sym, cond.field);
-    if (v == null) return false;
-    if (cond.op === '>') return v > cond.val;
-    if (cond.op === '<') return v < cond.val;
-    if (cond.op === '>=') return v >= cond.val;
-    return v <= cond.val;
+  function aiSideValue(sym, side) {
+    return side.num != null ? side.num : aiFieldValue(sym, side.field);
+  }
+  function aiCompare(sym, c) {
+    const a = aiSideValue(sym, c.lhs), b = aiSideValue(sym, c.rhs);
+    if (a == null || b == null) return false;
+    if (c.cmp === '>') return a > b;
+    if (c.cmp === '<') return a < b;
+    if (c.cmp === '>=') return a >= b;
+    if (c.cmp === '<=') return a <= b;
+    if (c.cmp === '=' || c.cmp === '==') return a === b;
+    if (c.cmp === '!=') return a !== b;
+    return false;
+  }
+  function aiEval(sym, node) {
+    if (!node) return false;
+    if (node.k === 'and') return aiEval(sym, node.a) && aiEval(sym, node.b);
+    if (node.k === 'or') return aiEval(sym, node.a) || aiEval(sym, node.b);
+    return aiCompare(sym, node);
   }
   function aiStatus(msg) {
     const st = $('#ai-scan-status');
@@ -4133,19 +4254,33 @@
     const count = $('#ai-scan-count');
     host.textContent = '';
     if (count) count.textContent = '';
+    if (!lines.length) { aiStatus('Add at least one condition.'); return; }
     const bad = lines.filter((l) => !parseAiCond(l));
     if (bad.length) { aiStatus('Unrecognized: ' + bad.join(' | ')); return; }
-    if (!lines.length) { aiStatus('Add at least one condition.'); return; }
     const conds = lines.map(parseAiCond);
-    const syms = watchlist.symbols;
-    // Each condition is a predicate over the live quote data; a stock matches
-    // when it satisfies every condition (the SYMBOL in a condition is
-    // informational — the comparison is evaluated for every stock).
-    const sets = conds.map((c) => syms.filter((s) => aiCondHolds(c, s)));
-    const result = sets.reduce((a, b) => a.filter((x) => b.includes(x)), syms);
+    const unsupported = [...new Set(conds.flatMap((c) => c.unsupported))];
+    if (unsupported.length) {
+      aiStatus('Not available in this app: ' + unsupported.join(', ') + '. Only live price, previous close and day change are kept per stock.');
+      return;
+    }
+    let syms = watchlist.symbols;
+    let note = '';
+    const segs = [...new Set(conds.map((c) => c.segment).filter(Boolean))];
+    if (segs.length > 1) { aiStatus('Use one {segment} per scan.'); return; }
+    const seg = segs[0];
+    if (seg && seg !== 'cash' && seg !== 'nse') {
+      if (/^\d+$/.test(seg)) note = ' Chartink ID {' + seg + '} is not mapped, so all stocks were scanned.';
+      else {
+        const want = seg.toUpperCase();
+        const hit = syms.filter((s) => s === want || s.startsWith(want));
+        if (hit.length) syms = hit;
+        else note = ' {' + seg + '} is not in the watchlist, so all stocks were scanned.';
+      }
+    }
+    const result = syms.filter((s) => conds.every((c) => aiEval(s, c.expr)));
     if (count) count.textContent = result.length + ' of ' + syms.length + ' stocks';
-    if (!result.length) { aiStatus('No stock matches all conditions.'); return; }
-    aiStatus('Scanned ' + syms.length + ' watchlist symbols against ' + conds.length + ' condition' + (conds.length > 1 ? 's' : '') + '.');
+    if (!result.length) { aiStatus('No stock matches all conditions.' + note); return; }
+    aiStatus('Scanned ' + syms.length + ' symbol' + (syms.length === 1 ? '' : 's') + ' against ' + conds.length + ' clause' + (conds.length > 1 ? 's' : '') + '.' + note);
     for (const sym of result) {
       const { price, chg } = aiQuoteBits(sym);
       const row = document.createElement('button');

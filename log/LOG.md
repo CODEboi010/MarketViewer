@@ -432,4 +432,12 @@ TradingView widget toggle, console-verified at each step.
 - **Verified live (Chrome, localhost:5173):** at 800×600 the AI workspace covers the full viewport (800×600) and at 1280×800 it is full-screen with 420px / 860px columns; `price > 1000` rendered "7 of 10 stocks" (13 matches at 1280 with the full watchlist); clicking NIFTY loaded it on the chart and closed the screen. The detail resizer drag changed the box from 105px to 155px and the arrow key to 143px (persisted), with no console errors.
 - **Docs:** README (AI Screener, watchlist resizing) and HOWITWORKS (§13.2, §19.1) updated.
 
+## Iter 57 - Chartink-style screener conditions
+
+- **Condition language:** the AI Screener now parses Chartink-style clauses instead of the single `price > N` line. Supported subset: optional `{segment}` (`{cash}`/`{nse}` = all, `{SYMBOL}` narrows the scan, numeric Chartink IDs are noted as unmapped), optional parentheses, comparisons (`>`, `<`, `>=`, `<=`, `=`, `==`, `!=`) between a value and a number, joined by `and`/`or` with the usual precedence. Values: `latest close`, `close`, `price`, `latest price`, `1 day ago close`, `previous close`, `latest change`, `change`.
+- **Implementation:** `aiTokenize()` + `parseAiCond()` (recursive-descent parser) build an expression tree; `aiFieldValue()` resolves it against the live quote store (price, previous close, day change) and `aiEval()` evaluates per symbol. Indicator clauses (`sma`, `ema`, `rsi`, `volume`, `open`, `high`, `low`, …) are recognized but reported as unsupported (the app keeps only price/previous close per symbol), so a scan never pretends to have run.
+- **UI:** the hint and placeholder show real Chartink clauses, e.g. `( {cash} ( latest close > 1000 and 1 day ago close < latest close ) )`.
+- **Verified live (Chrome, localhost:5173):** `( {cash} ( latest close > 1000 and 1 day ago close < latest close ) )` parsed and matched 4 of 10 stocks; `latest close > 2000 or latest close < 10` matched 4; `1 day ago close > latest close` matched the 5 falling stocks; `{RELIANCE} ( latest close > 100 )` scanned only RELIANCE; `latest volume > 100000` and `daily rsi ( 14 ) > 60` reported unsupported; `latest close >` was reported as unrecognized; the old `price > 1000` form still works; no console errors.
+- **Docs:** README and HOWITWORKS §13.2 updated.
+
 <!-- NEXT -->

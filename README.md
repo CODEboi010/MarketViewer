@@ -231,10 +231,13 @@ exchange-grade real time without authenticated Dhan credentials.
 - Topbar **🤖 AI Screener** button opens a full-screen AI Screener workspace
   over the app (no page navigation) with the Chartink Technical Analysis
   Scanner preset link (https://chartink.com/screener/copy-copy-stockman1)
-- Add text conditions (one per line): `price > N`, `price < N`,
-  `price >= N`, `price <= N`, `change > N%`, `change < N%`, or with an
-  ignored symbol prefix. A stock matches when it satisfies every condition
-  (real live quote data from the watchlist)
+- Chartink-style conditions, one clause per line, e.g.
+  `( {cash} ( latest close > 1000 and 1 day ago close < latest close ) )`
+  or `latest change > 2`. Supports `latest close`, `1 day ago close`,
+  `latest change`, numbers, `>` `<` `>=` `<=` `=` `!=`, `and`/`or`,
+  parentheses and an optional `{cash}` / `{SYMBOL}` segment. A stock matches
+  when it satisfies every line (real live quote data from the watchlist).
+  Indicator clauses (`rsi`, `sma`, `volume`, …) are reported as unsupported
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
 - Matches are listed with their live price and change; clicking one opens

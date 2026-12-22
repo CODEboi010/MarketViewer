@@ -593,10 +593,10 @@ plot(slow, "Slow EMA", color.red)
     </div>
     <div class="ai-scan-body">
       <section class="ai-scan-side">
-        <p class="hint">Add your own conditions (one per line); a stock matches when every condition holds. Supported: <code>price &gt; N</code>, <code>price &lt; N</code>, <code>change &gt; N%</code> (the symbol in a condition is ignored). Results use the real live quotes of the watchlist.</p>
+        <p class="hint">Chartink-style conditions, one clause per line; a stock matches when every line holds. Examples: <code>( {cash} ( latest close &gt; 1000 and 1 day ago close &lt; latest close ) )</code>, <code>latest change &gt; 2</code>. Supported values: <code>latest close</code>, <code>1 day ago close</code>, <code>latest change</code> and numbers, with <code>&gt;</code> <code>&lt;</code> <code>&gt;=</code> <code>&lt;=</code> <code>=</code>, <code>and</code>/<code>or</code> and parentheses. Indicator clauses (rsi, sma, volume…) are reported as unsupported. Results use the real live quotes of the watchlist.</p>
         <div class="row"><a id="ai-chartink-link" class="screener-link" href="https://chartink.com/screener/copy-copy-stockman1" target="_blank" rel="noopener">Open Chartink Technical Analysis Scanner ↗</a></div>
         <div class="set-sub">Conditions</div>
-        <textarea id="ai-cond-input" rows="10" placeholder="price &gt; 1000&#10;change &gt; 2%"></textarea>
+        <textarea id="ai-cond-input" rows="10" placeholder="( {cash} ( latest close &gt; 1000 and 1 day ago close &lt; latest close ) )&#10;latest change &gt; 2"></textarea>
         <div class="ai-scan-actions">
           <button id="ai-scan-now" type="button">Scan now</button>
           <label><input type="checkbox" id="ai-auto"> Auto every 5 min</label>

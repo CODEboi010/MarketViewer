@@ -638,21 +638,33 @@ two columns on wide screens (conditions on the left, matches on the right) and
 stacks on phones. The engine is the
 Chartink preset for now (link to
 `https://chartink.com/screener/copy-copy-stockman1`; a Chartink page cannot be
-scraped safely, so it is only linked). Conditions are text lines, one per line,
-and a stock matches when it satisfies every condition:
+scraped safely, so it is only linked). Conditions use Chartink's clause style,
+one clause per line; a stock matches when every line holds:
 
 ```text
-price > 1000        price < 2000
-change > 2%         change <= -1%
-RELIANCE price > 900   (symbol prefix is accepted but ignored)
+( {cash} ( latest close > 1000 and 1 day ago close < latest close ) )
+latest change > 2
+{RELIANCE} ( latest close > 100 )
 ```
 
-`parseAiCond()` parses a line, `aiCondValue()` reads the real quote from
-`watchlist.prices` (price, or change vs previous close), and
-`renderAiResults()` intersects the per-condition matches, fills the status
-line and lists each match as a `.ai-match` row with its live price and change
-(clicking a row loads that symbol and closes the workspace). Lines that do not
-parse are reported as "Unrecognized". **Scan now** runs a scan; **Auto every 5
+The accepted grammar is a practical subset: an optional `{segment}`
+(`{cash}`/`{nse}` = all stocks, `{SYMBOL}` narrows the scan; numeric Chartink
+IDs are noted as unmapped), optional parentheses, comparisons between a value
+and a number (`>`, `<`, `>=`, `<=`, `=`, `==`, `!=`), joined with `and`/`or`
+(and/or precedence, parentheses override). Values: `latest close`,
+`close`, `price`, `latest price`, `1 day ago close`, `previous close`,
+`latest change`, `change`.
+
+`aiTokenize()` and `parseAiCond()` build the expression tree,
+`aiFieldValue()` reads the real quote from `watchlist.prices` (price,
+previous close, or change vs previous close), and `aiEval()` evaluates it per
+symbol. `renderAiResults()` filters the watchlist, fills the status line and
+lists each match as a `.ai-match` row with its live price and change (clicking
+a row loads that symbol and closes the workspace). Lines that do not parse are
+reported as "Unrecognized"; indicator clauses (`sma`, `ema`, `rsi`,
+`volume`, `open`, `high`, `low`, …) are recognized but reported as
+unsupported because the app only keeps a live price and previous close per
+stock. **Scan now** runs a scan; **Auto every 5
 min** repeats it every five minutes while the market is open in IST.
 
 ## 14. Other persisted data
