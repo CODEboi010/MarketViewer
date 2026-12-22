@@ -624,12 +624,17 @@ plot(slow, "Slow EMA", color.red)
     </div>
     <div class="ai-scan-body">
       <section class="ai-scan-side">
-        <p class="hint">Chartink-style conditions, one clause per line; a stock matches when every line holds. Examples: <code>( {cash} ( latest close &gt; 1000 and 1 day ago close &lt; latest close ) )</code>, <code>latest change &gt; 2</code>. Supported values: <code>latest close</code>, <code>1 day ago close</code>, <code>latest change</code> and numbers, with <code>&gt;</code> <code>&lt;</code> <code>&gt;=</code> <code>&lt;=</code> <code>=</code>, <code>and</code>/<code>or</code> and parentheses. Indicator clauses (rsi, sma, volume…) are reported as unsupported. Results use the real live quotes of the watchlist.</p>
+        <p class="hint">Chartink-style conditions, one clause per line; a stock matches when every line holds. Scans all NSE stocks by default (or your watchlists). Examples: <code>( {cash} ( latest close &gt; 1000 and 1 day ago close &lt; latest close ) )</code>, <code>latest change &gt; 2</code>. Supported values: <code>latest close</code>, <code>1 day ago close</code>, <code>latest change</code> and numbers, with <code>&gt;</code> <code>&lt;</code> <code>&gt;=</code> <code>&lt;=</code> <code>=</code>, <code>and</code>/<code>or</code> and parentheses. Indicator clauses run on real daily history (sma, ema, wma, rsi, macd, supertrend, max, min, atr, volume, open/high/low, weekly); custom <code>^…^</code> formulas are skipped with a note.</p>
         <div class="row"><a id="ai-chartink-link" class="screener-link" href="https://chartink.com/screener/copy-copy-stockman1" target="_blank" rel="noopener">Open Chartink Technical Analysis Scanner ↗</a></div>
         <div class="set-sub">Conditions</div>
         <textarea id="ai-cond-input" rows="10" placeholder="( {cash} ( latest close &gt; 1000 and 1 day ago close &lt; latest close ) )&#10;latest change &gt; 2"></textarea>
         <div class="ai-scan-actions">
           <button id="ai-scan-now" type="button">Scan now</button>
+          <button id="ai-scan-stop" type="button" hidden>Stop</button>
+          <select id="ai-universe" aria-label="Scan universe">
+            <option value="all" selected>All NSE stocks</option>
+            <option value="watchlist">My watchlists</option>
+          </select>
           <label><input type="checkbox" id="ai-auto"> Auto every 5 min</label>
         </div>
         <div id="ai-scan-status" class="hint"></div>

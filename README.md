@@ -244,10 +244,14 @@ exchange-grade real time without authenticated Dhan credentials.
   `weekly ...`, `N days/weeks ago ...`, `sma`, `ema`, `wma`, `rsi`,
   `macd line`, `macd signal`, `supertrend`, `max`, `min` and `atr` (e.g.
   `daily close > daily sma ( close,20 ) and daily rsi ( 14 ) > 55`). History is
-  fetched per symbol on demand (2y daily candles, cached for 15 minutes,
-  weekly bars built from it), with progress shown while scanning. Custom
+  fetched per symbol on demand (daily candles, cached for 15 minutes, weekly
+  bars built from it), with progress shown while scanning. Custom
   Chartink formulas (`^...^`) cannot be evaluated and are skipped with a note
   in the status line instead of blocking the whole scan
+- The scan universe is **All NSE stocks** by default (the official NSE equity
+  master, ~2600 symbols, via `/api/universe`) or **My watchlists**; a
+  `{SYMBOL}` segment narrows either. **Stop** cancels a running scan. The
+  history range is 1y, or 2y when a clause asks for a lookback over 180 bars
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
 - Matches are listed with their live price and change; clicking one opens
@@ -548,6 +552,7 @@ editing source files.
 |---|---|
 | `GET /api/provider` | Reports active Dhan, ISM, quote, and candle providers |
 | `GET /api/candles?symbol=RELIANCE&tf=5m` | Returns real candles and metadata (`&range=2y` overrides the provider range) |
+| `GET /api/universe` | NSE equity master list (official `EQUITY_L.csv`, cached for a day) |
 | `GET /api/candles/dhan?symbol=RELIANCE&tf=5m` | Direct Dhan candle request |
 | `GET /api/quotes?symbols=RELIANCE,TCS` | Batch real quotes |
 | `GET /api/ism/search?q=reliance` | Company/symbol search |

@@ -766,6 +766,29 @@ async function fetchSheetRows(sheet) {
   sheetCache.set(sheet, { at: Date.now(), data });
   return data;
 }
+/* NSE equity master list (the official EQUITY_L.csv archive). Cached for a
+   day; it is a plain public file, no session or WAF workaround involved. */
+let nseMasterCache = { at: 0, symbols: [] };
+async function nseEquityMaster() {
+  if (nseMasterCache.symbols.length && Date.now() - nseMasterCache.at < 24 * 3600 * 1000) return nseMasterCache;
+  const r = await fetch('https://nsearchives.nseindia.com/content/equities/EQUITY_L.csv', { headers: { 'User-Agent': UA, Accept: 'text/csv, text/plain, */*' } });
+  if (!r.ok) throw new Error('NSE master ' + r.status);
+  const text = await r.text();
+  const symbols = [];
+  const seen = new Set();
+  for (const line of text.split(/\r?\n/).slice(1)) {
+    if (!line.trim()) continue;
+    const cols = line.split(',');
+    const sym = (cols[0] || '').trim().toUpperCase();
+    const series = (cols[2] || '').trim().toUpperCase();
+    if (!sym || seen.has(sym)) continue;
+    if (series && !['EQ', 'BE'].includes(series)) continue;
+    seen.add(sym); symbols.push(sym);
+  }
+  if (!symbols.length) throw new Error('empty NSE master');
+  nseMasterCache = { at: Date.now(), symbols };
+  return nseMasterCache;
+}
 
 /* ================= Company fundamentals ================= */
 async function yahooFundamentals(sym) {
@@ -917,6 +940,14 @@ const server = http.createServer(async (req, res) => {
         return json(res, 200, { symbol: sym, tf, source: r.source, price: r.price, prevClose: r.prevClose, asOf: r.asOf, candles: r.candles });
       } catch (e) {
         return json(res, 502, { error: `No live candles for ${sym} ${tf}: ${String(e.message || e)}` });
+      }
+    }
+    if (url.pathname === '/api/universe') {
+      try {
+        const m = await nseEquityMaster();
+        return json(res, 200, { symbols: m.symbols, count: m.symbols.length, source: 'NSE equity master', asOf: m.at });
+      } catch (e) {
+        return json(res, 502, { error: 'No NSE symbol master: ' + String(e.message || e) });
       }
     }
     if (url.pathname === '/api/provider') {

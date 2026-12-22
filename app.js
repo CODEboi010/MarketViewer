@@ -4394,16 +4394,17 @@
     if (cur) out.push(cur);
     return out;
   }
-  async function aiFetchHistory(sym) {
-    const hit = aiHistCache.get(sym);
+  async function aiFetchHistory(sym, range = '1y') {
+    const key = sym + ':' + range;
+    const hit = aiHistCache.get(key);
     if (hit && Date.now() - hit.at < AI_HIST_TTL) return hit;
-    const r = await fetch('/api/candles?symbol=' + encodeURIComponent(sym) + '&tf=1D&range=2y');
+    const r = await fetch('/api/candles?symbol=' + encodeURIComponent(sym) + '&tf=1D&range=' + range);
     if (!r.ok) throw new Error('candles ' + r.status);
     const j = await r.json();
     const daily = Array.isArray(j.candles) ? j.candles : [];
     if (!daily.length) throw new Error('empty history');
     const entry = { at: Date.now(), daily, weekly: aiWeeklyFromDaily(daily) };
-    aiHistCache.set(sym, entry);
+    aiHistCache.set(key, entry);
     if (aiHistCache.size > 900) aiHistCache.delete(aiHistCache.keys().next().value);
     return entry;
   }
@@ -4590,8 +4591,8 @@
     const conds = lines.map(parseAiCond);
     return { lines, conds, bad: [], unsupported: [...new Set(conds.flatMap((c) => c.unsupported))] };
   }
-  function aiTargetSymbols(conds) {
-    let syms = watchlist.symbols;
+  function aiTargetSymbols(conds, baseSyms) {
+    let syms = baseSyms;
     let note = '';
     const segs = [...new Set(conds.map((c) => c.segment).filter(Boolean))];
     if (segs.length > 1) return { syms: [], note: 'Use one {segment} per scan.' };
@@ -4602,10 +4603,31 @@
         const want = seg.toUpperCase();
         const hit = syms.filter((s) => s === want || s.startsWith(want));
         if (hit.length) syms = hit;
-        else note = ' {' + seg + '} is not in the watchlist, so all stocks were scanned.';
+        else note = ' {' + seg + '} is not in the scanned list, so all symbols were scanned.';
       }
     }
     return { syms, note };
+  }
+  let aiUniverseCache = null;
+  function aiWatchlistUnion() {
+    const set = new Set();
+    for (const l of (watchlist.lists || [])) for (const s of (l.symbols || [])) set.add(s);
+    for (const s of (watchlist.symbols || [])) set.add(s);
+    if (watchlist.prices) for (const s of watchlist.prices.keys()) set.add(s);
+    return [...set];
+  }
+  async function aiUniverse() {
+    const mode = $('#ai-universe')?.value || 'all';
+    if (mode === 'watchlist') return { syms: aiWatchlistUnion(), label: 'watchlist' };
+    if (aiUniverseCache) return { syms: aiUniverseCache, label: 'NSE' };
+    try {
+      const r = await fetch('/api/universe');
+      if (r.ok) {
+        const j = await r.json();
+        if (Array.isArray(j.symbols) && j.symbols.length) { aiUniverseCache = j.symbols; return { syms: aiUniverseCache, label: 'NSE' }; }
+      }
+    } catch { /* fall back to watchlists */ }
+    return { syms: aiWatchlistUnion(), label: 'watchlist (NSE list unavailable)' };
   }
   function aiPaint(result, total, note) {
     const host = $('#ai-scan-results'); if (!host) return;
@@ -4632,6 +4654,7 @@
   function aiCapList(list) { return list.slice(0, 4).join(', ') + (list.length > 4 ? ', …' : ''); }
   function renderAiResults() {
     aiScanSeq++;   // cancels any in-flight history scan
+    const stopBtn = $('#ai-scan-stop'); if (stopBtn) stopBtn.hidden = true;
     const host = $('#ai-scan-results'); if (!host) return;
     host.textContent = '';
     const count = $('#ai-scan-count'); if (count) count.textContent = '';
@@ -4640,45 +4663,67 @@
     if (p.bad.length) { aiStatus('Unrecognized: ' + p.bad.join(' | ')); return; }
     const skipNote = p.unsupported.length ? ' Skipped: ' + aiCapList(p.unsupported) + ' (custom formulas need Chartink).' : '';
     if (aiNeedsHistory(p.conds)) { aiStatus('This scan uses historical data. Press Scan now (or enable Auto every 5 min) to run it.' + skipNote); return; }
-    const { syms, note } = aiTargetSymbols(p.conds);
+    const { syms, note } = aiTargetSymbols(p.conds, aiWatchlistUnion());
     if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
     aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note + skipNote);
+  }
+  function aiHistoryRange(conds) {
+    let maxN = 0;
+    const visitAtom = (atom) => { if (!atom) return; for (const a of (atom.args || [])) { const k = Number(a); if (Number.isFinite(k)) maxN = Math.max(maxN, k); } };
+    const visitSide = (side) => {
+      if (!side) return;
+      if (side.k === 'math') { visitSide(side.a); visitSide(side.b); }
+      else if (side.field) visitAtom(parseAiField(side.field));
+    };
+    const walk = (nd) => {
+      if (!nd) return;
+      if (nd.k === 'and' || nd.k === 'or') { walk(nd.a); walk(nd.b); }
+      else { visitSide(nd.lhs); visitSide(nd.rhs); }
+    };
+    conds.forEach((c) => walk(c.expr));
+    return maxN > 180 ? '2y' : '1y';
   }
   async function runAiScan() {
     const p = aiParseInput();
     if (!p.lines.length || p.bad.length) { renderAiResults(); return; }
     const skipNote = p.unsupported.length ? ' Skipped: ' + aiCapList(p.unsupported) + ' (custom formulas need Chartink).' : '';
-    const { syms, note } = aiTargetSymbols(p.conds);
-    if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
     if (!aiNeedsHistory(p.conds)) {
+      const { syms, note } = aiTargetSymbols(p.conds, aiWatchlistUnion());
+      if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
       aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note + skipNote);
       return;
     }
+    const uni = await aiUniverse();
+    const { syms, note } = aiTargetSymbols(p.conds, uni.syms);
+    if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
+    const range = aiHistoryRange(p.conds);
     const seq = ++aiScanSeq;
     const host = $('#ai-scan-results'); if (host) host.textContent = '';
     const count = $('#ai-scan-count'); if (count) count.textContent = '';
-    aiStatus('Fetching daily history… 0/' + syms.length);
-    const hist = new Map();
-    let done = 0, idx = 0;
+    const stopBtn = $('#ai-scan-stop'); if (stopBtn) stopBtn.hidden = false;
+    aiStatus('Fetching daily history… 0/' + syms.length + ' (' + range + ')');
+    const matched = new Set();
+    let done = 0, idx = 0, failed = 0;
     const worker = async () => {
-      while (idx < syms.length) {
+      while (idx < syms.length && seq === aiScanSeq) {
         const k = syms[idx++];
-        try { hist.set(k, await aiFetchHistory(k)); } catch { /* no history for this symbol */ }
+        try {
+          const h = await aiFetchHistory(k, range);
+          const ctx = aiCtx(k, h);
+          if (p.conds.every((c) => aiEval(k, c.expr, ctx))) matched.add(k);
+        } catch { failed++; }
         done++;
-        if (seq === aiScanSeq && (done % 5 === 0 || done === syms.length)) aiStatus('Fetching daily history… ' + done + '/' + syms.length);
+        if (seq === aiScanSeq && (done % 10 === 0 || done === syms.length)) {
+          aiStatus('Fetching daily history… ' + done + '/' + syms.length + ' · ' + matched.size + ' match' + (matched.size === 1 ? '' : 'es'));
+        }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(5, syms.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(6, syms.length) }, worker));
+    if (stopBtn) stopBtn.hidden = true;
     if (seq !== aiScanSeq) return;
-    if (!hist.size) { aiStatus('Could not load daily history for any symbol. Check the server and try again.'); return; }
-    const result = [];
-    for (const sym of syms) {
-      const h = hist.get(sym); if (!h) continue;
-      const ctx = aiCtx(sym, h);
-      if (p.conds.every((c) => aiEval(sym, c.expr, ctx))) result.push(sym);
-    }
-    const skipped = syms.length - hist.size;
-    aiPaint(result, syms.length, note + skipNote + (skipped ? ' ' + skipped + ' symbol' + (skipped === 1 ? '' : 's') + ' had no history.' : ''));
+    if (!matched.size && failed === syms.length) { aiStatus('Could not load daily history for any symbol. Check the server and try again.'); return; }
+    const failNote = failed ? ' ' + failed + ' symbol' + (failed === 1 ? '' : 's') + ' could not be loaded.' : '';
+    aiPaint(syms.filter((s) => matched.has(s)), syms.length, note + skipNote + failNote);
   }
 
   /* AI Screener opens as its own window (modal), like Fundamentals/News. */
@@ -4695,6 +4740,11 @@
   aiModal?.addEventListener('click', (e) => { if (e.target === aiModal) closeAiScan(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !aiModal?.hidden) closeAiScan(); });
   $('#ai-scan-now')?.addEventListener('click', () => { runAiScan(); });
+  $('#ai-scan-stop')?.addEventListener('click', () => {
+    aiScanSeq++;
+    const stopBtn = $('#ai-scan-stop'); if (stopBtn) stopBtn.hidden = true;
+    aiStatus('Scan stopped.');
+  });
   $('#ai-cond-input')?.addEventListener('input', () => renderAiResults());
   $('#ai-scan-results')?.addEventListener('click', (e) => {
     const row = e.target.closest('.ai-match'); if (!row) return;

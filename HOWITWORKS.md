@@ -668,15 +668,23 @@ side, joined with `and`/`or`. Values are `[latest|daily|weekly]
 turns each value into an atom. Quote-only atoms (`latest close`,
 `previous close`, `latest change`) evaluate instantly through
 `aiFieldValue()` against `watchlist.prices`. Anything else marks the scan as
-needing history: `runAiScan()` fetches daily candles for the scanned symbols
-from `/api/candles?…&tf=1D&range=2y` with 5 parallel workers, caches them for
-15 minutes (`aiHistCache`), builds weekly bars by grouping the daily bars
-(`aiWeeklyFromDaily`), and evaluates indicators locally on the daily/weekly
-series (`aiAtomAt` → `aiSmaFn`, `aiRsi`, `aiMacd`, `aiSupertrend`,
-`aiMaxMin`, `aiAtr`). The last daily/weekly close is patched with the live
-quote before evaluation. Progress is shown in the status line ("Fetching
-daily history… 12/822") and typing a new condition cancels the in-flight scan
-(`aiScanSeq`). Symbols with no history are skipped and reported.
+needing history. `runAiScan()` first picks the scan universe: `aiUniverse()` reads the
+**All NSE stocks / My watchlists** select, fetching `/api/universe` (the
+official NSE `EQUITY_L.csv` master, EQ/BE series, cached a day on the server)
+once and falling back to the union of all watchlists if it is unavailable;
+`aiTargetSymbols()` then applies `{cash}`/`{SYMBOL}` segments. History scans
+fetch daily candles for each symbol from `/api/candles?…&tf=1D&range=…` with
+6 parallel workers and evaluate each symbol as soon as it arrives (so only
+the matching symbols are kept). The range is 1y, or 2y when a clause asks for
+a lookback over 180 bars (`aiHistoryRange`). Histories are cached for 15
+minutes (`aiHistCache`, keyed by symbol + range, capped at 900), weekly bars
+are grouped from the daily ones (`aiWeeklyFromDaily`), and indicators are
+computed locally on the daily/weekly series (`aiAtomAt` → `aiSmaFn`,
+`aiRsi`, `aiMacd`, `aiSupertrend`, `aiMaxMin`, `aiAtr`). The last
+daily/weekly close is patched with the live quote before evaluation. Progress
+is shown in the status line ("Fetching daily history… 120/2624 · 5 matches"),
+**Stop** cancels the scan (`aiScanSeq`), and typing a new condition cancels it
+too. Symbols with no history are counted and reported.
 
 `renderAiResults()` / `runAiScan()` fill the status line and list each match
 as a `.ai-match` row with its live price and change (clicking a row loads that

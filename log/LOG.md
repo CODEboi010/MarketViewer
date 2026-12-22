@@ -470,4 +470,13 @@ TradingView widget toggle, console-verified at each step.
 - **Verified live (Chrome, localhost:5173):** a compound query mixing `{cash}` wrappers, `daily sma ( close,20 )`, `macd line`/`macd signal`, `supertrend` and `daily ^3723('length'='260','output'='val')^` parsed, ran on history and reported "No stock matches all conditions. Skipped: ^3723 …"; no console errors.
 - **Docs:** README and HOWITWORKS §13.2 updated.
 
+## Iter 61 - AI Screener scans all NSE stocks (or all watchlists), with Stop
+
+- **Universe:** the AI Screener now has an **All NSE stocks / My watchlists** select (default All NSE stocks). `/api/universe` on the server serves the official NSE equity master (`EQUITY_L.csv`, EQ/BE series, 2624 symbols), cached for a day; `aiUniverse()` caches it in the page and falls back to the union of every watchlist if the master is unavailable. `{SYMBOL}` segments narrow whichever universe is selected.
+- **Stop button:** a **Stop** button appears while a history scan runs; it cancels the workers (`aiScanSeq`) and clears the progress state. Typing a new condition still cancels too.
+- **Lighter scans:** symbols are evaluated as soon as their history arrives (only matches are kept in memory), concurrency is 6, and the history range is 1y, or 2y only when a clause asks for a lookback over 180 bars (`aiHistoryRange`). History cache keys include the range.
+- **Verified live (Chrome, localhost:5173):** `/api/universe` returned 2624 symbols including RELIANCE; a full-universe history scan showed "Fetching daily history… 10/2624 · 1 match", the Stop button was visible and clicking it reported "Scan stopped."; a `{RELIANCE}` scan fetched exactly 1 symbol. Failed candle requests (symbols without provider data) are counted and reported in the final status.
+- **Note:** quote-only conditions still run over the quoted symbols (the watchlists + open charts), since live quotes do not exist for the whole market.
+- **Docs:** README (AI Screener, API table) and HOWITWORKS §13.2 updated.
+
 <!-- NEXT -->
