@@ -255,8 +255,9 @@
     $('#layouts-panel')?.setAttribute('hidden', '');
     editedDrawing = d; editedDrawingPane = p;
     const el = $('#drawing-editor'); if (!el) return;
-    const color = $('#drawing-color'), width = $('#drawing-width'), opacity = $('#drawing-opacity');
+    const color = $('#drawing-color'), pointColor = $('#drawing-point-color'), width = $('#drawing-width'), opacity = $('#drawing-opacity');
     color.value = /^#[0-9a-f]{6}$/i.test(d.color || '') ? d.color : '#4fc3f7';
+    pointColor.value = /^#[0-9a-f]{6}$/i.test(d.pointColor || '') ? d.pointColor : color.value;
     width.value = String(d.width || 1.5);
     opacity.value = String(d.opacity ?? 100);
     $('#drawing-lock').textContent = d.locked ? 'Unlock' : 'Lock';
@@ -278,6 +279,7 @@
   function updateEditedDrawing() {
     if (!editedDrawing || !editedDrawingPane) return;
     editedDrawing.color = $('#drawing-color').value;
+    editedDrawing.pointColor = $('#drawing-point-color').value;
     editedDrawing.width = Number($('#drawing-width').value) || 1.5;
     editedDrawing.opacity = Number($('#drawing-opacity').value) || 100;
     editedDrawingPane.chart.dirty = true;
@@ -781,6 +783,7 @@
         if (p === activePane()) showDrawingEditor(p, d);
         if (p === activePane() && !state.keepDrawing) setTool('');
       },
+      onDrawingSelect: (d) => showDrawingEditor(p, d),
       onContextMenu: (e, info) => showChartCtxMenu(p, e, info),
       onResize: (v) => { Object.assign(savedSize, v); saveChartSize(); },
       onTextRequest: (anchor) => {
@@ -1990,12 +1993,27 @@
   // Live symbol search via ISM (/api/ism/search): NSE autocomplete + cache + Yahoo, debounced
   let searchTimer = null, searchAbort = null;
   let searchMarket = 'ALL';
+  const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function searchHue(sym) { let h = 0; for (const ch of String(sym)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
   function renderSearchResults(results) {
     const host = $('#search-results'); if (!host) return;
     const list = (results || []).filter((x) => searchMarket === 'ALL' || (x.exchange || 'NSE').toUpperCase() === searchMarket);
-    host.innerHTML = list.length ? list.slice(0, 30).map((x) =>
-      `<button class="search-result" data-symbol="${String(x.symbol).replace(/"/g, '&quot;')}"><b>${x.symbol}</b><span>${x.company_name || x.name || ''} · ${x.exchange || 'NSE'}</span></button>`).join('')
-      : '<div class="hint">No matching symbols.</div>';
+    const seen = new Set();
+    const uniq = list.filter((x) => { const k = String(x.symbol || ''); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+    host.innerHTML = uniq.length ? uniq.slice(0, 30).map((x) => {
+      const sym = escHtml(x.symbol);
+      const ex = String(x.exchange || 'NSE').toUpperCase();
+      const name = escHtml(x.company_name || x.name || '');
+      const tag = ex === 'INDEX' ? 'Index' : 'Stock';
+      const hue = searchHue(x.symbol);
+      const exLabel = ex === 'INDEX' ? 'NSE' : ex;
+      const initials = escHtml(String(x.symbol).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?');
+      return `<button class="search-result" data-symbol="${sym}">
+        <span class="sr-logo" style="--sr-hue:${hue}">${initials}</span>
+        <span class="sr-main"><span class="sr-sym">${sym}</span><span class="sr-name">${name}<span class="sr-tag">${tag}</span></span></span>
+        <span class="sr-ex">${escHtml(exLabel)}<span class="sr-ex-badge" style="--sr-hue:${hue}">${escHtml(exLabel.slice(0, 1))}</span></span>
+      </button>`;
+    }).join('') : '<div class="hint">No matching symbols.</div>';
   }
   $('#symbol-input').addEventListener('input', (e) => {
     const q = e.target.value.trim();
@@ -2475,7 +2493,8 @@
       try { handle.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
       const move = (ev) => {
         const max = name === 'detail' ? 360 : name === 'alerts' ? 320 : 340;
-        const height = Math.min(max, Math.max(90, startH + ev.clientY - startY));
+        // The handle sits above the section, so dragging up grows it.
+        const height = Math.min(max, Math.max(90, startH - (ev.clientY - startY)));
         layoutEl.style.setProperty(cssName, height + 'px');
         for (const p of panes) { p.chart.resize(); p.chart.dirty = true; }
       };
@@ -2498,11 +2517,19 @@
         const cssName = `--side-${name}-h`;
         const cur = parseFloat(getComputedStyle(layoutEl).getPropertyValue(cssName)) || sideSectionDefaults[name];
         const max = name === 'detail' ? 360 : name === 'alerts' ? 320 : 340;
-        const height = Math.min(max, Math.max(90, cur + (e.key === 'ArrowDown' ? 12 : -12)));
+        const height = Math.min(max, Math.max(90, cur + (e.key === 'ArrowUp' ? 12 : -12)));
         layoutEl.style.setProperty(cssName, height + 'px');
         savedSize[sideSectionKeys[name]] = height;
         saveChartSize();
         if (name === 'detail') syncDetailSizeControl(height);
+        for (const p of panes) { p.chart.resize(); p.chart.dirty = true; }
+      });
+      handle.addEventListener('dblclick', () => {
+        const name = handle.dataset.sideResize;
+        layoutEl.style.setProperty(`--side-${name}-h`, sideSectionDefaults[name] + 'px');
+        savedSize[sideSectionKeys[name]] = sideSectionDefaults[name];
+        saveChartSize();
+        if (name === 'detail') syncDetailSizeControl(sideSectionDefaults[name]);
         for (const p of panes) { p.chart.resize(); p.chart.dirty = true; }
       });
     });
@@ -2824,6 +2851,7 @@
   $('#draw-clear')?.addEventListener('click', () => { const p = activePane(); if (!p) return; p.chart.setDrawings([]); applyDrawings(p.symbol, [], p); });
   $('#drawing-editor-close')?.addEventListener('click', closeDrawingEditor);
   $('#drawing-color')?.addEventListener('input', updateEditedDrawing);
+  $('#drawing-point-color')?.addEventListener('input', updateEditedDrawing);
   $('#drawing-width')?.addEventListener('change', updateEditedDrawing);
   $('#drawing-opacity')?.addEventListener('input', updateEditedDrawing);
   $('#drawing-delete')?.addEventListener('click', deleteEditedDrawing);
@@ -2834,13 +2862,33 @@
     $('#drawing-lock').textContent = editedDrawing.locked ? 'Unlock' : 'Lock';
     updateEditedDrawing();
   });
-  $('#drawing-eyedropper')?.addEventListener('click', async () => {
-    try {
-      if (!window.EyeDropper) { showToast('Eyedropper is not supported here; use the color picker.'); return; }
-      const picked = await new EyeDropper().open();
-      if (picked?.sRGBHex) { $('#drawing-color').value = picked.sRGBHex; updateEditedDrawing(); }
-    } catch { /* user cancelled */ }
-  });
+  /* Drag floating popups (drawing settings, all-tools palette) by their header. */
+  function makeFloatingDraggable(el, handle, boundsEl) {
+    if (!el || !handle) return;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      e.preventDefault();
+      const startX = e.clientX, startY = e.clientY;
+      const startL = parseFloat(el.style.left) || 0, startT = parseFloat(el.style.top) || 0;
+      const move = (ev) => {
+        const maxL = Math.max(0, (boundsEl?.clientWidth || el.offsetWidth) - el.offsetWidth - 4);
+        const maxT = Math.max(0, (boundsEl?.clientHeight || el.offsetHeight) - el.offsetHeight - 4);
+        el.style.left = Math.min(maxL, Math.max(4, startL + ev.clientX - startX)) + 'px';
+        el.style.top = Math.min(maxT, Math.max(4, startT + ev.clientY - startY)) + 'px';
+      };
+      const up = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        handle.classList.remove('dragging');
+      };
+      try { handle.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+      handle.classList.add('dragging');
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+    });
+  }
+  makeFloatingDraggable($('#drawing-editor'), $('#drawing-editor-title'), $('#chart-wrap'));
+  makeFloatingDraggable($('#draw-palette'), $('#draw-palette-head'), $('#chart-wrap'));
   $('#undo-btn').addEventListener('click', undoDrawings);
   $('#redo-btn').addEventListener('click', redoDrawings);
   document.addEventListener('keydown', (e) => {
@@ -3840,6 +3888,13 @@
       const on = b.dataset.uiTheme === state.uiTheme;
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
+    const dayNight = $('#ui-theme-btn');
+    if (dayNight) {
+      const dark = state.uiTheme === 'dark';
+      dayNight.textContent = dark ? '☀' : '☾';
+      dayNight.title = dark ? 'Switch to day mode' : 'Switch to night mode';
+      dayNight.setAttribute('aria-pressed', dark ? 'true' : 'false');
+    }
     document.querySelectorAll('#accent-swatches [data-accent]').forEach((b) => {
       const on = b.dataset.accent.toLowerCase() === state.accent;
       b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
@@ -3913,6 +3968,10 @@
   $('#ui-theme-seg')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-ui-theme]'); if (!btn) return;
     state.uiTheme = btn.dataset.uiTheme === 'dark' ? 'dark' : 'light'; applyChartSettings();
+  });
+  $('#ui-theme-btn')?.addEventListener('click', () => {
+    state.uiTheme = state.uiTheme === 'dark' ? 'light' : 'dark';
+    applyChartSettings();
   });
   $('#accent-swatches')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-accent]'); if (!btn) return;
@@ -4103,24 +4162,33 @@
      per symbol. */
   const AI_FIELDS = new Set([
     'latest close', 'close', 'price', 'latest price', 'last', 'ltp',
+    'daily close', 'daily price', 'weekly close', 'weekly price',
     '1 day ago close', 'previous close', 'prev close', '1 day ago price',
     'latest change', 'change',
   ]);
   function aiTokenize(src) {
     const toks = [];
-    const s = String(src || '');
+    const s = String(src || '').replace(/\.\s*$/, '');   // Chartink clauses often end with ")."
     let i = 0;
     while (i < s.length) {
       const c = s[i];
       if (/\s/.test(c)) { i++; continue; }
       if ('(){}'.includes(c)) { toks.push({ t: c }); i++; continue; }
+      if (c === ',') { toks.push({ t: ',' }); i++; continue; }
       const two = s.slice(i, i + 2);
       if (['>=', '<=', '==', '!='].includes(two)) { toks.push({ t: 'op', v: two }); i += 2; continue; }
-      if ('><='.includes(c)) { toks.push({ t: 'op', v: c }); i++; continue; }
-      if (c === '%') { toks.push({ t: '%' }); i++; continue; }
+      // Numbers first so "-1" is a negative number, while "close - 1" is subtraction.
       const num = /^-?\d[\d,]*(?:\.\d+)?/.exec(s.slice(i));
       if (num) { toks.push({ t: 'num', v: parseFloat(num[0].replace(/,/g, '')) }); i += num[0].length; continue; }
-      const id = /^[A-Za-z_][A-Za-z0-9_.&-]*/.exec(s.slice(i));
+      if ('><=*/+-'.includes(c)) { toks.push({ t: 'op', v: c }); i++; continue; }
+      if (c === '%') { toks.push({ t: '%' }); i++; continue; }
+      if (c === "'") {
+        const j = s.indexOf("'", i + 1);
+        if (j < 0) return null;
+        toks.push({ t: 'id', v: s.slice(i, j + 1) });
+        i = j + 1; continue;
+      }
+      const id = /^[A-Za-z_^][A-Za-z0-9_.&^-]*/.exec(s.slice(i));
       if (id) { toks.push({ t: 'id', v: id[0].toLowerCase() }); i += id[0].length; continue; }
       return null;
     }
@@ -4173,14 +4241,31 @@
       if (/^-?\d+(?:\.\d+)?$/.test(bare)) return { num: parseFloat(bare) };
       return { field: bare };
     }
+    function parseMath() {
+      let node = parseValue();
+      while (node) {
+        const tk = peek();
+        if (!tk || tk.t !== 'op' || !'*/+-'.includes(tk.v)) break;
+        pos++;
+        const right = parseValue();
+        if (!right) return null;
+        node = { k: 'math', op: tk.v, a: node, b: right };
+      }
+      return node;
+    }
+    function sideFields(side, out) {
+      if (!side) return out;
+      if (side.k === 'math') { sideFields(side.a, out); sideFields(side.b, out); }
+      else if (side.field && !AI_FIELDS.has(side.field)) out.push(side.field);
+      return out;
+    }
     function parseCmp() {
-      const lhs = parseValue();
+      const lhs = parseMath();
       const op = eat('op');
-      if (!lhs || !op) return null;
-      const rhs = parseValue();
+      if (!lhs || !op || !['>', '<', '>=', '<=', '=', '==', '!='].includes(op.v)) return null;
+      const rhs = parseMath();
       if (!rhs) return null;
-      const bad = [lhs.field, rhs.field].filter((f) => f && !AI_FIELDS.has(f));
-      return { k: 'cmp', lhs, rhs, cmp: op.v, bad };
+      return { k: 'cmp', lhs, rhs, cmp: op.v, bad: sideFields(lhs, sideFields(rhs, [])) };
     }
     function parsePrimary() {
       if (eat('(')) { const e = parseExpr(); if (!eat(')')) return null; return e; }
@@ -4210,12 +4295,23 @@
     const p = watchlist.prices ? watchlist.prices.get(sym) : null;
     if (!p || p.price == null) return null;
     const ref = p.prevClose ?? p.prev;
-    if (field === 'latest close' || field === 'close' || field === 'price' || field === 'latest price' || field === 'last' || field === 'ltp') return p.price;
+    if (field === 'latest close' || field === 'close' || field === 'price' || field === 'latest price' || field === 'last' || field === 'ltp'
+      || field === 'daily close' || field === 'daily price' || field === 'weekly close' || field === 'weekly price') return p.price;
     if (field === '1 day ago close' || field === 'previous close' || field === 'prev close' || field === '1 day ago price') return ref == null ? null : ref;
     if (field === 'latest change' || field === 'change') return ref == null ? null : ((p.price - ref) / ref) * 100;
     return null;
   }
   function aiSideValue(sym, side) {
+    if (!side) return null;
+    if (side.k === 'math') {
+      const a = aiSideValue(sym, side.a), b = aiSideValue(sym, side.b);
+      if (a == null || b == null) return null;
+      if (side.op === '*') return a * b;
+      if (side.op === '/') return b ? a / b : null;
+      if (side.op === '+') return a + b;
+      if (side.op === '-') return a - b;
+      return null;
+    }
     return side.num != null ? side.num : aiFieldValue(sym, side.field);
   }
   function aiCompare(sym, c) {
@@ -4260,7 +4356,8 @@
     const conds = lines.map(parseAiCond);
     const unsupported = [...new Set(conds.flatMap((c) => c.unsupported))];
     if (unsupported.length) {
-      aiStatus('Not available in this app: ' + unsupported.join(', ') + '. Only live price, previous close and day change are kept per stock.');
+      const shown = unsupported.slice(0, 4).join(', ') + (unsupported.length > 4 ? ', …' : '');
+      aiStatus('Not available in this app: ' + shown + '. Only live price, previous close and day change are kept per stock.');
       return;
     }
     let syms = watchlist.symbols;

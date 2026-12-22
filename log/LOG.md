@@ -440,4 +440,17 @@ TradingView widget toggle, console-verified at each step.
 - **Verified live (Chrome, localhost:5173):** `( {cash} ( latest close > 1000 and 1 day ago close < latest close ) )` parsed and matched 4 of 10 stocks; `latest close > 2000 or latest close < 10` matched 4; `1 day ago close > latest close` matched the 5 falling stocks; `{RELIANCE} ( latest close > 100 )` scanned only RELIANCE; `latest volume > 100000` and `daily rsi ( 14 ) > 60` reported unsupported; `latest close >` was reported as unrecognized; the old `price > 1000` form still works; no console errors.
 - **Docs:** README and HOWITWORKS §13.2 updated.
 
+## Iter 58 - Drawing select popup, Chartink clause parsing, resizable stock info, icon rail, search popup, day/night toggle
+
+- **Click a drawing to edit it:** with the Select tool, a click on a drawing now fires `onDrawingSelect` (chart.js) and starts a body drag at the same time, so it can be moved immediately. The app opens the drawing settings popup beside it.
+- **Drawing popup:** movable (drag its title bar), with Points color, Line color, Weight (applied to lines/shapes in `_paintDrawings`, 1–5), Opacity, Duplicate, Lock and Delete. Every drawing paints circles at its anchors (first/last for brush paths) using `pointColor`.
+- **Draw palette movable too:** `#draw-palette` got a header (`#draw-palette-head`) and can be dragged like the editor through one shared `makeFloatingDraggable()` helper.
+- **Chartink clause parsing hardened:** the tokenizer now accepts `,`, `*`, `/`, `+`, `-`, `^`, quoted strings and a trailing `).`, and comparisons support arithmetic on either side (`latest close > 1 day ago close * 1.02`). Function clauses (`daily sma ( close,20 )`, `daily macd line ( 26,12,9 )`, `daily ^3723('length'='260','output'='val')^`, …) parse as field names, so the long pasted scan reports "Not available in this app: …" instead of "Unrecognized". `daily close` / `weekly close` alias to the live price.
+- **Stock information resizing fixed for real:** the resizer moved above the stock info box (it was at the very bottom of the sidebar and hidden below 820px), dragging up grows the box, ↑/↓ work when it is focused, double-click resets to 155px, and the detail height is honored in the mobile drawer. Verified 143 → 183 (drag) → 171 (key) → 155 (reset).
+- **Drawing rail restyled:** the left rail is now a TradingView-like icon strip (inline SVG line icons, 40×40 rounded buttons, group separators) instead of emoji glyphs, keeping the same tool ids.
+- **Search popup restyled:** result rows show a colored initials logo, symbol, company name, Stock/Index tag, exchange and exchange badge; filter pills are rounded (All/NSE/BSE/MCX/Indices); the popup is wider (720px).
+- **Day/night toggle:** a ☾/☀ button at the top right switches the interface theme instantly (same state as Appearance → Interface, persisted in `am-fast-chartsize-v1`). The accent picker still recolors UI chrome outside the chart.
+- **Verified live (Chrome, localhost:5173):** popup opens on click, drawing moved by drag, color/weight/duplicate/delete applied, editor and palette both dragged; the full pasted Chartink scan reports unsupported fields; arithmetic conditions evaluate; rail renders 8 tool buttons + 14 SVG icons; search rows show RELIANCE / Reliance Industries / Stock / NSE; theme toggles dark ↔ light and persists; no console errors.
+- **Docs:** README (drawings, appearance, AI screener) and HOWITWORKS (§11, §13.2) updated.
+
 <!-- NEXT -->

@@ -146,6 +146,8 @@ exchange-grade real time without authenticated Dhan credentials.
   theme, interface theme, and accent
 - Open via the **⚙** topbar button → **Appearance**; **Reset** returns to
   Midnight + Light + Blue
+- A **☾ / ☀** toggle at the top right of the topbar switches day/night mode
+  instantly (same setting as Appearance → Interface)
 
 ### Chart templates
 
@@ -234,10 +236,12 @@ exchange-grade real time without authenticated Dhan credentials.
 - Chartink-style conditions, one clause per line, e.g.
   `( {cash} ( latest close > 1000 and 1 day ago close < latest close ) )`
   or `latest change > 2`. Supports `latest close`, `1 day ago close`,
-  `latest change`, numbers, `>` `<` `>=` `<=` `=` `!=`, `and`/`or`,
+  `latest change`, `daily close`/`weekly close` aliases, numbers,
+  arithmetic (`* / + -`), `>` `<` `>=` `<=` `=` `!=`, `and`/`or`,
   parentheses and an optional `{cash}` / `{SYMBOL}` segment. A stock matches
   when it satisfies every line (real live quote data from the watchlist).
-  Indicator clauses (`rsi`, `sma`, `volume`, …) are reported as unsupported
+  Function clauses (`rsi`, `sma`, `volume`, …) are recognized and reported as
+  unsupported instead of failing as "Unrecognized"
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
 - Matches are listed with their live price and change; clicking one opens
@@ -328,10 +332,13 @@ Drawings support:
 - Brush click-drag placement
 - Anchor and body movement in Select mode
 - Alt-click deletion
+- Clicking a drawing in Select mode opens a movable settings popup and starts a
+  drag, so the drawing can be repositioned right away
 - Magnet snap to OHLC
 - Hide and lock controls
 - Undo and redo
-- Color, eyedropper, width, opacity, duplicate, lock, and delete editor
+- Popup editor: points (corner circle) color, line color, weight, opacity,
+  duplicate, lock, and delete
 - Per-symbol persistence across timeframes and panes
 - Drawing in the empty space after the last candle (or before the first): anchors
   use virtual future/past bar slots, so lines and zones placed in the right-side

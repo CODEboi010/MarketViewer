@@ -160,6 +160,7 @@ window.AM = window.AM || {};
       this.onContextMenu = opts.onContextMenu || null;
       this.lockCursor = false;      // keep crosshair pinned to a bar (TV: Lock vertical cursor line)
       this.onDrawingComplete = opts.onDrawingComplete || null;
+      this.onDrawingSelect = opts.onDrawingSelect || null;  // click on a drawing with the select tool
       this.manualScale = null;      // {mn,mx} raw prices when user drags/zooms the price axis
       this.volFrac = null;          // volume height fraction (drag volume zone)
       this.showVolume = true;
@@ -830,11 +831,14 @@ window.AM = window.AM || {};
       if (!this.hideDrawings) {
         ctx.save(); ctx.beginPath(); ctx.rect(0, priceTop, plotW, priceH); ctx.clip();
         const P = (a) => this._anchorPx(a, start, y);
-        const seg = (A, B, color = PAL.drawing, dash = null, w = 1.6) => {
+        const seg = (A, B, color = PAL.drawing, dash = null, w = LW) => {
           ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(dash || []);
           ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
         };
-         const handles = (pts) => { ctx.fillStyle = this._currentDrawColor || PAL.drawing; for (const q of pts) ctx.fillRect(q.x - 3, q.y - 3, 6, 6); };
+         const handles = (color, pts) => {
+           ctx.fillStyle = color || PAL.drawing;
+           for (const q of pts) { ctx.beginPath(); ctx.arc(q.x, q.y, 4, 0, Math.PI * 2); ctx.fill(); }
+         };
         const priceTag = (pt, val) => {
           ctx.font = 'bold 10px system-ui';
           const txt = fmtP(val); const w = ctx.measureText(txt).width + 10;
@@ -845,6 +849,7 @@ window.AM = window.AM || {};
           ctx.font = '11px system-ui';
         };
         const pills = [];
+        let LW = 1.6;
          const drawOne = (d, preview = false) => {
           // _getPoints() returns time/price anchors — convert to pixels before
           // stroking. (Using anchors directly gave every shape NaN coords and
@@ -855,6 +860,7 @@ window.AM = window.AM || {};
            ctx.globalAlpha = Math.max(0.2, Math.min(1, Number(d.opacity ?? 100) / 100));
            this._currentDrawColor = d.color || PAL.drawing;
            const DC = d.color || PAL.drawing;
+           LW = Math.max(1, Math.min(6, Number(d.width) || 1.6));
           switch (d.kind) {
             case 'hline':
               ctx.setLineDash([6, 4]); seg({ x: 0, y: A.y }, { x: plotW, y: A.y }, DC, [6, 4]); ctx.setLineDash([]);
@@ -864,27 +870,27 @@ window.AM = window.AM || {};
               seg({ x: A.x, y: priceTop }, { x: A.x, y: priceTop + priceH }, DC, [6, 4]);
               if (!preview) pills.push({ type: 'v', x: A.x, t: d.a.t });
               break;
-            case 'trend': seg(A, B); handles([A, B]); if (preview) { priceTag(A, d.a.p); priceTag(B, d.b.p); } break;
-            case 'ray': { const dx = B.x - A.x, dy = B.y - A.y; seg(A, { x: B.x + dx * 8, y: B.y + dy * 8 }); handles([A, B]); if (preview) { priceTag(A, d.a.p); priceTag(B, d.b.p); } break; }
-            case 'extended': { const dx = B.x - A.x, dy = B.y - A.y; seg({ x: A.x - dx * 8, y: A.y - dy * 8 }, { x: B.x + dx * 8, y: B.y + dy * 8 }); handles([A, B]); if (preview) { priceTag(A, d.a.p); priceTag(B, d.b.p); } break; }
+            case 'trend': seg(A, B); handles(d.pointColor || DC, [A, B]); if (preview) { priceTag(A, d.a.p); priceTag(B, d.b.p); } break;
+            case 'ray': { const dx = B.x - A.x, dy = B.y - A.y; seg(A, { x: B.x + dx * 8, y: B.y + dy * 8 }); handles(d.pointColor || DC, [A, B]); if (preview) { priceTag(A, d.a.p); priceTag(B, d.b.p); } break; }
+            case 'extended': { const dx = B.x - A.x, dy = B.y - A.y; seg({ x: A.x - dx * 8, y: A.y - dy * 8 }, { x: B.x + dx * 8, y: B.y + dy * 8 }); handles(d.pointColor || DC, [A, B]); if (preview) { priceTag(A, d.a.p); priceTag(B, d.b.p); } break; }
             case 'rect':
             case 'ellipse': {
               const x0 = Math.min(A.x, B.x), x1 = Math.max(A.x, B.x), y0 = Math.min(A.y, B.y), y1 = Math.max(A.y, B.y);
-              ctx.strokeStyle = DC; ctx.lineWidth = 1.6; ctx.fillStyle = 'rgba(79,195,247,0.07)';
+              ctx.strokeStyle = DC; ctx.lineWidth = LW; ctx.fillStyle = 'rgba(79,195,247,0.07)';
               if (d.kind === 'rect') { ctx.fillRect(x0, y0, x1 - x0, y1 - y0); ctx.strokeRect(x0, y0, x1 - x0, y1 - y0); }
               else { ctx.beginPath(); ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
-              ctx.lineWidth = 1; handles([A, B]); break;
+              ctx.lineWidth = 1; handles(d.pointColor || DC, [A, B]); break;
             }
             case 'triangle': {
               ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(C.x, C.y); ctx.closePath();
-              ctx.fillStyle = 'rgba(79,195,247,0.08)'; ctx.fill(); ctx.strokeStyle = DC; ctx.lineWidth = 1.6; ctx.stroke(); ctx.lineWidth = 1;
-              handles([A, B, C]); break;
+              ctx.fillStyle = 'rgba(79,195,247,0.08)'; ctx.fill(); ctx.strokeStyle = DC; ctx.lineWidth = LW; ctx.stroke(); ctx.lineWidth = 1;
+              handles(d.pointColor || DC, [A, B, C]); break;
             }
             case 'channel': {
               const D = { x: B.x + (C.x - A.x), y: B.y + (C.y - A.y) };
               ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.lineTo(D.x, D.y); ctx.lineTo(C.x, C.y); ctx.closePath();
-              ctx.fillStyle = 'rgba(79,195,247,0.07)'; ctx.fill(); ctx.strokeStyle = DC; ctx.lineWidth = 1.6; ctx.stroke(); ctx.lineWidth = 1;
-              handles([A, B, C]); break;
+              ctx.fillStyle = 'rgba(79,195,247,0.07)'; ctx.fill(); ctx.strokeStyle = DC; ctx.lineWidth = LW; ctx.stroke(); ctx.lineWidth = 1;
+              handles(d.pointColor || DC, [A, B, C]); break;
             }
             case 'pitchfork': {
               const M = { x: (B.x + C.x) / 2, y: (B.y + C.y) / 2 };
@@ -892,7 +898,7 @@ window.AM = window.AM || {};
               seg(A, { x: A.x + dx * 5, y: A.y + dy * 5 });
               seg(B, { x: B.x + dx * 4, y: B.y + dy * 4 });
               seg(C, { x: C.x + dx * 4, y: C.y + dy * 4 });
-              handles([A, B, C]); break;
+              handles(d.pointColor || DC, [A, B, C]); break;
             }
             case 'fib':
             case 'fibext': {
@@ -906,25 +912,25 @@ window.AM = window.AM || {};
                 ctx.fillText(`${(lv * 100).toFixed(1)}% ${fmtP(price)}`, Math.min(x1 + 6, plotW - 86), yy);
               }
               ctx.font = '11px system-ui';
-              handles([A, B]); break;
+              handles(d.pointColor || DC, [A, B]); break;
             }
             case 'pricerange': {
               const x0 = Math.min(A.x, B.x), x1 = Math.max(A.x, B.x), y0 = Math.min(A.y, B.y), y1 = Math.max(A.y, B.y);
               ctx.fillStyle = 'rgba(79,195,247,0.13)'; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
-              ctx.strokeStyle = DC; ctx.lineWidth = 2; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+              ctx.strokeStyle = DC; ctx.lineWidth = LW; ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
               const pct = d.a.p ? (d.b.p - d.a.p) / d.a.p * 100 : 0;
               ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
               ctx.fillText(`${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`, (x0 + x1) / 2, (y0 + y1) / 2);
-              ctx.textAlign = 'left'; handles([A, B]); break;
+              ctx.textAlign = 'left'; handles(d.pointColor || DC, [A, B]); break;
             }
             case 'daterange': {
               const x0 = Math.min(A.x, B.x), x1 = Math.max(A.x, B.x);
               ctx.fillStyle = 'rgba(245,197,66,0.12)'; ctx.fillRect(x0, priceTop, x1 - x0, priceH);
-              ctx.strokeStyle = DC; ctx.lineWidth = 2; ctx.strokeRect(x0, priceTop, x1 - x0, priceH);
+              ctx.strokeStyle = DC; ctx.lineWidth = LW; ctx.strokeRect(x0, priceTop, x1 - x0, priceH);
               const days = Math.round(Math.abs(d.b.t - d.a.t) / 86400);
               ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
               ctx.fillText(`${days}d`, (x0 + x1) / 2, priceTop + 12);
-              ctx.textAlign = 'left'; handles([A, B]); break;
+              ctx.textAlign = 'left'; handles(d.pointColor || DC, [A, B]); break;
             }
             case 'long':
             case 'short': {
@@ -943,10 +949,10 @@ window.AM = window.AM || {};
               ctx.fillStyle = '#ef5350'; ctx.fillText(`Stop ${fmtP(stop)}`, x0 + 6, yS + (yS > yE ? -4 : 12));
               ctx.fillStyle = '#e6e9ee'; ctx.fillText(`Entry ${fmtP(entry)}`, x0 + 6, yE - 4);
               ctx.font = '11px system-ui';
-              handles([A, B]); break;
+              handles(d.pointColor || DC, [A, B]); break;
             }
             case 'path': {
-              ctx.strokeStyle = DC; ctx.lineWidth = 1.8; ctx.beginPath();
+              ctx.strokeStyle = DC; ctx.lineWidth = LW; ctx.beginPath();
               pts.forEach((q, i) => i === 0 ? ctx.moveTo(q.x, q.y) : ctx.lineTo(q.x, q.y));
               ctx.stroke(); ctx.lineWidth = 1; break;
             }
@@ -970,6 +976,13 @@ window.AM = window.AM || {};
               ctx.fillStyle = DC; ctx.fill(); break;
             }
              default: seg(A, B || A); break;
+           }
+           if (!preview) {
+             const handled = new Set(['trend', 'ray', 'extended', 'rect', 'ellipse', 'triangle', 'channel', 'pitchfork', 'fib', 'fibext', 'pricerange', 'daterange', 'long', 'short']);
+             if (!handled.has(d.kind)) {
+               const pv = d.kind === 'path' && pts.length > 2 ? [pts[0], pts[pts.length - 1]] : pts;
+               handles(d.pointColor || DC, pv);
+             }
            }
            ctx.globalAlpha = 1;
            this._currentDrawColor = null;
@@ -1146,6 +1159,7 @@ window.AM = window.AM || {};
               const d = this.drawings[hit.di];
               this._dragDraw = { ...hit, origPoints: this._getPoints(d).map((q) => ({ ...q })), startAnchor: this._anchorFromXY(x, y) };
               this._capture(e.pointerId);
+              if (this.onDrawingSelect) { try { this.onDrawingSelect(d, hit); } catch { /* ignore */ } }
               return;
             }
           }

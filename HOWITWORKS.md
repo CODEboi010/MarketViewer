@@ -540,6 +540,13 @@ The active chart owns the editing interaction. After a change:
 4. The symbol's undo history is updated.
 5. LocalStorage is written.
 
+Clicking a drawing with the Select tool fires `onDrawingSelect` (chart.js) and
+also starts a body drag, so the drawing can be moved immediately. The app opens
+`#drawing-editor` next to the drawing: a movable popup (drag its title bar)
+with points color, line color, weight, opacity, duplicate, lock and delete.
+`_paintDrawings()` draws a circle at every anchor (the first/last point for a
+brush path) using `d.pointColor`, and applies `d.width` to lines and shapes.
+
 ### 11.1 Floating draw toolbar
 
 A draggable white pill (`#float-drawbar`) floats inside `#chart-wrap` with a
@@ -649,11 +656,15 @@ latest change > 2
 
 The accepted grammar is a practical subset: an optional `{segment}`
 (`{cash}`/`{nse}` = all stocks, `{SYMBOL}` narrows the scan; numeric Chartink
-IDs are noted as unmapped), optional parentheses, comparisons between a value
-and a number (`>`, `<`, `>=`, `<=`, `=`, `==`, `!=`), joined with `and`/`or`
-(and/or precedence, parentheses override). Values: `latest close`,
-`close`, `price`, `latest price`, `1 day ago close`, `previous close`,
-`latest change`, `change`.
+IDs are noted as unmapped), optional parentheses, comparisons between values
+(`>`, `<`, `>=`, `<=`, `=`, `==`, `!=`) with arithmetic (`*`, `/`, `+`, `-`) on
+either side, joined with `and`/`or` (and/or precedence, parentheses override).
+Values: `latest close`, `close`, `price`, `latest price`, `daily close`,
+`weekly close`, `1 day ago close`, `previous close`, `latest change`,
+`change`. Function clauses (`daily sma ( close,20 )`, `daily rsi ( 14 )`,
+`daily supertrend ( 10 , 3 )`, Chartink `^…^` formulas, …) parse as field
+names; if any field is not available the scan stops with a "Not available in
+this app" message listing them instead of pretending to run.
 
 `aiTokenize()` and `parseAiCond()` build the expression tree,
 `aiFieldValue()` reads the real quote from `watchlist.prices` (price,
