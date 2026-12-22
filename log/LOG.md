@@ -424,4 +424,12 @@ TradingView widget toggle, console-verified at each step.
 - **Verified live (Chrome, localhost:5173):** clicking AI Screener shows the centered window (full-screen under the 820px breakpoint), `price > 1000` still matches against live quotes, and × / Escape / backdrop all close it with no console errors.
 - **Docs:** README and HOWITWORKS §13.2 updated.
 
+## Iter 56 - AI Screener full-screen workspace, resizable stock information
+
+- **AI Screener is now a big screen:** clicking 🤖 AI Screener opens a full-viewport workspace that overlays the home page without navigating. Wide screens use two columns (conditions editor on the left, matches on the right); phones stack them. The header keeps × / Escape / backdrop close, the Chartink preset link, the conditions textarea, Scan now and Auto every 5 min.
+- **Richer results:** matches are listed as rows with the symbol, live price and day change (green/red), plus a status line ("Scanned N watchlist symbols against M conditions") and a "X of Y stocks" counter. Clicking a match loads that symbol on the chart and closes the workspace. Unrecognized condition lines are still reported in the status line.
+- **Stock information resizing fixed:** the resizer below the watchlist was `display: none` on screens under 820px (the common case), so the stock data box could not be resized. It is now shown in the mobile drawer too (16px touch target), the detail box keeps `--side-detail-h` there, the grip is drawn as a visible handle, and the separator is focusable with ↑/↓ keyboard resizing (12px steps, 90–360px). Drag and the Settings slider still persist `sideDetailH` in `am-fast-chartsize-v1`.
+- **Verified live (Chrome, localhost:5173):** at 800×600 the AI workspace covers the full viewport (800×600) and at 1280×800 it is full-screen with 420px / 860px columns; `price > 1000` rendered "7 of 10 stocks" (13 matches at 1280 with the full watchlist); clicking NIFTY loaded it on the chart and closed the screen. The detail resizer drag changed the box from 105px to 155px and the arrow key to 143px (persisted), with no console errors.
+- **Docs:** README (AI Screener, watchlist resizing) and HOWITWORKS (§13.2, §19.1) updated.
+
 <!-- NEXT -->

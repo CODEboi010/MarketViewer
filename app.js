@@ -2490,6 +2490,21 @@
       };
       handle.addEventListener('pointermove', move);
       handle.addEventListener('pointerup', up);
+      // Keyboard: focus the separator and use ↑/↓ (12 px steps, same limits).
+      handle.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        const name = handle.dataset.sideResize;
+        const cssName = `--side-${name}-h`;
+        const cur = parseFloat(getComputedStyle(layoutEl).getPropertyValue(cssName)) || sideSectionDefaults[name];
+        const max = name === 'detail' ? 360 : name === 'alerts' ? 320 : 340;
+        const height = Math.min(max, Math.max(90, cur + (e.key === 'ArrowDown' ? 12 : -12)));
+        layoutEl.style.setProperty(cssName, height + 'px');
+        savedSize[sideSectionKeys[name]] = height;
+        saveChartSize();
+        if (name === 'detail') syncDetailSizeControl(height);
+        for (const p of panes) { p.chart.resize(); p.chart.dirty = true; }
+      });
     });
   });
   /* stock-info height control (settings) mirrors the drag handle */
@@ -4099,24 +4114,51 @@
     if (cond.op === '>=') return v >= cond.val;
     return v <= cond.val;
   }
+  function aiStatus(msg) {
+    const st = $('#ai-scan-status');
+    if (st) st.textContent = msg;
+  }
+  function aiQuoteBits(sym) {
+    const p = watchlist.prices ? watchlist.prices.get(sym) : null;
+    const price = p && p.price != null ? AM.fmtPrice(p.price) : '—';
+    const ref = p ? (p.prevClose ?? p.prev) : null;
+    const chg = p && p.price != null && ref ? ((p.price - ref) / ref) * 100 : null;
+    return { price, chg };
+  }
   function renderAiResults() {
     const host = $('#ai-scan-results');
     if (!host) return;
     const ta = $('#ai-cond-input');
     const lines = (ta ? ta.value : '').split('\n').map((s) => s.trim()).filter(Boolean);
+    const count = $('#ai-scan-count');
+    host.textContent = '';
+    if (count) count.textContent = '';
     const bad = lines.filter((l) => !parseAiCond(l));
-    if (bad.length) { host.textContent = 'Unrecognized: ' + bad.join(' | '); return; }
-    if (!lines.length) { host.textContent = 'Add at least one condition.'; return; }
+    if (bad.length) { aiStatus('Unrecognized: ' + bad.join(' | ')); return; }
+    if (!lines.length) { aiStatus('Add at least one condition.'); return; }
     const conds = lines.map(parseAiCond);
     const syms = watchlist.symbols;
     // Each condition is a predicate over the live quote data; a stock matches
     // when it satisfies every condition (the SYMBOL in a condition is
     // informational — the comparison is evaluated for every stock).
     const sets = conds.map((c) => syms.filter((s) => aiCondHolds(c, s)));
-    if (!sets.some((s) => s.length)) { host.textContent = 'No stock matches all conditions.'; return; }
-    const result = sets.reduce((a, b) => a.filter((x) => b.includes(x)));
-    if (!result.length) { host.textContent = 'No stock matches all conditions.'; return; }
-    host.textContent = 'Match: ' + result.join(' · ');
+    const result = sets.reduce((a, b) => a.filter((x) => b.includes(x)), syms);
+    if (count) count.textContent = result.length + ' of ' + syms.length + ' stocks';
+    if (!result.length) { aiStatus('No stock matches all conditions.'); return; }
+    aiStatus('Scanned ' + syms.length + ' watchlist symbols against ' + conds.length + ' condition' + (conds.length > 1 ? 's' : '') + '.');
+    for (const sym of result) {
+      const { price, chg } = aiQuoteBits(sym);
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'ai-match'; row.dataset.sym = sym;
+      row.title = 'Open ' + sym + ' on the chart';
+      row.innerHTML = '<span class="ai-match-sym"></span><span class="ai-match-price"></span><span class="ai-match-chg"></span>';
+      row.querySelector('.ai-match-sym').textContent = sym;
+      row.querySelector('.ai-match-price').textContent = price;
+      const ch = row.querySelector('.ai-match-chg');
+      if (chg == null) ch.textContent = '';
+      else { ch.textContent = (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%'; ch.classList.add(chg >= 0 ? 'ai-up' : 'ai-down'); }
+      host.appendChild(row);
+    }
   }
   function runAiScan() { renderAiResults(); }
   /* AI Screener opens as its own window (modal), like Fundamentals/News. */
@@ -4134,6 +4176,11 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !aiModal?.hidden) closeAiScan(); });
   $('#ai-scan-now')?.addEventListener('click', () => { renderAiResults(); showToast('AI Screener scan run'); });
   $('#ai-cond-input')?.addEventListener('input', () => renderAiResults());
+  $('#ai-scan-results')?.addEventListener('click', (e) => {
+    const row = e.target.closest('.ai-match'); if (!row) return;
+    loadSymbol(row.dataset.sym, state.tf);
+    closeAiScan();
+  });
   let aiAutoTimer = null;
   const aiAutoCb = $('#ai-auto');
   if (aiAutoCb) aiAutoCb.addEventListener('change', () => {

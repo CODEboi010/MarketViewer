@@ -631,9 +631,11 @@ touches the lists.
 
 ### 13.2 AI Screener
 
-The **🤖 AI Screener** topbar button opens its own window (`#ai-scan-modal`,
-a centered `.modal` card like Fundamentals/News; full-screen on phones, closed
-by ×, Escape, or a backdrop click). The engine is the
+The **🤖 AI Screener** topbar button opens a full-screen workspace
+(`#ai-scan-modal`, `.modal-card.ai-scan-card` covering the viewport; closed by
+×, Escape, or a backdrop click) without navigating away from the app. It has
+two columns on wide screens (conditions on the left, matches on the right) and
+stacks on phones. The engine is the
 Chartink preset for now (link to
 `https://chartink.com/screener/copy-copy-stockman1`; a Chartink page cannot be
 scraped safely, so it is only linked). Conditions are text lines, one per line,
@@ -647,7 +649,9 @@ RELIANCE price > 900   (symbol prefix is accepted but ignored)
 
 `parseAiCond()` parses a line, `aiCondValue()` reads the real quote from
 `watchlist.prices` (price, or change vs previous close), and
-`renderAiResults()` intersects the per-condition matches. Lines that do not
+`renderAiResults()` intersects the per-condition matches, fills the status
+line and lists each match as a `.ai-match` row with its live price and change
+(clicking a row loads that symbol and closes the workspace). Lines that do not
 parse are reported as "Unrecognized". **Scan now** runs a scan; **Auto every 5
 min** repeats it every five minutes while the market is open in IST.
 
@@ -820,6 +824,12 @@ query with `matchMedia` (`isMobileLayout()`).
   inside `.pf-table-wrap`, and inputs are forced to 16 px to stop iOS zoom.
 - The chart keeps its pointer-event handling (pan, pinch, axis drags); the
   layout only changes around it.
+- The stock-information resizer stays available in the mobile drawer (16 px
+  tall, `touch-action: none`) and the detail box keeps its saved height
+  (`--side-detail-h`), so the stock data below the watchlist can be resized on
+  phones too; the same limit is exposed by the Settings slider.
+- The AI Screener workspace is always full-screen: two columns above 820 px,
+  one stacked column below.
 
 ## 20. Honest limitations
 

@@ -228,15 +228,17 @@ exchange-grade real time without authenticated Dhan credentials.
 
 ### AI Screener
 
-- Topbar **🤖 AI Screener** button opens its own window with the Chartink
-  Technical Analysis Scanner preset link
-  (https://chartink.com/screener/copy-copy-stockman1)
+- Topbar **🤖 AI Screener** button opens a full-screen AI Screener workspace
+  over the app (no page navigation) with the Chartink Technical Analysis
+  Scanner preset link (https://chartink.com/screener/copy-copy-stockman1)
 - Add text conditions (one per line): `price > N`, `price < N`,
   `price >= N`, `price <= N`, `change > N%`, `change < N%`, or with an
   ignored symbol prefix. A stock matches when it satisfies every condition
   (real live quote data from the watchlist)
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
+- Matches are listed with their live price and change; clicking one opens
+  that stock on the chart
 
 ### Indicators
 
@@ -341,6 +343,9 @@ Drawings support:
 - Rows without a live price sort to the bottom
 - The chosen sort mode is saved locally; the filter is session-only
 - Only rendered rows are painted and polled, so filtering also reduces quote work
+- The stock information box below the list is resizable: drag its grip, focus
+  the grip and press ↑/↓, or use the Settings slider. The height is saved
+  (`sideDetailH`) and works in the mobile drawer too
 
 - Multiple named watchlists
 - Create, rename, switch, and delete watchlists

@@ -502,7 +502,7 @@ plot(slow, "Slow EMA", color.red)
         <a id="wl-screener-link" class="screener-link" href="https://www.screener.in/" target="_blank" rel="noopener">Open in Screener.in ↗</a>
       </div>
     </div>
-    <div class="side-resizer" data-side-resize="detail" title="Resize stock information" role="separator" aria-label="Resize stock information"></div>
+    <div class="side-resizer" data-side-resize="detail" title="Resize stock information (drag or use arrow keys)" role="separator" aria-label="Resize stock information" aria-orientation="horizontal" tabindex="0"></div>
   </aside>
 </div>
 
@@ -582,9 +582,9 @@ plot(slow, "Slow EMA", color.red)
   </div>
 </div>
 
-<div id="ai-scan-modal" class="modal" hidden>
+<div id="ai-scan-modal" class="modal ai-scan-modal" hidden>
   <div class="modal-card ai-scan-card" role="dialog" aria-modal="true" aria-labelledby="ai-scan-title">
-    <div class="modal-head">
+    <div class="modal-head ai-scan-head">
       <div>
         <div id="ai-scan-title" class="modal-title">AI Screener</div>
         <div class="modal-sub">Chartink Technical Analysis Scanner preset · auto-scan every 5 min while the market is open</div>
@@ -592,12 +592,21 @@ plot(slow, "Slow EMA", color.red)
       <button id="ai-scan-close" class="modal-close" type="button" aria-label="Close AI Screener">×</button>
     </div>
     <div class="ai-scan-body">
-      <p class="hint">Add your own conditions (one per line); a stock matches when every condition holds. Supported: <code>price &gt; N</code>, <code>price &lt; N</code>, <code>change &gt; N%</code> (the symbol in a condition is ignored). Results use the real live quotes of the watchlist.</p>
-      <div class="row"><a id="ai-chartink-link" class="screener-link" href="https://chartink.com/screener/copy-copy-stockman1" target="_blank" rel="noopener">Open Chartink Technical Analysis Scanner ↗</a></div>
-      <div class="set-sub">Conditions</div>
-      <textarea id="ai-cond-input" rows="5" placeholder="price &gt; 1000&#10;change &gt; 2%"></textarea>
-      <div class="row"><button id="ai-scan-now" type="button">Scan now</button><label><input type="checkbox" id="ai-auto"> Auto every 5 min</label></div>
-      <div id="ai-scan-results" class="hint"></div>
+      <section class="ai-scan-side">
+        <p class="hint">Add your own conditions (one per line); a stock matches when every condition holds. Supported: <code>price &gt; N</code>, <code>price &lt; N</code>, <code>change &gt; N%</code> (the symbol in a condition is ignored). Results use the real live quotes of the watchlist.</p>
+        <div class="row"><a id="ai-chartink-link" class="screener-link" href="https://chartink.com/screener/copy-copy-stockman1" target="_blank" rel="noopener">Open Chartink Technical Analysis Scanner ↗</a></div>
+        <div class="set-sub">Conditions</div>
+        <textarea id="ai-cond-input" rows="10" placeholder="price &gt; 1000&#10;change &gt; 2%"></textarea>
+        <div class="ai-scan-actions">
+          <button id="ai-scan-now" type="button">Scan now</button>
+          <label><input type="checkbox" id="ai-auto"> Auto every 5 min</label>
+        </div>
+        <div id="ai-scan-status" class="hint"></div>
+      </section>
+      <section class="ai-scan-main">
+        <div class="ai-scan-main-head"><span class="set-sub">Matches</span><span id="ai-scan-count" class="ai-scan-count"></span></div>
+        <div id="ai-scan-results" class="ai-scan-results"></div>
+      </section>
     </div>
   </div>
 </div>
