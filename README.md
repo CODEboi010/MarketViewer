@@ -109,7 +109,9 @@ exchange-grade real time without authenticated Dhan credentials.
 - Candles, bars, hollow candles, HLC area, line, step line, area, baseline,
   columns, Heikin Ashi, Renko, line break, range, and live-number ticks
 - Timeframes: `1m`, `2m`, `3m`, `5m`, `15m`, `30m`, `1H`, `4H`, `1D`, `1W`,
-  and `1M`
+  and `1M`, picked from a compact TradingView-style dropdown (`5m ▾`) in the
+  top bar that opens an interval grid menu (keyboard navigable; closes on
+  Escape or outside click)
 - Regular, logarithmic, and percent price scales
 - Automatic or manual price scaling
 - Grid, last-price line, volume pane, legend, timezone, and theme settings

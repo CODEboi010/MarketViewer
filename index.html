@@ -25,8 +25,27 @@
     <div class="search-filters"><button class="on" data-market="ALL">All</button><button data-market="NSE">NSE</button><button data-market="BSE">BSE</button><button data-market="MCX">MCX</button><button data-market="INDEX">Indices</button></div>
     <div id="search-results" class="search-results"><div class="hint">Type a symbol or company name above.</div></div>
   </div>
-  <div class="tf-group" id="tf-group" role="tablist" aria-label="Timeframe">
-    <button data-tf="1m">1m</button><button data-tf="2m">2m</button><button data-tf="3m">3m</button><button data-tf="5m" class="on">5m</button><button data-tf="15m">15m</button><button data-tf="30m">30m</button><button data-tf="1H">1H</button><button data-tf="4H">4H</button><button data-tf="1D">1D</button><button data-tf="1W">1W</button><button data-tf="1M">1M</button>
+  <div class="tf-group tf-select" id="tf-group">
+    <button id="tf-btn" type="button" class="tf-btn" title="Timeframe" aria-haspopup="listbox" aria-expanded="false" aria-controls="tf-menu">
+      <span id="tf-label">5m</span><span class="tf-caret" aria-hidden="true">▾</span>
+    </button>
+    <div id="tf-menu" class="tf-menu" role="listbox" aria-label="Timeframe" hidden>
+      <div class="tf-menu-title">Timeframe</div>
+      <div class="tf-grid">
+        <button type="button" data-tf="1m" role="option" aria-selected="false">1m</button>
+        <button type="button" data-tf="2m" role="option" aria-selected="false">2m</button>
+        <button type="button" data-tf="3m" role="option" aria-selected="false">3m</button>
+        <button type="button" data-tf="5m" role="option" aria-selected="true" class="on">5m</button>
+        <button type="button" data-tf="15m" role="option" aria-selected="false">15m</button>
+        <button type="button" data-tf="30m" role="option" aria-selected="false">30m</button>
+        <button type="button" data-tf="1H" role="option" aria-selected="false">1H</button>
+        <button type="button" data-tf="4H" role="option" aria-selected="false">4H</button>
+        <button type="button" data-tf="1D" role="option" aria-selected="false">1D</button>
+        <button type="button" data-tf="1W" role="option" aria-selected="false">1W</button>
+        <button type="button" data-tf="1M" role="option" aria-selected="false">1M</button>
+      </div>
+      <div class="tf-menu-foot">Click the interval to apply it to the chart</div>
+    </div>
   </div>
   <div class="tb-strip" id="tb-strip">
   <button id="wl-drawer-btn" type="button" class="mobile-only" title="Open watchlist" aria-controls="side-panel" aria-expanded="false">☰ Watchlist</button>

@@ -131,6 +131,15 @@ MarketViewer's timeframe is mapped to provider interval and range:
 | `1W` | `1wk` | `2y` |
 | `1M` | `1mo` | `5y` |
 
+In the UI these intervals sit behind one compact top-bar dropdown button
+showing the active interval (for example `5m ▾`). Clicking it opens a
+TradingView-style interval grid (`#tf-menu`); `app.js` (`setTfMenu`) anchors
+the menu under the button with fixed positioning and clamps it inside the
+viewport so it also fits mobile screens where the selector wraps to its own
+row. Arrow keys move between options, Enter/click applies the interval to the
+active chart (and to every chart when **Timeframe** sync is on), and Escape or
+an outside click closes the menu.
+
 Dhan supports its own intraday and historical intervals. MarketViewer
 aggregates Dhan bars for timeframes such as `3m`, `30m`, `4H`, `1W`, and `1M`
 when necessary.

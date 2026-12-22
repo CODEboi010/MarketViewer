@@ -825,7 +825,13 @@
   }
   function syncTfUi() {
     const tf = activePane()?.tf || state.tf;
-    document.querySelectorAll('#tf-group button').forEach((x) => x.classList.toggle('on', x.dataset.tf === tf));
+    const label = document.getElementById('tf-label');
+    if (label) label.textContent = tf;
+    document.querySelectorAll('#tf-group [data-tf]').forEach((x) => {
+      const on = x.dataset.tf === tf;
+      x.classList.toggle('on', on);
+      x.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
   }
   function setActivePane(idx) {
     state.activeIdx = idx;
@@ -2203,10 +2209,53 @@
     const v = $('#symbol-input').value.trim(); if (!v) return;
     loadSymbol(v, state.tf);
   });
+  const tfBtn = $('#tf-btn'), tfMenu = $('#tf-menu');
+  function setTfMenu(open) {
+    if (!tfBtn || !tfMenu) return;
+    tfMenu.hidden = !open;
+    tfBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      // Anchor to the button but clamp inside the viewport (works on mobile
+      // where the selector wraps to its own row and near the screen edge).
+      const r = tfBtn.getBoundingClientRect();
+      const mw = Math.min(238, window.innerWidth - 16);
+      let left = Math.min(r.left, window.innerWidth - 8 - mw);
+      left = Math.max(8, left);
+      tfMenu.style.position = 'fixed';
+      tfMenu.style.left = left + 'px';
+      tfMenu.style.right = 'auto';
+      tfMenu.style.top = Math.round(r.bottom + 6) + 'px';
+      tfMenu.style.width = mw + 'px';
+      const cur = tfMenu.querySelector('[data-tf].on') || tfMenu.querySelector('[data-tf]');
+      cur?.focus({ preventScroll: true });
+    }
+  }
+  window.addEventListener('resize', () => { if (tfMenu && !tfMenu.hidden) setTfMenu(false); });
+  tfBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setTfMenu(tfMenu.hidden);
+  });
+  tfMenu?.addEventListener('keydown', (e) => {
+    const items = [...tfMenu.querySelectorAll('[data-tf]')];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1 + items.length) % items.length]?.focus(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+    else if (e.key === 'Home') { e.preventDefault(); items[0]?.focus(); }
+    else if (e.key === 'End') { e.preventDefault(); items[items.length - 1]?.focus(); }
+  });
+  document.addEventListener('click', (e) => {
+    if (!tfMenu || tfMenu.hidden) return;
+    if (e.target.closest && e.target.closest('#tf-group')) return;
+    setTfMenu(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && tfMenu && !tfMenu.hidden) { setTfMenu(false); tfBtn?.focus(); }
+  });
   $('#tf-group').addEventListener('click', (e) => {
     const b = e.target.closest('[data-tf]'); if (!b) return;
     const tf = b.dataset.tf;
     const p = activePane(); if (!p) return;
+    setTfMenu(false);
     p.tf = tf; state.tf = tf;
     syncTfUi();
     if (state.engine === 'tv') { loadSymbol(p.symbol, tf); return; }
