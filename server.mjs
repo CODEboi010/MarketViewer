@@ -173,7 +173,7 @@ async function yahooCandlesHost(host, ticker, interval, range) {
   if (!candles.length) throw new Error('yahoo: empty series');
   return { candles, price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime, currency: r.meta.currency || 'INR' };
 }
-async function realCandles(sym, tf, signal) {
+async function realCandles(sym, tf, signal, rangeOverride) {
   const TF = TF_YAHOO[tf];
   if (!TF) throw new Error('unsupported timeframe: ' + tf);
   let dhanErr = null;
@@ -183,7 +183,7 @@ async function realCandles(sym, tf, signal) {
       if (d.candles?.length) return { ...d, price: d.candles[d.candles.length - 1].c, prevClose: d.candles[0].o };
     } catch (e) { dhanErr = e; }
   }
-  const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, TF.range);
+  const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, rangeOverride || TF.range);
   const candles = aggregateCandles(y.candles, TF);
   return {
     candles, price: y.price ?? candles[candles.length - 1].c, prevClose: y.prevClose ?? candles[0].o,
@@ -911,8 +911,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/candles') {
       const sym = (url.searchParams.get('symbol') || 'RELIANCE').toUpperCase().replace(/\.(NS|BO)$/, '');
       const tf = url.searchParams.get('tf') || '5m';
+      const range = url.searchParams.get('range') || '';
       try {
-        const r = await realCandles(sym, tf);
+        const r = await realCandles(sym, tf, undefined, range || undefined);
         return json(res, 200, { symbol: sym, tf, source: r.source, price: r.price, prevClose: r.prevClose, asOf: r.asOf, candles: r.candles });
       } catch (e) {
         return json(res, 502, { error: `No live candles for ${sym} ${tf}: ${String(e.message || e)}` });

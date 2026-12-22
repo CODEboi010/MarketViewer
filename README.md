@@ -239,9 +239,14 @@ exchange-grade real time without authenticated Dhan credentials.
   `latest change`, `daily close`/`weekly close` aliases, numbers,
   arithmetic (`* / + -`), `>` `<` `>=` `<=` `=` `!=`, `and`/`or`,
   parentheses and an optional `{cash}` / `{SYMBOL}` segment. A stock matches
-  when it satisfies every line (real live quote data from the watchlist).
-  Function clauses (`rsi`, `sma`, `volume`, …) are recognized and reported as
-  unsupported instead of failing as "Unrecognized"
+  when it satisfies every line.
+- Indicator clauses run on real daily history: `daily open/high/low/volume`,
+  `weekly ...`, `N days/weeks ago ...`, `sma`, `ema`, `wma`, `rsi`,
+  `macd line`, `macd signal`, `supertrend`, `max`, `min` and `atr` (e.g.
+  `daily close > daily sma ( close,20 ) and daily rsi ( 14 ) > 55`). History is
+  fetched per symbol on demand (2y daily candles, cached for 15 minutes,
+  weekly bars built from it), with progress shown while scanning. Custom
+  Chartink formulas (`^...^`) are still reported as unsupported
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
 - Matches are listed with their live price and change; clicking one opens
@@ -541,7 +546,7 @@ editing source files.
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/provider` | Reports active Dhan, ISM, quote, and candle providers |
-| `GET /api/candles?symbol=RELIANCE&tf=5m` | Returns real candles and metadata |
+| `GET /api/candles?symbol=RELIANCE&tf=5m` | Returns real candles and metadata (`&range=2y` overrides the provider range) |
 | `GET /api/candles/dhan?symbol=RELIANCE&tf=5m` | Direct Dhan candle request |
 | `GET /api/quotes?symbols=RELIANCE,TCS` | Batch real quotes |
 | `GET /api/ism/search?q=reliance` | Company/symbol search |

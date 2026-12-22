@@ -656,26 +656,33 @@ latest change > 2
 
 The accepted grammar is a practical subset: an optional `{segment}`
 (`{cash}`/`{nse}` = all stocks, `{SYMBOL}` narrows the scan; numeric Chartink
-IDs are noted as unmapped), optional parentheses, comparisons between values
-(`>`, `<`, `>=`, `<=`, `=`, `==`, `!=`) with arithmetic (`*`, `/`, `+`, `-`) on
-either side, joined with `and`/`or` (and/or precedence, parentheses override).
-Values: `latest close`, `close`, `price`, `latest price`, `daily close`,
-`weekly close`, `1 day ago close`, `previous close`, `latest change`,
-`change`. Function clauses (`daily sma ( close,20 )`, `daily rsi ( 14 )`,
-`daily supertrend ( 10 , 3 )`, Chartink `^…^` formulas, …) parse as field
-names; if any field is not available the scan stops with a "Not available in
-this app" message listing them instead of pretending to run.
+IDs are noted as unmapped), optional parentheses, comparisons (`>`, `<`,
+`>=`, `<=`, `=`, `==`, `!=`) with arithmetic (`*`, `/`, `+`, `-`) on either
+side, joined with `and`/`or`. Values are `[latest|daily|weekly]
+[N days/weeks ago]` plus `close`, `open`, `high`, `low`, `volume`,
+`change`, or a function: `sma/ema/wma ( src, N )`, `rsi ( N )`,
+`macd line/signal ( F, S, Sig )`, `supertrend ( N, Mult )`,
+`max/min ( N, src )`, `atr ( N )`.
 
-`aiTokenize()` and `parseAiCond()` build the expression tree,
-`aiFieldValue()` reads the real quote from `watchlist.prices` (price,
-previous close, or change vs previous close), and `aiEval()` evaluates it per
-symbol. `renderAiResults()` filters the watchlist, fills the status line and
-lists each match as a `.ai-match` row with its live price and change (clicking
-a row loads that symbol and closes the workspace). Lines that do not parse are
-reported as "Unrecognized"; indicator clauses (`sma`, `ema`, `rsi`,
-`volume`, `open`, `high`, `low`, …) are recognized but reported as
-unsupported because the app only keeps a live price and previous close per
-stock. **Scan now** runs a scan; **Auto every 5
+`aiTokenize()` + `parseAiCond()` build the expression tree; `parseAiField()`
+turns each value into an atom. Quote-only atoms (`latest close`,
+`previous close`, `latest change`) evaluate instantly through
+`aiFieldValue()` against `watchlist.prices`. Anything else marks the scan as
+needing history: `runAiScan()` fetches daily candles for the scanned symbols
+from `/api/candles?…&tf=1D&range=2y` with 5 parallel workers, caches them for
+15 minutes (`aiHistCache`), builds weekly bars by grouping the daily bars
+(`aiWeeklyFromDaily`), and evaluates indicators locally on the daily/weekly
+series (`aiAtomAt` → `aiSmaFn`, `aiRsi`, `aiMacd`, `aiSupertrend`,
+`aiMaxMin`, `aiAtr`). The last daily/weekly close is patched with the live
+quote before evaluation. Progress is shown in the status line ("Fetching
+daily history… 12/822") and typing a new condition cancels the in-flight scan
+(`aiScanSeq`). Symbols with no history are skipped and reported.
+
+`renderAiResults()` / `runAiScan()` fill the status line and list each match
+as a `.ai-match` row with its live price and change (clicking a row loads that
+symbol and closes the workspace). Lines that do not parse are reported as
+"Unrecognized"; custom Chartink formulas (`^…^`) are reported as
+unsupported. **Scan now** runs a scan; **Auto every 5
 min** repeats it every five minutes while the market is open in IST.
 
 ## 14. Other persisted data

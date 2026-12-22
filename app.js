@@ -4153,19 +4153,61 @@
        [ {segment} ] [ ( ] expr [ ) ]
        expr := cmp ( ('and'|'or') cmp )*
        cmp  := value ( > | < | >= | <= | = | == | != ) value
-       value:= latest close | close | price | 1 day ago close | previous close
-             | latest change | change | <number> [ % ]
-     {cash}/{nse} mean every stock, {SYMBOL} narrows the scan to that symbol;
-     numeric Chartink security IDs are not mapped. Indicator clauses
-     (sma/ema/rsi/volume/open/high/low/...) are recognized but reported as
-     unsupported, because the app only keeps a live price and previous close
-     per symbol. */
-  const AI_FIELDS = new Set([
-    'latest close', 'close', 'price', 'latest price', 'last', 'ltp',
-    'daily close', 'daily price', 'weekly close', 'weekly price',
-    '1 day ago close', 'previous close', 'prev close', '1 day ago price',
-    'latest change', 'change',
-  ]);
+       value:= [latest|daily|weekly] [N day(s)|week(s) ago] field
+       field:= close | open | high | low | volume | change
+             | sma ( <value> , N ) | ema ( ... ) | wma ( ... ) | rsi ( N )
+             | macd line ( F , S , Sig ) | macd signal ( F , S , Sig )
+             | supertrend ( N , Mult ) | max ( N , <value> ) | min ( N , <value> )
+             | atr ( N ) | <number> [ % ]
+     Simple quote fields (latest close, previous close, day change) evaluate
+     instantly; anything that needs history fetches daily candles for the
+     scanned symbols (cached 15 min, 2y range) and computes the indicators
+     locally. {cash}/{nse} mean every stock, {SYMBOL} narrows the scan;
+     numeric Chartink security IDs are not mapped. Custom Chartink formulas
+     (^...^) remain unsupported. */
+
+  const AI_BASES = new Set(['close', 'open', 'high', 'low', 'volume', 'price', 'last', 'ltp', 'change']);
+  const AI_FUNCS = new Set(['sma', 'ema', 'wma', 'rsi', 'macd line', 'macd signal', 'supertrend', 'max', 'min', 'highest', 'lowest', 'atr']);
+  function splitAiArgs(s) {
+    const out = []; let depth = 0, cur = '';
+    for (const ch of String(s)) {
+      if (ch === '(') depth++;
+      else if (ch === ')') depth--;
+      if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; } else cur += ch;
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+  function parseAiField(text) {
+    let s = String(text || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    let tf = 'daily';
+    const mtf = /^(latest|daily|weekly|monthly)\s+/.exec(s);
+    if (mtf) { tf = mtf[1] === 'weekly' ? 'weekly' : mtf[1] === 'monthly' ? 'monthly' : 'daily'; s = s.slice(mtf[0].length); }
+    let n = 0, unit = 'day';
+    const moff = /^(\d+)\s+(day|days|week|weeks)\s+ago\s+/.exec(s);
+    if (moff) { n = Number(moff[1]); unit = /week/.test(moff[2]) ? 'week' : 'day'; s = s.slice(moff[0].length); }
+    if (s === 'prev close' || s === 'previous close') return { tf, n: n + 1, unit, base: 'close' };
+    const mfn = /^([a-z][a-z ]*?)\s*\(([\s\S]*)\)$/.exec(s);
+    if (mfn) {
+      const name = mfn[1].trim();
+      const atom = { tf, n, unit, fn: name, args: splitAiArgs(mfn[2]) };
+      if (!AI_FUNCS.has(name)) atom.bad = name;
+      return atom;
+    }
+    const base = s === 'last' ? 'close' : s === 'ltp' ? 'close' : s;
+    return { tf, n, unit, base, bad: AI_BASES.has(base) ? null : base };
+  }
+  function aiAtomBad(atom, out) {
+    if (!atom) return;
+    if (atom.bad) { out.push(atom.bad); return; }
+    if (atom.fn) for (const a of atom.args) { if (/^-?\d+(?:\.\d+)?$/.test(String(a).trim())) continue; aiAtomBad(parseAiField(a), out); }
+  }
+  function aiSideBad(side, out) {
+    if (!side) return out;
+    if (side.k === 'math') { aiSideBad(side.a, out); aiSideBad(side.b, out); }
+    else if (side.field) aiAtomBad(parseAiField(side.field), out);
+    return out;
+  }
   function aiTokenize(src) {
     const toks = [];
     const s = String(src || '').replace(/\.\s*$/, '');   // Chartink clauses often end with ")."
@@ -4253,19 +4295,13 @@
       }
       return node;
     }
-    function sideFields(side, out) {
-      if (!side) return out;
-      if (side.k === 'math') { sideFields(side.a, out); sideFields(side.b, out); }
-      else if (side.field && !AI_FIELDS.has(side.field)) out.push(side.field);
-      return out;
-    }
     function parseCmp() {
       const lhs = parseMath();
       const op = eat('op');
       if (!lhs || !op || !['>', '<', '>=', '<=', '=', '==', '!='].includes(op.v)) return null;
       const rhs = parseMath();
       if (!rhs) return null;
-      return { k: 'cmp', lhs, rhs, cmp: op.v, bad: sideFields(lhs, sideFields(rhs, [])) };
+      return { k: 'cmp', lhs, rhs, cmp: op.v, bad: aiSideBad(lhs, aiSideBad(rhs, [])) };
     }
     function parsePrimary() {
       if (eat('(')) { const e = parseExpr(); if (!eat(')')) return null; return e; }
@@ -4291,6 +4327,8 @@
     })(expr);
     return { expr, segment, unsupported: [...new Set(unsupported)] };
   }
+
+  /* ---- quote-only evaluation (instant, no history needed) ---- */
   function aiFieldValue(sym, field) {
     const p = watchlist.prices ? watchlist.prices.get(sym) : null;
     if (!p || p.price == null) return null;
@@ -4301,10 +4339,10 @@
     if (field === 'latest change' || field === 'change') return ref == null ? null : ((p.price - ref) / ref) * 100;
     return null;
   }
-  function aiSideValue(sym, side) {
+  function aiSideValue(sym, side, ctx) {
     if (!side) return null;
     if (side.k === 'math') {
-      const a = aiSideValue(sym, side.a), b = aiSideValue(sym, side.b);
+      const a = aiSideValue(sym, side.a, ctx), b = aiSideValue(sym, side.b, ctx);
       if (a == null || b == null) return null;
       if (side.op === '*') return a * b;
       if (side.op === '/') return b ? a / b : null;
@@ -4312,10 +4350,11 @@
       if (side.op === '-') return a - b;
       return null;
     }
-    return side.num != null ? side.num : aiFieldValue(sym, side.field);
+    if (side.num != null) return side.num;
+    return ctx ? aiCtxFieldValue(ctx, side.field) : aiFieldValue(sym, side.field);
   }
-  function aiCompare(sym, c) {
-    const a = aiSideValue(sym, c.lhs), b = aiSideValue(sym, c.rhs);
+  function aiCompare(sym, c, ctx) {
+    const a = aiSideValue(sym, c.lhs, ctx), b = aiSideValue(sym, c.rhs, ctx);
     if (a == null || b == null) return false;
     if (c.cmp === '>') return a > b;
     if (c.cmp === '<') return a < b;
@@ -4325,12 +4364,212 @@
     if (c.cmp === '!=') return a !== b;
     return false;
   }
-  function aiEval(sym, node) {
+  function aiEval(sym, node, ctx) {
     if (!node) return false;
-    if (node.k === 'and') return aiEval(sym, node.a) && aiEval(sym, node.b);
-    if (node.k === 'or') return aiEval(sym, node.a) || aiEval(sym, node.b);
-    return aiCompare(sym, node);
+    if (node.k === 'and') return aiEval(sym, node.a, ctx) && aiEval(sym, node.b, ctx);
+    if (node.k === 'or') return aiEval(sym, node.a, ctx) || aiEval(sym, node.b, ctx);
+    return aiCompare(sym, node, ctx);
   }
+
+  /* ---- historical candles for indicator clauses ---- */
+  const AI_HIST_TTL = 15 * 60 * 1000;
+  const aiHistCache = new Map();   // sym -> { at, daily, weekly }
+  function aiWeekKey(t) {
+    const dt = new Date(t * 1000);
+    const day = (dt.getUTCDay() + 6) % 7;
+    const mon = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate() - day));
+    return mon.toISOString().slice(0, 10);
+  }
+  function aiWeeklyFromDaily(daily) {
+    const out = []; let key = null, cur = null;
+    for (const b of daily) {
+      const k = aiWeekKey(b.t);
+      if (k !== key) {
+        if (cur) out.push(cur);
+        key = k; cur = { t: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v || 0 };
+      } else {
+        cur.h = Math.max(cur.h, b.h); cur.l = Math.min(cur.l, b.l); cur.c = b.c; cur.v += b.v || 0;
+      }
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  async function aiFetchHistory(sym) {
+    const hit = aiHistCache.get(sym);
+    if (hit && Date.now() - hit.at < AI_HIST_TTL) return hit;
+    const r = await fetch('/api/candles?symbol=' + encodeURIComponent(sym) + '&tf=1D&range=2y');
+    if (!r.ok) throw new Error('candles ' + r.status);
+    const j = await r.json();
+    const daily = Array.isArray(j.candles) ? j.candles : [];
+    if (!daily.length) throw new Error('empty history');
+    const entry = { at: Date.now(), daily, weekly: aiWeeklyFromDaily(daily) };
+    aiHistCache.set(sym, entry);
+    if (aiHistCache.size > 900) aiHistCache.delete(aiHistCache.keys().next().value);
+    return entry;
+  }
+  function aiCtx(sym, hist) {
+    const daily = hist.daily.slice();
+    const weekly = hist.weekly.slice();
+    daily.__tf = 'daily'; weekly.__tf = 'weekly';
+    const live = watchlist.prices ? watchlist.prices.get(sym) : null;
+    if (live && live.price != null) {
+      if (daily.length) daily[daily.length - 1] = { ...daily[daily.length - 1], c: live.price };
+      if (weekly.length) weekly[weekly.length - 1] = { ...weekly[weekly.length - 1], c: live.price };
+    }
+    return { sym, series: { daily, weekly } };
+  }
+  function aiShift(atom, tf) {
+    if (tf === 'weekly') return atom.unit === 'week' ? atom.n : Math.ceil(atom.n / 5);
+    return atom.unit === 'week' ? atom.n * 5 : atom.n;
+  }
+  function aiBaseVal(base, series, i) {
+    const b = series[i]; if (!b) return null;
+    if (base === 'close' || base === 'price' || base === 'last' || base === 'ltp') return b.c;
+    if (base === 'open') return b.o;
+    if (base === 'high') return b.h;
+    if (base === 'low') return b.l;
+    if (base === 'volume') return b.v;
+    if (base === 'change') { const p = series[i - 1]; return p && p.c ? (b.c - p.c) / p.c * 100 : null; }
+    return null;
+  }
+  function aiSrcFn(arg, series) {
+    if (arg == null) return null;
+    const txt = String(arg).trim();
+    if (/^-?\d+(?:\.\d+)?$/.test(txt)) { const k = parseFloat(txt); return () => k; }
+    const atom = parseAiField(txt);
+    return (i) => aiAtomAt(atom, series, i);
+  }
+  function aiEmaArr(sf, n, upTo) {
+    const out = new Array(upTo + 1).fill(null);
+    if (!(n > 0)) return out;
+    let sum = 0, cnt = 0, e = null;
+    const alpha = 2 / (n + 1);
+    for (let k = 0; k <= upTo; k++) {
+      const v = sf(k);
+      if (v == null) { out[k] = e; continue; }
+      if (e == null) { sum += v; cnt++; if (cnt === n) { e = sum / n; out[k] = e; } }
+      else { e = v * alpha + e * (1 - alpha); out[k] = e; }
+    }
+    return out;
+  }
+  function aiSmaFn(kind, sf, n, i) {
+    if (!sf || !(n > 0) || i - n + 1 < 0) return null;
+    if (kind === 'ema') return aiEmaArr(sf, n, i)[i];
+    if (kind === 'wma') {
+      let s = 0, w = 0;
+      for (let k = i - n + 1; k <= i; k++) { const v = sf(k); if (v == null) return null; const wt = k - (i - n); s += v * wt; w += wt; }
+      return w ? s / w : null;
+    }
+    let s = 0;
+    for (let k = i - n + 1; k <= i; k++) { const v = sf(k); if (v == null) return null; s += v; }
+    return s / n;
+  }
+  function aiRsi(sf, n, i) {
+    if (!(n > 0) || i < n) return null;
+    let gain = 0, loss = 0;
+    for (let k = 1; k <= n; k++) { const a = sf(k - 1), b = sf(k); if (a == null || b == null) return null; const d = b - a; if (d >= 0) gain += d; else loss -= d; }
+    let ag = gain / n, al = loss / n;
+    for (let k = n + 1; k <= i; k++) { const a = sf(k - 1), b = sf(k); if (a == null || b == null) return null; const d = b - a; ag = (ag * (n - 1) + Math.max(d, 0)) / n; al = (al * (n - 1) + Math.max(-d, 0)) / n; }
+    if (al === 0) return 100;
+    return 100 - 100 / (1 + ag / al);
+  }
+  function aiMaxMin(sf, n, i, isMax) {
+    if (!sf || !(n > 0) || i - n + 1 < 0) return null;
+    let v = isMax ? -Infinity : Infinity;
+    for (let k = i - n + 1; k <= i; k++) { const x = sf(k); if (x == null) return null; v = isMax ? Math.max(v, x) : Math.min(v, x); }
+    return v;
+  }
+  function aiAtr(series, n, i) {
+    if (!(n > 0) || i < n) return null;
+    let sum = 0;
+    for (let k = 1; k <= n; k++) { const b = series[k], p = series[k - 1]; if (!b || !p) return null; sum += Math.max(b.h - b.l, Math.abs(b.h - p.c), Math.abs(b.l - p.c)); }
+    let atr = sum / n;
+    for (let k = n + 1; k <= i; k++) { const b = series[k], p = series[k - 1]; if (!b || !p) return null; atr = (atr * (n - 1) + Math.max(b.h - b.l, Math.abs(b.h - p.c), Math.abs(b.l - p.c))) / n; }
+    return atr;
+  }
+  function aiMacd(sf, fast, slow, signal, i, which) {
+    const ef = aiEmaArr(sf, fast, i), es = aiEmaArr(sf, slow, i);
+    const line = ef.map((v, k) => (v == null || es[k] == null ? null : v - es[k]));
+    if (which === 'line') return line[i];
+    return aiEmaArr((k) => line[k], signal, i)[i];
+  }
+  function aiSupertrend(series, per, mult, i) {
+    if (!(per > 1) || !(mult > 0) || i < per) return null;
+    const key = per + ',' + mult;
+    series.__stCache = series.__stCache || new Map();
+    let arr = series.__stCache.get(key);
+    if (!arr) {
+      const n = series.length;
+      arr = new Array(n).fill(null);
+      let atr = null, fu = null, fl = null, dir = 1, trSum = 0;
+      for (let k = 1; k < n; k++) {
+        const b = series[k], p = series[k - 1];
+        const tr = Math.max(b.h - b.l, Math.abs(b.h - p.c), Math.abs(b.l - p.c));
+        if (k <= per) { trSum += tr; if (k < per) continue; atr = trSum / per; }
+        else atr = (atr * (per - 1) + tr) / per;
+        const mid = (b.h + b.l) / 2;
+        let up = mid + mult * atr, lo = mid - mult * atr;
+        if (fu != null) { up = (up < fu || p.c > fu) ? up : fu; lo = (lo > fl || p.c < fl) ? lo : fl; }
+        fu = up; fl = lo;
+        if (k === per) dir = b.c >= fl ? 1 : -1;
+        else dir = b.c > fu ? 1 : b.c < fl ? -1 : dir;
+        arr[k] = dir === 1 ? fl : fu;
+      }
+      series.__stCache.set(key, arr);
+    }
+    return arr[i] ?? null;
+  }
+  function aiAtomAt(atom, series, i) {
+    if (!atom || atom.bad || !series.length) return null;
+    const j = i - aiShift(atom, series.__tf || 'daily');
+    if (j < 0) return null;
+    if (!atom.fn) return aiBaseVal(atom.base, series, j);
+    const src = (k) => aiSrcFn(atom.args[k], series);
+    const name = atom.fn;
+    if (name === 'sma' || name === 'ema' || name === 'wma') return aiSmaFn(name, src(0), Math.round((src(1) || (() => NaN))(j)), j);
+    if (name === 'rsi') {
+      const n = Math.round((atom.args.length > 1 ? src(1) : src(0))(j));
+      const sf = atom.args.length > 1 ? src(0) : (k) => aiBaseVal('close', series, k);
+      return aiRsi(sf, n, j);
+    }
+    if (name === 'max' || name === 'min' || name === 'highest' || name === 'lowest') {
+      const n = Math.round((src(0) || (() => NaN))(j));
+      const sf = src(1) || ((k) => aiBaseVal('close', series, k));
+      return aiMaxMin(sf, n, j, name === 'max' || name === 'highest');
+    }
+    if (name === 'macd line' || name === 'macd signal') {
+      const a0 = Math.round((src(0) || (() => 12))(j)), a1 = Math.round((src(1) || (() => 26))(j)), a2 = Math.round((src(2) || (() => 9))(j));
+      return aiMacd((k) => aiBaseVal('close', series, k), Math.min(a0, a1), Math.max(a0, a1), a2, j, name === 'macd line' ? 'line' : 'signal');
+    }
+    if (name === 'supertrend') return aiSupertrend(series, Math.round((src(0) || (() => 10))(j)), (src(1) || (() => 3))(j), j);
+    if (name === 'atr') return aiAtr(series, Math.round((src(0) || (() => 14))(j)), j);
+    return null;
+  }
+  function aiCtxFieldValue(ctx, field) {
+    const atom = parseAiField(field);
+    if (!atom || atom.bad) return null;
+    const series = ctx.series[atom.tf === 'weekly' ? 'weekly' : 'daily'];
+    if (!series || !series.length) return null;
+    return aiAtomAt(atom, series, series.length - 1);
+  }
+  function aiAtomNeedsHist(atom) {
+    if (!atom || atom.bad) return false;
+    if (atom.fn) return true;
+    if (atom.tf !== 'daily') return true;
+    if (['open', 'high', 'low', 'volume'].includes(atom.base)) return true;
+    return aiShift(atom, 'daily') > 1;
+  }
+  function aiSideNeedsHist(side) {
+    if (!side) return false;
+    if (side.k === 'math') return aiSideNeedsHist(side.a) || aiSideNeedsHist(side.b);
+    return side.field ? aiAtomNeedsHist(parseAiField(side.field)) : false;
+  }
+  function aiNeedsHistory(conds) {
+    const walk = (nd) => (!nd ? false : nd.k === 'and' || nd.k === 'or' ? walk(nd.a) || walk(nd.b) : aiSideNeedsHist(nd.lhs) || aiSideNeedsHist(nd.rhs));
+    return conds.some((c) => walk(c.expr));
+  }
+
+  /* ---- AI Screener UI ---- */
   function aiStatus(msg) {
     const st = $('#ai-scan-status');
     if (st) st.textContent = msg;
@@ -4342,28 +4581,20 @@
     const chg = p && p.price != null && ref ? ((p.price - ref) / ref) * 100 : null;
     return { price, chg };
   }
-  function renderAiResults() {
-    const host = $('#ai-scan-results');
-    if (!host) return;
+  function aiParseInput() {
     const ta = $('#ai-cond-input');
     const lines = (ta ? ta.value : '').split('\n').map((s) => s.trim()).filter(Boolean);
-    const count = $('#ai-scan-count');
-    host.textContent = '';
-    if (count) count.textContent = '';
-    if (!lines.length) { aiStatus('Add at least one condition.'); return; }
+    if (!lines.length) return { lines, conds: [], bad: [], unsupported: [] };
     const bad = lines.filter((l) => !parseAiCond(l));
-    if (bad.length) { aiStatus('Unrecognized: ' + bad.join(' | ')); return; }
+    if (bad.length) return { lines, conds: [], bad, unsupported: [] };
     const conds = lines.map(parseAiCond);
-    const unsupported = [...new Set(conds.flatMap((c) => c.unsupported))];
-    if (unsupported.length) {
-      const shown = unsupported.slice(0, 4).join(', ') + (unsupported.length > 4 ? ', …' : '');
-      aiStatus('Not available in this app: ' + shown + '. Only live price, previous close and day change are kept per stock.');
-      return;
-    }
+    return { lines, conds, bad: [], unsupported: [...new Set(conds.flatMap((c) => c.unsupported))] };
+  }
+  function aiTargetSymbols(conds) {
     let syms = watchlist.symbols;
     let note = '';
     const segs = [...new Set(conds.map((c) => c.segment).filter(Boolean))];
-    if (segs.length > 1) { aiStatus('Use one {segment} per scan.'); return; }
+    if (segs.length > 1) return { syms: [], note: 'Use one {segment} per scan.' };
     const seg = segs[0];
     if (seg && seg !== 'cash' && seg !== 'nse') {
       if (/^\d+$/.test(seg)) note = ' Chartink ID {' + seg + '} is not mapped, so all stocks were scanned.';
@@ -4374,10 +4605,15 @@
         else note = ' {' + seg + '} is not in the watchlist, so all stocks were scanned.';
       }
     }
-    const result = syms.filter((s) => conds.every((c) => aiEval(s, c.expr)));
-    if (count) count.textContent = result.length + ' of ' + syms.length + ' stocks';
+    return { syms, note };
+  }
+  function aiPaint(result, total, note) {
+    const host = $('#ai-scan-results'); if (!host) return;
+    host.textContent = '';
+    const count = $('#ai-scan-count');
+    if (count) count.textContent = result.length + ' of ' + total + ' stocks';
     if (!result.length) { aiStatus('No stock matches all conditions.' + note); return; }
-    aiStatus('Scanned ' + syms.length + ' symbol' + (syms.length === 1 ? '' : 's') + ' against ' + conds.length + ' clause' + (conds.length > 1 ? 's' : '') + '.' + note);
+    aiStatus('Scanned ' + total + ' symbol' + (total === 1 ? '' : 's') + '.' + note);
     for (const sym of result) {
       const { price, chg } = aiQuoteBits(sym);
       const row = document.createElement('button');
@@ -4392,7 +4628,58 @@
       host.appendChild(row);
     }
   }
-  function runAiScan() { renderAiResults(); }
+  let aiScanSeq = 0;
+  function aiCapList(list) { return list.slice(0, 4).join(', ') + (list.length > 4 ? ', …' : ''); }
+  function renderAiResults() {
+    aiScanSeq++;   // cancels any in-flight history scan
+    const host = $('#ai-scan-results'); if (!host) return;
+    host.textContent = '';
+    const count = $('#ai-scan-count'); if (count) count.textContent = '';
+    const p = aiParseInput();
+    if (!p.lines.length) { aiStatus('Add at least one condition.'); return; }
+    if (p.bad.length) { aiStatus('Unrecognized: ' + p.bad.join(' | ')); return; }
+    if (p.unsupported.length) { aiStatus('Not available in this app: ' + aiCapList(p.unsupported) + '. Custom formulas need Chartink itself.'); return; }
+    if (aiNeedsHistory(p.conds)) { aiStatus('This scan uses historical data. Press Scan now (or enable Auto every 5 min) to run it.'); return; }
+    const { syms, note } = aiTargetSymbols(p.conds);
+    if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
+    aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note);
+  }
+  async function runAiScan() {
+    const p = aiParseInput();
+    if (!p.lines.length || p.bad.length || p.unsupported.length) { renderAiResults(); return; }
+    const { syms, note } = aiTargetSymbols(p.conds);
+    if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
+    if (!aiNeedsHistory(p.conds)) {
+      aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note);
+      return;
+    }
+    const seq = ++aiScanSeq;
+    const host = $('#ai-scan-results'); if (host) host.textContent = '';
+    const count = $('#ai-scan-count'); if (count) count.textContent = '';
+    aiStatus('Fetching daily history… 0/' + syms.length);
+    const hist = new Map();
+    let done = 0, idx = 0;
+    const worker = async () => {
+      while (idx < syms.length) {
+        const k = syms[idx++];
+        try { hist.set(k, await aiFetchHistory(k)); } catch { /* no history for this symbol */ }
+        done++;
+        if (seq === aiScanSeq && (done % 5 === 0 || done === syms.length)) aiStatus('Fetching daily history… ' + done + '/' + syms.length);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(5, syms.length) }, worker));
+    if (seq !== aiScanSeq) return;
+    if (!hist.size) { aiStatus('Could not load daily history for any symbol. Check the server and try again.'); return; }
+    const result = [];
+    for (const sym of syms) {
+      const h = hist.get(sym); if (!h) continue;
+      const ctx = aiCtx(sym, h);
+      if (p.conds.every((c) => aiEval(sym, c.expr, ctx))) result.push(sym);
+    }
+    const skipped = syms.length - hist.size;
+    aiPaint(result, syms.length, note + (skipped ? ' ' + skipped + ' symbol' + (skipped === 1 ? '' : 's') + ' had no history.' : ''));
+  }
+
   /* AI Screener opens as its own window (modal), like Fundamentals/News. */
   const aiModal = $('#ai-scan-modal');
   function openAiScan() {
@@ -4406,7 +4693,7 @@
   $('#ai-scan-close')?.addEventListener('click', closeAiScan);
   aiModal?.addEventListener('click', (e) => { if (e.target === aiModal) closeAiScan(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !aiModal?.hidden) closeAiScan(); });
-  $('#ai-scan-now')?.addEventListener('click', () => { renderAiResults(); showToast('AI Screener scan run'); });
+  $('#ai-scan-now')?.addEventListener('click', () => { runAiScan(); });
   $('#ai-cond-input')?.addEventListener('input', () => renderAiResults());
   $('#ai-scan-results')?.addEventListener('click', (e) => {
     const row = e.target.closest('.ai-match'); if (!row) return;

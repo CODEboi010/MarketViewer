@@ -453,4 +453,15 @@ TradingView widget toggle, console-verified at each step.
 - **Verified live (Chrome, localhost:5173):** popup opens on click, drawing moved by drag, color/weight/duplicate/delete applied, editor and palette both dragged; the full pasted Chartink scan reports unsupported fields; arithmetic conditions evaluate; rail renders 8 tool buttons + 14 SVG icons; search rows show RELIANCE / Reliance Industries / Stock / NSE; theme toggles dark ↔ light and persists; no console errors.
 - **Docs:** README (drawings, appearance, AI screener) and HOWITWORKS (§11, §13.2) updated.
 
+## Iter 59 - AI Screener runs indicator conditions on real daily history
+
+- **Goal:** make Chartink indicator clauses actually work instead of only being reported as unsupported.
+- **History pipeline:** `runAiScan()` detects when a clause needs more than the live quote (`aiNeedsHistory`), then fetches daily candles for the scanned symbols from `/api/candles?symbol=…&tf=1D&range=2y` with 5 parallel workers, showing progress ("Fetching daily history… 12/822") in the status line. Results are cached for 15 minutes (`aiHistCache`, capped at 900 symbols), typing a new condition cancels the in-flight scan (`aiScanSeq`), and symbols without history are skipped and counted.
+- **Indicators:** daily candles are used directly and weekly bars are built by grouping them (`aiWeeklyFromDaily`). `aiAtomAt` evaluates `sma`, `ema`, `wma`, `rsi` (Wilder), `macd line`/`macd signal`, `supertrend` (ATR-based, cached per series), `max`/`min`/`highest`/`lowest` and `atr`, for `daily`/`weekly` series and `N days/weeks ago` offsets, with open/high/low/volume. The last bar's close is patched with the live quote before evaluation.
+- **Quote fast path:** `latest close`, `previous close` and `latest change` still evaluate instantly while typing; history scans run on Scan now or the 5-minute auto timer.
+- **Server:** `/api/candles` accepts an optional `range` override (`realCandles(sym, tf, signal, rangeOverride)`), so the screener can request 2 years of daily bars while the chart keeps its defaults.
+- **Fixed while testing:** the first SuperTrend implementation never flipped direction (0 flips over 495 bars); it was replaced with the standard final-band algorithm (13 flips on RELIANCE, line above price in the current downtrend).
+- **Verified live (Chrome, localhost:5173):** `range=2y` returned 495 daily candles; `daily rsi ( 14 ) > 50` matched 4/10, `weekly close > weekly sma ( close,20 )` 6/10, `daily volume > 0 and daily close > 100` 8/10 (indices have no volume), `daily supertrend ( 10 , 3 )` split 5/5 above/below close, `daily max ( 260 , daily high ) > daily close` 10/10, `daily close > daily sma ( close,20 )` 0/10 (all ten were below their 20-day average, checked independently), and custom `^…^` formulas still report unsupported; no console errors.
+- **Docs:** README (AI Screener, candles API) and HOWITWORKS §13.2 updated.
+
 <!-- NEXT -->
