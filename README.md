@@ -108,10 +108,14 @@ exchange-grade real time without authenticated Dhan credentials.
 
 - Candles, bars, hollow candles, HLC area, line, step line, area, baseline,
   columns, Heikin Ashi, Renko, line break, range, and live-number ticks
-- Timeframes: `1m`, `2m`, `3m`, `5m`, `15m`, `30m`, `1H`, `4H`, `1D`, `1W`,
-  and `1M`, picked from a compact TradingView-style dropdown (`5m ▾`) in the
-  top bar that opens an interval grid menu (keyboard navigable; closes on
-  Escape or outside click)
+- Timeframes: `1m`, `2m`, `3m`, `5m`, `10m`, `15m`, `30m`, `45m`, `1H`,
+  `2H`, `3H`, `4H`, `1D`, `1W`, `1M`, `3M`, `6M`, and `12M` (seconds
+  `1s`–`45s` are listed but disabled — they need a live tick feed), picked
+  from a compact TradingView-style dropdown (`5m ▾`) in the top bar that
+  opens a grouped interval menu (keyboard navigable; closes on Escape or
+  outside click). Every non-second interval is built from real provider
+  candles (aggregation server-side and in the direct-Yahoo fallback), so no
+  synthetic sub-minute data is ever used.
 - Regular, logarithmic, and percent price scales
 - Automatic or manual price scaling
 - Grid, last-price line, volume pane, legend, timezone, and theme settings
@@ -192,20 +196,46 @@ exchange-grade real time without authenticated Dhan credentials.
 
 ### Layouts
 
-- 1 through 12 chart panes
+- 1 through 16 chart panes
 - Each pane has its own symbol, timeframe, candles, indicators, and drawings
 - Click a pane to make it active
 - The active pane receives symbol changes, alerts, replay, and drawing
   actions
+- **Layouts ▾ panel:** arrangement grid for counts 1, 2, 3, 4, 5, 6, 7, 8,
+  9, 10, 12, 14, 16 with per-count arrangement thumbnails; clicking one
+  re-tiles the panes (inline grid spans). Bottom "Sync in layout" pill rows
+  (Symbol, Interval, Crosshair, Time, Date range) with info icons, matching
+  the reference. Saved named layouts store the arrangement (`layoutId`).
 - **Sync in layout** (🔗 Sync): choose what is linked across charts — Symbol,
-  Timeframe, Indicators, Drawings, Crosshair, or Date range (All/None). This lets
-  you keep the same stock on multiple charts with different timeframes (turn
-  Timeframe sync off) while still syncing symbol/crosshair/drawings as needed.
+  Timeframe, Indicators, Drawings, Crosshair, Time, or Date range (All/None).
+  Time aligns the right-edge bar time; Date range also matches zoom.
 - Pane gaps, column widths, row heights, sidebar width, axis width, and sidebar
   section heights are resizable and persisted
+- Dragging the boundary strip between two adjacent charts redistributes the
+  space between them (simple 1×1 layouts only)
 - Named layouts save and restore per-pane symbols/timeframes/indicators plus
   the sync state, chart type, chart settings, and theme (chart theme, interface
   theme, accent)
+
+### Floating draw toolbar
+
+- A draggable white pill inside the chart with a drag handle (dots) and tool
+  buttons (default: Horizontal Line, Trend Line, Brush, Rectangle)
+- ⚙ opens a tool editor: tick the tools that should appear in the bar
+  (minimum 1); position and tool choices persist in
+  `am-fast-drawbar-v1`
+- `window.MARKETVIEWER.setDrawBarTools([...])` / `drawBar()` for tests
+
+### AI Screener
+
+- Topbar **🤖 AI Screener** button opens a panel with the Chartink Technical
+  Analysis Scanner preset link (https://chartink.com/screener/copy-copy-stockman1)
+- Add text conditions (one per line): `price > N`, `price < N`,
+  `price >= N`, `price <= N`, `change > N%`, `change < N%`, or with an
+  ignored symbol prefix. A stock matches when it satisfies every condition
+  (real live quote data from the watchlist)
+- "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
+  while the market is open (IST)
 
 ### Indicators
 

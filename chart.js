@@ -404,6 +404,33 @@ window.AM = window.AM || {};
       if (!this.onViewChange) return;
       try { this.onViewChange(this); } catch { /* ignore */ }
     }
+    /* Offset that keeps the bar slot under pixel x fixed while changing the
+       bar spacing. Unlike a bare `n - endAt`, this accounts for the right-side
+       breathing-room margin in visible() — without it every wheel tick shifted
+       the whole chart by `margin` bars (zooming in jumped into future
+       whitespace, zooming out jumped back in time). */
+    _anchorOffset(anchorF, x, newSpacing, seqLen) {
+      const n = seqLen ?? this.bars().length;
+      const plotW = this.plotW();
+      const count = Math.max(5, Math.floor(plotW / newSpacing));
+      const margin = Math.min(Math.floor(count * 0.08), Math.max(2, Math.floor(n * 0.08)));
+      const startF = anchorF - (x - newSpacing / 2) / newSpacing;
+      const end = startF + count;
+      return this._clampOffset(n + margin - end);
+    }
+    /* Match another chart's right-edge time while keeping this chart's own
+       bar spacing (Sync in layout → Time). */
+    applyRightEdgeTime(r) {
+      const n = this.bars().length; const plotW = this.plotW();
+      if (!n || plotW <= 0 || !r || !Number.isFinite(r.t1)) return false;
+      const f1 = this._floatIdxForTime(r.t1);
+      if (!Number.isFinite(f1)) return false;
+      const count = Math.max(5, Math.floor(plotW / this.spacing));
+      const margin = Math.min(Math.floor(count * 0.08), Math.max(2, Math.floor(n * 0.08)));
+      this.offset = this._clampOffset(n + margin - f1 - 0.5);
+      this.dirty = true;
+      return true;
+    }
     _anchorPx(a, start, yFn) {
       const f = this._floatIdxForTime(a.t);
       return { x: this._xOfFloat(f, start), y: yFn(a.p) };
@@ -447,7 +474,7 @@ window.AM = window.AM || {};
       // Keep a small right-side breathing room, but do not reserve dozens of
       // empty bars when a weekly/monthly series has only a few dozen candles.
       const margin = Math.min(Math.floor(count * 0.08), Math.max(2, Math.floor(n * 0.08)));
-      const end = n - Math.floor(this.offset) + margin;
+      const end = n - this.offset + margin;
       // start may be negative (or past the end) after endless panning: bars keep
       // their true x position and the empty space stays empty.
       return { start: end - count, end, count };
@@ -493,7 +520,7 @@ window.AM = window.AM || {};
       const n = bars.length;
       if (!n || this.W < 60) return 0;
       const { start, end } = this.visible();
-      const from = Math.max(0, start);   // start can be negative after endless pan
+      const from = Math.max(0, Math.floor(start));   // start can be negative/fractional after endless pan
       const effEnd = Math.min(end, n);
       const { priceH, priceTop, subs } = this.panes();
       const plotW = this.plotW();
@@ -1084,8 +1111,7 @@ window.AM = window.AM || {};
           if (mode === 'zoom' && inPricePane(y)) {
             const anchorF = this._idxFloatAtX(x);
             this.spacing = Math.min(40, Math.max(2.5, this.spacing * (e.altKey ? 1 / 1.35 : 1.35)));
-            const endAt = anchorF + (this.plotW() - x) / this.spacing;
-            this.offset = this._clampOffset(this.candles.length - endAt);
+            this.offset = this._anchorOffset(anchorF, x, this.spacing, this.candles.length);
             this.dirty = true; this._notifyView(); return;
           }
           if (ONE_POINT.has(mode) && inPricePane(y)) {
@@ -1150,8 +1176,7 @@ window.AM = window.AM || {};
           }
           const anchorF = this._idxFloatAtX(midX);
           this.spacing = Math.min(40, Math.max(2.5, this.spacing * (dist / this._pinch.dist)));
-          const endAt = anchorF + (this.plotW() - midX) / this.spacing;
-          this.offset = this._clampOffset(seqLen - endAt);
+          this.offset = this._anchorOffset(anchorF, midX, this.spacing, seqLen);
           this._pinch.dist = dist; this._pinch.lastMidX = midClientX;
           this.dirty = true;
           this._notifyView();
@@ -1162,8 +1187,7 @@ window.AM = window.AM || {};
             this.manualScale = { mn: ad.anchorP - (ad.anchorP - ad.startMn) * f, mx: ad.anchorP + (ad.startMx - ad.anchorP) * f };
           } else if (ad.type === 'time') {
             this.spacing = Math.min(40, Math.max(2.5, ad.startSpacing * Math.exp(-(e.clientX - ad.startX) * 0.004)));
-            const endAt = ad.anchorF + (this.plotW() - ad.x0) / this.spacing;
-            this.offset = this._clampOffset(ad.seqLen - endAt);
+            this.offset = this._anchorOffset(ad.anchorF, ad.x0, this.spacing, ad.seqLen);
             this._notifyView();
           } else if (ad.type === 'vol') {
             this.volFrac = Math.min(0.45, Math.max(0.04, ad.startFrac + (ad.startY - e.clientY) / Math.max(1, this.H)));
@@ -1313,10 +1337,10 @@ window.AM = window.AM || {};
           this.dirty = true; this._notifyView(); return;
         }
         // wheel over time axis / chart: zoom time anchored at cursor
+        const seqLen = (this.type === 'ticks' && Array.isArray(this.series.ticks)) ? this.series.ticks.length : this.candles.length;
         const anchor = this._idxFloatAtX(mx);
         this.spacing = Math.min(40, Math.max(2.5, this.spacing * Math.exp(-e.deltaY * 0.0012)));
-        const endAt = anchor + (plotW - mx) / this.spacing;
-        this.offset = this._clampOffset(this.candles.length - endAt);
+        this.offset = this._anchorOffset(anchor, mx, this.spacing, seqLen);
         this.dirty = true;
         this._notifyView();
       }, { passive: false });

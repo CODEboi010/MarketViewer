@@ -31,34 +31,81 @@
     </button>
     <div id="tf-menu" class="tf-menu" role="listbox" aria-label="Timeframe" hidden>
       <div class="tf-menu-title">Timeframe</div>
-      <div class="tf-grid">
-        <button type="button" data-tf="1m" role="option" aria-selected="false">1m</button>
-        <button type="button" data-tf="2m" role="option" aria-selected="false">2m</button>
-        <button type="button" data-tf="3m" role="option" aria-selected="false">3m</button>
-        <button type="button" data-tf="5m" role="option" aria-selected="true" class="on">5m</button>
-        <button type="button" data-tf="15m" role="option" aria-selected="false">15m</button>
-        <button type="button" data-tf="30m" role="option" aria-selected="false">30m</button>
-        <button type="button" data-tf="1H" role="option" aria-selected="false">1H</button>
-        <button type="button" data-tf="4H" role="option" aria-selected="false">4H</button>
-        <button type="button" data-tf="1D" role="option" aria-selected="false">1D</button>
-        <button type="button" data-tf="1W" role="option" aria-selected="false">1W</button>
-        <button type="button" data-tf="1M" role="option" aria-selected="false">1M</button>
+      <div class="tf-section" data-tf-group="seconds">
+        <div class="tf-group-label">Seconds <span class="tf-unavail-note" title="Yahoo, NSE and the other configured providers only serve 1-minute and slower candles. 1-second to 45-second bars need a real-time tick feed, so they are not built from coarser bars.">live ticks needed</span></div>
+        <div class="tf-grid tf-grid-unavail">
+          <button type="button" data-tf="1s" role="option" aria-selected="false" disabled aria-disabled="true" title="1s bars need a real-time tick feed — unavailable with the current delayed data source (1m is the fastest real history)">1s</button>
+          <button type="button" data-tf="5s" role="option" aria-selected="false" disabled aria-disabled="true" title="5s bars need a real-time tick feed — unavailable with the current delayed data source (1m is the fastest real history)">5s</button>
+          <button type="button" data-tf="10s" role="option" aria-selected="false" disabled aria-disabled="true" title="10s bars need a real-time tick feed — unavailable with the current delayed data source (1m is the fastest real history)">10s</button>
+          <button type="button" data-tf="15s" role="option" aria-selected="false" disabled aria-disabled="true" title="15s bars need a real-time tick feed — unavailable with the current delayed data source (1m is the fastest real history)">15s</button>
+          <button type="button" data-tf="30s" role="option" aria-selected="false" disabled aria-disabled="true" title="30s bars need a real-time tick feed — unavailable with the current delayed data source (1m is the fastest real history)">30s</button>
+          <button type="button" data-tf="45s" role="option" aria-selected="false" disabled aria-disabled="true" title="45s bars need a real-time tick feed — unavailable with the current delayed data source (1m is the fastest real history)">45s</button>
+        </div>
       </div>
-      <div class="tf-menu-foot">Click the interval to apply it to the chart</div>
+      <div class="tf-section">
+        <div class="tf-group-label">Minutes</div>
+        <div class="tf-grid">
+          <button type="button" data-tf="1m" role="option" aria-selected="false">1m</button>
+          <button type="button" data-tf="2m" role="option" aria-selected="false">2m</button>
+          <button type="button" data-tf="3m" role="option" aria-selected="false">3m</button>
+          <button type="button" data-tf="5m" role="option" aria-selected="true" class="on">5m</button>
+          <button type="button" data-tf="10m" role="option" aria-selected="false">10m</button>
+          <button type="button" data-tf="15m" role="option" aria-selected="false">15m</button>
+          <button type="button" data-tf="30m" role="option" aria-selected="false">30m</button>
+          <button type="button" data-tf="45m" role="option" aria-selected="false">45m</button>
+        </div>
+      </div>
+      <div class="tf-section">
+        <div class="tf-group-label">Hours</div>
+        <div class="tf-grid">
+          <button type="button" data-tf="1H" role="option" aria-selected="false">1H</button>
+          <button type="button" data-tf="2H" role="option" aria-selected="false">2H</button>
+          <button type="button" data-tf="3H" role="option" aria-selected="false">3H</button>
+          <button type="button" data-tf="4H" role="option" aria-selected="false">4H</button>
+        </div>
+      </div>
+      <div class="tf-section tf-section-inline">
+        <div class="tf-group-label">Days</div>
+        <div class="tf-grid">
+          <button type="button" data-tf="1D" role="option" aria-selected="false">1D</button>
+        </div>
+      </div>
+      <div class="tf-section tf-section-inline">
+        <div class="tf-group-label">Weeks</div>
+        <div class="tf-grid">
+          <button type="button" data-tf="1W" role="option" aria-selected="false">1W</button>
+        </div>
+      </div>
+      <div class="tf-section">
+        <div class="tf-group-label">Months</div>
+        <div class="tf-grid">
+          <button type="button" data-tf="1M" role="option" aria-selected="false">1M</button>
+          <button type="button" data-tf="3M" role="option" aria-selected="false">3M</button>
+          <button type="button" data-tf="6M" role="option" aria-selected="false">6M</button>
+          <button type="button" data-tf="12M" role="option" aria-selected="false">12M</button>
+        </div>
+      </div>
+      <div class="tf-menu-foot">Click the interval to apply it to the chart. Seconds (1s–45s) need a live tick feed — not available on delayed data.</div>
     </div>
   </div>
   <div class="tb-strip" id="tb-strip">
   <button id="wl-drawer-btn" type="button" class="mobile-only" title="Open watchlist" aria-controls="side-panel" aria-expanded="false">☰ Watchlist</button>
   <div class="tb-group">
     <button id="ind-toggle" type="button" title="Indicators">◫ Indicators ▾</button>
-    <button id="news-top" type="button" title="Market news for the active symbol">📰 News</button>
-    <button id="portfolio-top" type="button" title="Open paper-trading portfolio">💼 Portfolio</button>
-    <button id="calendar-top" type="button" title="Open economic calendar">📅 Calendar</button>
-    <button id="alert-top" type="button" title="Open the alerts manager">🔔 Alerts</button>
-    <button id="replay-toggle" type="button" title="Bar replay">↺ Replay</button>
-    <button id="pine-toggle" type="button" title="Open the Pine Script editor (runs real Pine via PineTS)">⌨ Pine Editor</button>
+    <button id="ai-scan-btn" type="button" title="AI Screener — add conditions and scan all stocks">🤖 AI Screener</button>
     <button id="undo-btn" type="button" title="Undo drawing (Ctrl+Z)">↩</button>
     <button id="redo-btn" type="button" title="Redo drawing (Ctrl+Y)">↪</button>
+  </div>
+  <div id="extra-wrap" class="extra-wrap">
+    <button id="extra-btn" type="button" title="More topbar options" aria-expanded="false" aria-haspopup="menu">Extra ▾</button>
+    <div id="extra-menu" class="topbar-menu" role="menu" hidden>
+      <button id="news-top" type="button" title="Market news for the active symbol">📰 News</button>
+      <button id="portfolio-top" type="button" title="Open paper-trading portfolio">💼 Portfolio</button>
+      <button id="calendar-top" type="button" title="Open economic calendar">📅 Calendar</button>
+      <button id="alert-top" type="button" title="Open the alerts manager">🔔 Alerts</button>
+      <button id="replay-toggle" type="button" title="Bar replay">↺ Replay</button>
+      <button id="pine-toggle" type="button" title="Open the Pine Script editor (runs real Pine via PineTS)">⌨ Pine Editor</button>
+    </div>
   </div>
   <div id="ind-panel" class="ind-panel" hidden>
     <div class="set-title">Indicators</div>
@@ -81,24 +128,53 @@
     <button id="remove-indicators" type="button">Remove all indicators</button>
     <p class="hint">Applies to the active chart when indicator sync is off, or every chart when it is on. Plus any Pine scripts from the Pine Editor.</p>
   </div>
-  <div class="layout-picker" id="layout-group" aria-label="Number of charts">
-    <label>Charts <select id="layout-count" aria-label="Number of charts"><option selected>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></label>
-    <label>Gap <input id="layout-gap" type="range" min="0" max="24" value="4" aria-label="Space between charts"></label>
-  </div>
   <button id="sync-btn" type="button" title="Sync in layout — link symbols, timeframes, indicators, drawings and more across charts" aria-controls="sync-panel" aria-expanded="false">🔗 Sync <span id="sync-count" class="sync-count" hidden>0</span></button>
   <div id="sync-panel" class="ind-panel sync-panel" hidden role="dialog" aria-label="Sync in layout">
     <div class="sync-head"><div class="set-title">Sync in layout</div><span id="sync-summary" class="hint"></span></div>
     <p class="hint sync-lead">Link the charts in this layout. Turn off any setting you want to control per chart.</p>
     <div id="sync-list" class="sync-list"></div>
     <div class="sync-actions"><button id="sync-all" type="button">All</button><button id="sync-none" type="button">None</button><span id="sync-layout-note" class="hint"></span></div>
-    <p class="hint sync-foot">Tip: turn <b>Timeframe</b> off to view the same stock on different timeframes — each chart then keeps its own interval.</p>
+    <p class="hint sync-foot">Tip: turn <b>Interval</b> off to view the same stock on different timeframes — each chart then keeps its own interval. <b>Time</b> lines up the rightmost bar's time; <b>Date range</b> also matches zoom.</p>
   </div>
-  <button id="layouts-btn" type="button" title="Saved layouts">Layouts ▾</button>
-  <div id="layouts-panel" class="ind-panel layouts-panel" hidden>
-    <div class="set-title">Saved layouts</div>
-    <div class="row"><input id="layout-name" placeholder="Layout name…" aria-label="Layout name"><button id="layout-save" type="button">Save current</button></div>
-    <div id="layouts-list"></div>
-    <p class="hint">Saves pane symbols, timeframes, indicators, chart type, sync settings and chart settings.</p>
+  <button id="layouts-btn" type="button" title="Layouts — chart grid and sync in layout">Layouts ▾</button>
+  <div id="layouts-panel" class="ind-panel layouts-panel" hidden role="dialog" aria-label="Layouts and sync in layout">
+    <div id="layouts-grid" class="layouts-grid" aria-label="Chart layout presets"></div>
+    <div class="lay-sync">
+      <div class="lay-sync-title">Sync in layout</div>
+      <div id="lay-sync-list" class="lay-sync-list">
+        <div class="lay-sync-row" data-sync-key="symbol">
+          <span class="lay-sync-label">Symbol</span>
+          <button type="button" class="lay-info" data-sync-info="symbol" title="Same stock or index on every chart" aria-label="About Symbol sync">i</button>
+          <button type="button" class="lay-switch" role="switch" aria-checked="true" data-sync-key="symbol" aria-label="Sync Symbol"><span class="lay-knob"></span></button>
+        </div>
+        <div class="lay-sync-row" data-sync-key="timeframe">
+          <span class="lay-sync-label">Interval</span>
+          <button type="button" class="lay-info" data-sync-info="timeframe" title="Same interval — turn off for multi-timeframe charts" aria-label="About Interval sync">i</button>
+          <button type="button" class="lay-switch" role="switch" aria-checked="true" data-sync-key="timeframe" aria-label="Sync Interval"><span class="lay-knob"></span></button>
+        </div>
+        <div class="lay-sync-row" data-sync-key="crosshair">
+          <span class="lay-sync-label">Crosshair</span>
+          <button type="button" class="lay-info" data-sync-info="crosshair" title="Show the crosshair at the same time on all charts" aria-label="About Crosshair sync">i</button>
+          <button type="button" class="lay-switch" role="switch" aria-checked="true" data-sync-key="crosshair" aria-label="Sync Crosshair"><span class="lay-knob"></span></button>
+        </div>
+        <div class="lay-sync-row" data-sync-key="time">
+          <span class="lay-sync-label">Time</span>
+          <button type="button" class="lay-info" data-sync-info="time" title="Align the time of the rightmost bar on every chart (each chart keeps its own zoom)" aria-label="About Time sync">i</button>
+          <button type="button" class="lay-switch" role="switch" aria-checked="false" data-sync-key="time" aria-label="Sync Time"><span class="lay-knob"></span></button>
+        </div>
+        <div class="lay-sync-row" data-sync-key="range">
+          <span class="lay-sync-label">Date range</span>
+          <button type="button" class="lay-info" data-sync-info="range" title="Sync scroll and zoom to the same time range" aria-label="About Date range sync">i</button>
+          <button type="button" class="lay-switch" role="switch" aria-checked="false" data-sync-key="range" aria-label="Sync Date range"><span class="lay-knob"></span></button>
+        </div>
+      </div>
+    </div>
+    <div class="lay-saved">
+      <div class="lay-saved-title">Saved layouts</div>
+      <div class="row"><input id="layout-name" placeholder="Layout name…" aria-label="Layout name"><button id="layout-save" type="button">Save current</button></div>
+      <div id="layouts-list"></div>
+      <p class="hint">Saves pane arrangement, symbols, intervals, indicators, chart type, sync settings and chart settings.</p>
+    </div>
   </div>
   <button id="templates-btn" type="button" title="Chart templates">Templates ▾</button>
   <div id="templates-panel" class="ind-panel templates-panel" hidden>
@@ -125,6 +201,15 @@
       <div class="exp-head"><span class="exp-title">Portfolio</span><span class="exp-sub" id="exp-pf-sub"></span></div>
       <div class="exp-actions"><button type="button" data-export="portfolio:holdings" id="exp-pf-holdings">Holdings CSV</button><button type="button" data-export="portfolio:trades" id="exp-pf-trades">Trades CSV</button><button type="button" data-export="portfolio:json" id="exp-pf-json">JSON</button></div>
     </div>
+  </div>
+  <div id="ai-scan-panel" class="ind-panel" hidden role="dialog" aria-label="AI Screener">
+    <div class="set-title">AI Screener</div>
+    <p class="hint">For now the engine is the Chartink Technical Analysis Scanner preset. Add your own conditions (one per line); a stock matches when every condition holds. Supported: <code>price &gt; N</code>, <code>price &lt; N</code>, <code>change &gt; N%</code> (the symbol in a condition is ignored).</p>
+    <div class="row"><a id="ai-chartink-link" class="screener-link" href="https://chartink.com/screener/copy-copy-stockman1" target="_blank" rel="noopener">Open Chartink Technical Analysis Scanner ↗</a></div>
+    <div class="set-sub">Conditions</div>
+    <textarea id="ai-cond-input" rows="4" placeholder="RELIANCE price &gt; 1000&#10;NIFTY change &gt; 2%"></textarea>
+    <div class="row"><button id="ai-scan-now" type="button">Scan now</button><label><input type="checkbox" id="ai-auto"> Auto every 5 min</label></div>
+    <div id="ai-scan-results" class="hint"></div>
   </div>
   <div class="tf-group" id="engine-group" role="tablist" aria-label="Chart engine">
     <button data-engine="canvas" class="on">My chart</button><button data-engine="tv">TradingView</button>
@@ -251,8 +336,6 @@
   <button id="fs-btn" type="button" title="Fullscreen chart">⛶</button>
   </div>
   <div class="spacer"></div>
-  <div id="ltp-box" class="ltp-box" title="Last traded price — live tick stream into the chart"><span id="ltp-price">—</span><span id="ltp-chg"></span></div>
-  <span id="source-badge" class="badge">…</span>
 </header>
 
 <div class="layout">
@@ -277,6 +360,19 @@
     <div class="chart-wrap" id="chart-wrap">
       <div id="ohlc-legend" class="ohlc-legend">Loading…</div>
       <div id="panes" class="panes layout-1"></div>
+      <div id="float-drawbar" class="float-drawbar" role="toolbar" aria-label="Floating drawing tools">
+        <button type="button" id="fdb-handle" class="fdb-handle" title="Drag to move toolbar" aria-label="Drag toolbar">
+          <svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><circle cx="2.5" cy="3" r="1.35"/><circle cx="7.5" cy="3" r="1.35"/><circle cx="2.5" cy="8" r="1.35"/><circle cx="7.5" cy="8" r="1.35"/><circle cx="2.5" cy="13" r="1.35"/><circle cx="7.5" cy="13" r="1.35"/></svg>
+        </button>
+        <div id="fdb-tools" class="fdb-tools"></div>
+        <button type="button" id="fdb-edit" class="fdb-edit" title="Edit tools in this bar" aria-label="Edit floating toolbar tools" aria-expanded="false" aria-controls="fdb-editor">⚙</button>
+        <div id="fdb-editor" class="fdb-editor" hidden>
+          <div class="fdb-editor-head"><span class="fdb-editor-title">Tools in this bar</span><span id="fdb-count" class="fdb-count"></span><button id="fdb-editor-close" type="button" title="Close" aria-label="Close">×</button></div>
+          <div class="fdb-editor-lead">Tick the tools you want in the floating bar. Drag the dots to move it anywhere on the chart; your picks and position are saved in this browser.</div>
+          <div id="fdb-editor-list" class="fdb-editor-list"></div>
+          <div class="fdb-editor-actions"><button id="fdb-reset" type="button">Reset tools</button><button id="fdb-reset-pos" type="button">Reset position</button><button id="fdb-done" type="button" class="fdb-done">Done</button></div>
+        </div>
+      </div>
       <div id="draw-palette" class="draw-palette" hidden>
         <div class="dp-group">Lines</div>
         <button type="button" data-tool="trend">╱ Trend Line</button>

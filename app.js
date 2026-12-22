@@ -54,15 +54,18 @@
      keep the historical global timeframe/indicators/crosshair behaviour and
      make new multi-chart layouts open on the same symbol. */
   const SYNC_KEY = 'am-fast-sync-v1';
-  const SYNC_DEFAULTS = { symbol: true, timeframe: true, indicators: true, drawings: false, crosshair: true, range: false };
+  const SYNC_DEFAULTS = { symbol: true, timeframe: true, indicators: true, drawings: false, crosshair: true, time: false, range: false };
   const SYNC_META = [
     { key: 'symbol', label: 'Symbol', desc: 'Same stock or index on every chart' },
-    { key: 'timeframe', label: 'Timeframe', desc: 'Same interval — turn off for multi-timeframe charts' },
+    { key: 'timeframe', label: 'Interval', desc: 'Same interval — turn off for multi-timeframe charts' },
     { key: 'indicators', label: 'Indicators', desc: 'Same indicator set on every chart' },
     { key: 'drawings', label: 'Drawings', desc: 'Share drawings across every chart' },
     { key: 'crosshair', label: 'Crosshair', desc: 'Show the crosshair at the same time on all charts' },
+    { key: 'time', label: 'Time', desc: 'Align the time of the rightmost bar on every chart (each chart keeps its own zoom)' },
     { key: 'range', label: 'Date range', desc: 'Sync scroll and zoom to the same time range' },
   ];
+  // TradingView's layouts panel shows this subset as pill switches under "Sync in layout".
+  const LAYOUT_SYNC_KEYS = ['symbol', 'timeframe', 'crosshair', 'time', 'range'];
   function loadSyncSettings() {
     const out = { ...SYNC_DEFAULTS };
     try {
@@ -81,7 +84,9 @@
 
   const legend = $('#ohlc-legend');
   const loadingEl = $('#loading');
-  const badge = $('#source-badge');
+  /* The topbar "last price" square and the Yahoo Feed badge were removed from
+     the topbar; keep a no-op stub so legacy code paths stay safe. */
+  const badge = $('#source-badge') || { textContent: '', classList: { toggle() {}, remove() {}, add() {} } };
   const hud = $('#perf-hud');
   if (!CFG.showPerfHud) hud.style.display = 'none';
 
@@ -688,7 +693,11 @@
 
   /* ---------------- TradingView engine ---------------- */
   let tvScriptPromise = null, tvSeq = 0;
-  const TV_INTERVAL = { '1m': '1', '2m': '2', '5m': '5', '15m': '15', '30m': '30', '1H': '60', '1D': 'D', '1W': 'W' };
+  const TV_INTERVAL = {
+    '1m': '1', '2m': '2', '3m': '3', '5m': '5', '10m': '10', '15m': '15', '30m': '30', '45m': '45',
+    '1H': '60', '2H': '120', '3H': '180', '4H': '240',
+    '1D': 'D', '1W': 'W', '1M': 'M', '3M': '3M', '6M': '6M', '12M': '12M',
+  };
   function tvSymbol(sym) {
     const s = sym.toUpperCase();
     // Verified live (13 Dec 2026): free widget rejects NSE:*, accepts BSE:* daily end-of-day.
@@ -730,6 +739,8 @@
     document.querySelectorAll('#engine-group button').forEach((b) => b.classList.toggle('on', b.dataset.engine === engine));
     $('#panes').hidden = engine === 'tv';
     $('#tv-host').hidden = engine !== 'tv';
+    const fdb = $('#float-drawbar'); if (fdb) fdb.hidden = engine === 'tv';
+    if (engine !== 'tv') clampDrawBar();
     hud.style.display = (engine === 'tv' || !CFG.showPerfHud) ? 'none' : '';
     const p = activePane();
     if (engine === 'tv') { if (p) loadSymbol(p.symbol, state.tf); }
@@ -876,8 +887,91 @@
     });
     return d;
   }
+  /* ---- layout catalog (TradingView-style chart arrangements) ----
+     Each layout is a CSS grid (cols × rows) tiled by pane cells
+     [col, row, colSpan, rowSpan] (1-based). Rows in the layouts panel are grouped
+     by pane count: 1–10, 12, 14, 16 (same counts as TradingView's panel). */
+  const layoutDef = (id, cols, rows, cells) => ({ id, cols, rows, cells });
+  const LAYOUT_CATALOG = (() => {
+    const cat = {};
+    const add = (n, lay) => { (cat[n] ||= []).push(lay); };
+    const grid = (c, r) => {
+      const cells = [];
+      for (let rr = 1; rr <= r; rr++) for (let cc = 1; cc <= c; cc++) cells.push([cc, rr, 1, 1]);
+      return cells;
+    };
+    const colsN = (n) => grid(n, 1);
+    const rowsN = (n) => grid(1, n);
+    const tallRight = (n) => [[1, 1, 1, n], ...Array.from({ length: n - 1 }, (_, i) => [2, i + 1, 1, 1])];
+    const tallLeft = (n) => [...Array.from({ length: n - 1 }, (_, i) => [1, i + 1, 1, 1]), [2, 1, 1, n]];
+    add(1, layoutDef('1', 1, 1, grid(1, 1)));
+    add(2, layoutDef('2-cols', 2, 1, grid(2, 1)));
+    add(2, layoutDef('2-rows', 1, 2, grid(1, 2)));
+    add(3, layoutDef('3-cols', 3, 1, grid(3, 1)));
+    add(3, layoutDef('3-rows', 1, 3, grid(1, 3)));
+    add(3, layoutDef('3-left-tall', 2, 2, tallRight(2)));
+    add(3, layoutDef('3-right-tall', 2, 2, tallLeft(2)));
+    add(3, layoutDef('3-top-wide', 2, 2, [[1, 1, 2, 1], [1, 2, 1, 1], [2, 2, 1, 1]]));
+    add(3, layoutDef('3-bottom-wide', 2, 2, [[1, 1, 1, 1], [2, 1, 1, 1], [1, 2, 2, 1]]));
+    add(4, layoutDef('4-grid', 2, 2, grid(2, 2)));
+    add(4, layoutDef('4-rows', 1, 4, rowsN(4)));
+    add(4, layoutDef('4-cols', 4, 1, colsN(4)));
+    add(4, layoutDef('4-left-tall', 2, 4, tallRight(4)));
+    add(4, layoutDef('4-right-tall', 2, 4, tallLeft(4)));
+    add(4, layoutDef('4-top-wide', 3, 2, [[1, 1, 3, 1], [1, 2, 1, 1], [2, 2, 1, 1], [3, 2, 1, 1]]));
+    add(4, layoutDef('4-bottom-wide', 3, 2, [[1, 1, 1, 1], [2, 1, 1, 1], [3, 1, 1, 1], [1, 2, 3, 1]]));
+    add(4, layoutDef('4-two-tall-right-split', 3, 2, [[1, 1, 1, 2], [2, 1, 1, 2], [3, 1, 1, 1], [3, 2, 1, 1]]));
+    add(4, layoutDef('4-left-split-two-tall', 3, 2, [[1, 1, 1, 1], [1, 2, 1, 1], [2, 1, 1, 2], [3, 1, 1, 2]]));
+    add(4, layoutDef('4-top2-bottom2rows', 2, 3, [[1, 1, 1, 1], [2, 1, 1, 1], [1, 2, 2, 1], [1, 3, 2, 1]]));
+    add(5, layoutDef('5-top-wide-bottom4', 4, 2, [[1, 1, 4, 1], [1, 2, 1, 1], [2, 2, 1, 1], [3, 2, 1, 1], [4, 2, 1, 1]]));
+    add(5, layoutDef('5-cols', 5, 1, colsN(5)));
+    add(5, layoutDef('5-rows', 1, 5, rowsN(5)));
+    add(5, layoutDef('5-left-tall', 2, 5, tallRight(5)));
+    add(5, layoutDef('5-right-tall', 2, 5, tallLeft(5)));
+    add(5, layoutDef('5-top2-bottom3', 6, 2, [[1, 1, 3, 1], [4, 1, 3, 1], [1, 2, 2, 1], [3, 2, 2, 1], [5, 2, 2, 1]]));
+    add(5, layoutDef('5-top3-bottom2', 6, 2, [[1, 1, 2, 1], [3, 1, 2, 1], [5, 1, 2, 1], [1, 2, 3, 1], [4, 2, 3, 1]]));
+    add(5, layoutDef('5-top4-bottom-wide', 4, 2, [[1, 1, 1, 1], [2, 1, 1, 1], [3, 1, 1, 1], [4, 1, 1, 1], [1, 2, 4, 1]]));
+    add(5, layoutDef('5-two-tall-right3', 3, 3, [[1, 1, 1, 3], [2, 1, 1, 3], [3, 1, 1, 1], [3, 2, 1, 1], [3, 3, 1, 1]]));
+    add(5, layoutDef('5-left3-two-tall', 3, 3, [[1, 1, 1, 1], [1, 2, 1, 1], [1, 3, 1, 1], [2, 1, 1, 3], [3, 1, 1, 3]]));
+    add(6, layoutDef('6-grid-3x2', 3, 2, grid(3, 2)));
+    add(6, layoutDef('6-cols', 6, 1, colsN(6)));
+    add(6, layoutDef('6-rows', 1, 6, rowsN(6)));
+    add(6, layoutDef('6-grid-2x3', 2, 3, grid(2, 3)));
+    add(6, layoutDef('6-top2-bottom4', 4, 2, [[1, 1, 2, 1], [3, 1, 2, 1], [1, 2, 1, 1], [2, 2, 1, 1], [3, 2, 1, 1], [4, 2, 1, 1]]));
+    add(6, layoutDef('6-top4-bottom2', 4, 2, [[1, 1, 1, 1], [2, 1, 1, 1], [3, 1, 1, 1], [4, 1, 1, 1], [1, 2, 2, 1], [3, 2, 2, 1]]));
+    add(7, layoutDef('7-top3-bottom4', 6, 3, [[1, 1, 2, 1], [3, 1, 2, 1], [5, 1, 2, 1], [1, 2, 3, 1], [4, 2, 3, 1], [1, 3, 3, 1], [4, 3, 3, 1]]));
+    add(7, layoutDef('7-cols', 7, 1, colsN(7)));
+    add(7, layoutDef('7-left-tall', 2, 7, tallRight(7)));
+    add(8, layoutDef('8-grid-4x2', 4, 2, grid(4, 2)));
+    add(8, layoutDef('8-grid-2x4', 2, 4, grid(2, 4)));
+    add(8, layoutDef('8-cols', 8, 1, colsN(8)));
+    add(8, layoutDef('8-rows', 1, 8, rowsN(8)));
+    add(9, layoutDef('9-grid', 3, 3, grid(3, 3)));
+    add(9, layoutDef('9-top4-split', 4, 4, [
+      [1, 1, 1, 1], [2, 1, 1, 1], [3, 1, 1, 1], [4, 1, 1, 1],
+      [1, 2, 2, 1], [1, 3, 2, 2], [3, 2, 2, 1], [3, 3, 2, 1], [3, 4, 2, 1],
+    ]));
+    add(9, layoutDef('9-cols', 9, 1, colsN(9)));
+    add(9, layoutDef('9-rows', 1, 9, rowsN(9)));
+    add(10, layoutDef('10-grid-5x2', 5, 2, grid(5, 2)));
+    add(10, layoutDef('10-cols', 10, 1, colsN(10)));
+    add(10, layoutDef('10-rows', 1, 10, rowsN(10)));
+    add(12, layoutDef('12-grid-6x2', 6, 2, grid(6, 2)));
+    add(12, layoutDef('12-grid-3x4', 3, 4, grid(3, 4)));
+    add(12, layoutDef('12-cols', 12, 1, colsN(12)));
+    add(14, layoutDef('14-grid-2x7', 2, 7, grid(2, 7)));
+    add(16, layoutDef('16-grid-8x2', 8, 2, grid(8, 2)));
+    add(16, layoutDef('16-grid-4x4', 4, 4, grid(4, 4)));
+    return cat;
+  })();
+  const LAYOUT_BY_ID = new Map();
+  for (const arr of Object.values(LAYOUT_CATALOG)) for (const lay of arr) LAYOUT_BY_ID.set(lay.id, lay);
+  let currentLayoutId = '1';
+
   /* opts.fresh: ignore existing panes (named-layout load builds from scratch).
      opts.deferLoad: caller loads each pane itself.
+     opts.layoutId: exact arrangement from LAYOUT_CATALOG (defaults to the first
+     layout for the requested pane count).
      Otherwise existing indices keep their symbol/timeframe/indicators, new
      panes inherit the active chart (same symbol when Symbol sync is on). */
   function setLayout(n, opts = {}) {
@@ -893,9 +987,17 @@
       symbol: null, tf: state.tf,
       enabled: { ...state.enabled }, pineOn: state.pineEnabled, hiddenInd: new Set(state.hiddenInd),
     };
-    n = Math.min(12, Math.max(1, Number(n) || 1));
+    n = Math.min(16, Math.max(1, Number(n) || 1));
+    let lay = opts.layoutId ? LAYOUT_BY_ID.get(opts.layoutId) : null;
+    if (!lay) lay = LAYOUT_CATALOG[n]?.[0];
+    if (!lay) { n = 1; lay = LAYOUT_CATALOG[1][0]; }
+    n = Math.min(16, lay.cells.length);
+    currentLayoutId = lay.id;
     state.activeIdx = Math.min(state.activeIdx, n - 1);
     host.className = 'panes layout-' + n;
+    host.dataset.layoutId = lay.id;
+    host.style.gridTemplateColumns = `repeat(${lay.cols}, minmax(0, 1fr))`;
+    host.style.gridTemplateRows = `repeat(${lay.rows}, minmax(0, 1fr))`;
     host.innerHTML = '';
     panes = [];
     const mk = (i) => {
@@ -904,10 +1006,14 @@
       const symbol = k?.symbol || (sync.symbol && seed.symbol ? seed.symbol : fallbackSym);
       const init = k || { tf: seed.tf, enabled: seed.enabled, pineOn: seed.pineOn, hiddenInd: seed.hiddenInd };
       const p = createPane(i, symbol, init);
+      const cell = lay.cells[i] || [1, 1, 1, 1];
+      p.el.style.gridColumn = `${cell[0]} / span ${cell[2]}`;
+      p.el.style.gridRow = `${cell[1]} / span ${cell[3]}`;
       host.appendChild(p.el); panes[i] = p; return p;
     };
     for (let i = 0; i < n; i++) mk(i);
     const count = $('#layout-count'); if (count) count.value = String(n);
+    renderLayoutsGrid();
     // Avoid firing a dozen provider requests in the same event loop when a
     // large layout is selected; that caused intermittent empty/error panes
     // with Yahoo/ISM rate limits.
@@ -941,7 +1047,7 @@
       // Long intervals commonly contain far fewer candles than intraday
       // charts. Fit them into the available plot instead of inheriting a
       // zoomed-in 1m/5m spacing from the previous symbol or timeframe.
-      if (['4H', '1W', '1M'].includes(tf)) {
+      if (['4H', '1W', '1M', '3M', '6M', '12M'].includes(tf)) {
         const plotW = p.chart.plotW();
         p.chart.spacing = Math.max(4, Math.min(18, (plotW / Math.max(1, p.candles.length)) * 0.86));
       } else {
@@ -1024,14 +1130,26 @@
   /* ---------------- Sync in layout: range sync + panel ---------------- */
   let syncingRange = false;
   let syncAllSeq = 0;   // cancels a pending "All" callback if the user clicks "None"
-  /* Mirror a user pan/zoom on one chart to every other chart as the same
-     visible time window (each chart converts it to its own bar spacing). */
+  /* Mirror a user pan/zoom on one chart to every other chart.
+     Date range ON  -> same visible window (spacing + right edge, so zoom matches).
+     Time ON only   -> same right-edge bar time; each chart keeps its own zoom. */
   function broadcastTimeRange(src) {
-    if (!sync.range || syncingRange || !src) return;
+    if (syncingRange || !src || (!sync.range && !sync.time)) return;
     const r = src.viewRange ? src.viewRange() : null; if (!r) return;
     syncingRange = true;
     try {
-      for (const q of panes) if (q.chart && q.chart !== src) q.chart.applyTimeRange(r);
+      for (const q of panes) if (q.chart && q.chart !== src) {
+        if (sync.range) q.chart.applyTimeRange(r);
+        else q.chart.applyRightEdgeTime(r);
+      }
+    } finally { syncingRange = false; }
+  }
+  function broadcastRightEdge(src) {
+    if (syncingRange || !src) return;
+    const r = src.viewRange ? src.viewRange() : null; if (!r) return;
+    syncingRange = true;
+    try {
+      for (const q of panes) if (q.chart && q.chart !== src) q.chart.applyRightEdgeTime(r);
     } finally { syncingRange = false; }
   }
   function buildSyncList() {
@@ -1052,6 +1170,11 @@
       const v = !!sync[cb.dataset.syncKey];
       cb.checked = v;
       cb.closest('.sync-row')?.classList.toggle('on', v);
+    });
+    document.querySelectorAll('#lay-sync-list .lay-switch[data-sync-key]').forEach((sw) => {
+      const v = !!sync[sw.dataset.syncKey];
+      sw.classList.toggle('on', v);
+      sw.setAttribute('aria-checked', v ? 'true' : 'false');
     });
     const cnt = $('#sync-count');
     if (cnt) { cnt.textContent = String(on.length); cnt.hidden = on.length === 0; }
@@ -1140,6 +1263,7 @@
       if (key === 'indicators') syncIndicatorsToAll();
       else if (key === 'timeframe') { syncTfUi(); job = syncTimeframeToAll(a.tf); }
       else if (key === 'symbol') job = syncSymbolToAll();
+      else if (key === 'time') { if (sync.range) broadcastTimeRange(a.chart); else broadcastRightEdge(a.chart); }
       else if (key === 'range') broadcastTimeRange(a.chart);
     }
     paintSyncUi();
@@ -1204,6 +1328,7 @@
     const p = activePane(); if (!p || p.symbol !== sym) return;
     const prev = state.lastTickPrice;
     const el = $('#ltp-price'), chgEl = $('#ltp-chg'), box = $('#ltp-box');
+    if (!el || !chgEl || !box) return;   // last-price box removed from the topbar
     const prevClose = p.info?.prevClose;
     el.textContent = AM.fmtPrice(price);
     if (prevClose) {
@@ -2002,7 +2127,7 @@
   /* ---------------- mobile layout: watchlist drawer + panel dismissal (Feature 11) ---------------- */
   const mobileMQ = window.matchMedia('(max-width: 820px), (max-height: 500px)');
   const isMobileLayout = () => mobileMQ.matches;
-  const topPanelSelectors = ['#ind-panel', '#sync-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel'];
+  const topPanelSelectors = ['#ind-panel', '#sync-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel', '#ai-scan-panel'];
   function closeTopPanels(except) {
     for (const sel of topPanelSelectors) {
       if (sel === except) continue;
@@ -2218,7 +2343,7 @@
       // Anchor to the button but clamp inside the viewport (works on mobile
       // where the selector wraps to its own row and near the screen edge).
       const r = tfBtn.getBoundingClientRect();
-      const mw = Math.min(238, window.innerWidth - 16);
+      const mw = Math.min(256, window.innerWidth - 16);
       let left = Math.min(r.left, window.innerWidth - 8 - mw);
       left = Math.max(8, left);
       tfMenu.style.position = 'fixed';
@@ -2226,7 +2351,8 @@
       tfMenu.style.right = 'auto';
       tfMenu.style.top = Math.round(r.bottom + 6) + 'px';
       tfMenu.style.width = mw + 'px';
-      const cur = tfMenu.querySelector('[data-tf].on') || tfMenu.querySelector('[data-tf]');
+      tfMenu.style.maxHeight = Math.max(160, window.innerHeight - r.bottom - 16) + 'px';
+      const cur = tfMenu.querySelector('[data-tf].on') || tfMenu.querySelector('[data-tf]:not(:disabled)');
       cur?.focus({ preventScroll: true });
     }
   }
@@ -2236,7 +2362,7 @@
     setTfMenu(tfMenu.hidden);
   });
   tfMenu?.addEventListener('keydown', (e) => {
-    const items = [...tfMenu.querySelectorAll('[data-tf]')];
+    const items = [...tfMenu.querySelectorAll('[data-tf]:not(:disabled)')];
     const i = items.indexOf(document.activeElement);
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1 + items.length) % items.length]?.focus(); }
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
@@ -2252,7 +2378,7 @@
     if (e.key === 'Escape' && tfMenu && !tfMenu.hidden) { setTfMenu(false); tfBtn?.focus(); }
   });
   $('#tf-group').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-tf]'); if (!b) return;
+    const b = e.target.closest('[data-tf]'); if (!b || b.disabled) return;
     const tf = b.dataset.tf;
     const p = activePane(); if (!p) return;
     setTfMenu(false);
@@ -2263,11 +2389,39 @@
     loadPane(p, p.symbol, tf);
     if (sync.timeframe) syncTimeframeToAll(tf);
   });
+  /* "Extra ▾" topbar dropdown (News, Portfolio, Calendar, Alerts, Replay, Pine Editor) */
+  {
+    const extraBtn = $('#extra-btn'), extraMenu = $('#extra-menu');
+    if (extraBtn && extraMenu) {
+      extraBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const open = extraMenu.hidden;
+        if (open) {
+          extraMenu.hidden = false;
+          extraMenu.style.right = '';
+          // The topbar strip scrolls horizontally on phones, so the wrap (and
+          // a menu anchored `right: 0`) can sit past the viewport edge: clamp.
+          const r = extraMenu.getBoundingClientRect();
+          const over = r.right - (window.innerWidth - 8);
+          if (over > 0) extraMenu.style.right = over + 'px';
+        } else {
+          extraMenu.hidden = true;
+        }
+        extraBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      });
+      document.addEventListener('pointerdown', (e) => {
+        if (extraMenu && !extraMenu.hidden && !(e.target.closest && e.target.closest('#extra-wrap'))) {
+          extraMenu.hidden = true;
+          extraBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    }
+  }
   $('#engine-group').addEventListener('click', (e) => {
     const b = e.target.closest('[data-engine]'); if (!b) return;
     setEngine(b.dataset.engine);
   });
-  $('#layout-group').addEventListener('click', (e) => {
+  const layoutGroup = $('#layout-group'); if (layoutGroup) layoutGroup.addEventListener('click', (e) => {
     const b = e.target.closest('[data-layout]'); if (b) setLayout(+b.dataset.layout);
   });
   $('#layout-count')?.addEventListener('change', (e) => setLayout(+e.target.value));
@@ -2396,7 +2550,11 @@
       p.chart._pendingPoints = []; p.chart._brushPoints = null; p.chart._brushActive = false;
       p.chart.dirty = true;
     }
-    document.querySelectorAll('.rail button[data-tool], #draw-palette button[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === mode));
+    document.querySelectorAll('.rail button[data-tool], #draw-palette button[data-tool], #float-drawbar button[data-tool]').forEach((b) => {
+      const on = b.dataset.tool === mode;
+      b.classList.toggle('on', on);
+      if (b.closest('#float-drawbar')) b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
     $('#draw-toggle')?.classList.toggle('on', !!mode && mode !== 'select');
   }
   function syncRailToggles() {
@@ -2435,6 +2593,216 @@
     setTool(currentTool === b.dataset.tool ? '' : b.dataset.tool, label);
     $('#draw-palette').hidden = true;
   });
+
+  /* ---- floating drawing toolbar (draggable pill on the chart; tools editable) ---- */
+  const FDB_KEY = 'am-fast-drawbar-v1';
+  const FDB_DEFAULT_TOOLS = ['hline', 'trend', 'brush', 'rect'];
+  const FDB_TOOLS = [
+    { tool: 'trend', label: 'Trend Line' },
+    { tool: 'ray', label: 'Ray' },
+    { tool: 'extended', label: 'Extended Line' },
+    { tool: 'hline', label: 'Horizontal Line' },
+    { tool: 'vline', label: 'Vertical Line' },
+    { tool: 'channel', label: 'Parallel Channel' },
+    { tool: 'pitchfork', label: 'Pitchfork' },
+    { tool: 'fib', label: 'Fib Retracement' },
+    { tool: 'fibext', label: 'Fib Extension' },
+    { tool: 'rect', label: 'Rectangle' },
+    { tool: 'triangle', label: 'Triangle' },
+    { tool: 'ellipse', label: 'Ellipse' },
+    { tool: 'pricerange', label: 'Price Range' },
+    { tool: 'daterange', label: 'Date Range' },
+    { tool: 'long', label: 'Long Position' },
+    { tool: 'short', label: 'Short Position' },
+    { tool: 'brush', label: 'Brush' },
+    { tool: 'text', label: 'Text' },
+    { tool: 'arrowUp', label: 'Arrow Up' },
+    { tool: 'arrowDown', label: 'Arrow Down' },
+    { tool: 'arrowLeft', label: 'Arrow Left' },
+    { tool: 'arrowRight', label: 'Arrow Right' },
+    { tool: 'select', label: 'Cursor / Select' },
+    { tool: 'zoom', label: 'Zoom' },
+  ];
+  const FDB_TOOL_MAP = new Map(FDB_TOOLS.map((t) => [t.tool, t]));
+  function fdbSvg(body) {
+    return `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+  }
+  const FDB_ICONS = {
+    trend: '<path d="M5 18 L19 6"/><circle cx="5" cy="18" r="1.7" fill="currentColor" stroke="none"/><circle cx="19" cy="6" r="1.7" fill="currentColor" stroke="none"/>',
+    ray: '<path d="M5 18 L20 5"/><path d="M14 5 H20 V11"/><circle cx="5" cy="18" r="1.7" fill="currentColor" stroke="none"/>',
+    extended: '<path d="M3 20 L21 4"/><circle cx="9" cy="14.1" r="1.6" fill="currentColor" stroke="none"/><circle cx="15" cy="9.4" r="1.6" fill="currentColor" stroke="none"/>',
+    hline: '<path d="M3 12 H21"/><circle cx="12" cy="12" r="2.1" fill="currentColor" stroke="none"/>',
+    vline: '<path d="M12 3 V21"/><circle cx="12" cy="12" r="2.1" fill="currentColor" stroke="none"/>',
+    channel: '<path d="M4 15 L15 4"/><path d="M9 20 L20 9"/>',
+    pitchfork: '<path d="M4 19 L9 14"/><path d="M8 19 L13 6"/><path d="M12 19 L20 9"/>',
+    fib: '<path d="M4 5 H20"/><path d="M4 9.5 H20"/><path d="M4 14.5 H20"/><path d="M4 19 H20"/>',
+    fibext: '<path d="M4 6 H13"/><path d="M4 12 H20"/><path d="M4 18 H16"/>',
+    rect: '<rect x="4" y="6" width="16" height="12" rx="1.5"/>',
+    triangle: '<path d="M12 4 L20 19 H4 Z"/>',
+    ellipse: '<ellipse cx="12" cy="12" rx="8" ry="6"/>',
+    pricerange: '<path d="M8 7 V17 M5.5 7 H10.5 M5.5 17 H10.5"/><path d="M16 9 V15 M14 9 H18 M14 15 H18"/>',
+    daterange: '<path d="M5 8 V16 M19 8 V16"/><path d="M8 12 H16 M13 9 L16 12 L13 15"/>',
+    long: '<rect x="4" y="6" width="16" height="12" rx="1.5"/><path d="M8 12 H15 M12 9 L15 12 L12 15"/>',
+    short: '<rect x="4" y="6" width="16" height="12" rx="1.5"/><path d="M9 12 H16 M12 9 L9 12 L12 15"/>',
+    brush: '<path d="M5 19 C8 15 11 17 13 12 L19 5"/><circle cx="5" cy="19" r="1.5" fill="currentColor" stroke="none"/>',
+    text: '<path d="M6 6 H18 M12 6 V19"/>',
+    arrowUp: '<path d="M12 20 V5 M6 11 L12 5 L18 11"/>',
+    arrowDown: '<path d="M12 4 V19 M6 13 L12 19 L18 13"/>',
+    arrowLeft: '<path d="M20 12 H4 M10 6 L4 12 L10 18"/>',
+    arrowRight: '<path d="M4 12 H20 M14 6 L20 12 L14 18"/>',
+    select: '<path d="M6 3 L18 12 L12.6 13.2 L15 19.5 L12.6 20.6 L10.2 14.2 L6 17.5 Z"/>',
+    zoom: '<circle cx="10.5" cy="10.5" r="5.5"/><path d="M15 15 L20 20"/>',
+  };
+  function fdbIcon(tool) { return fdbSvg(FDB_ICONS[tool] || FDB_ICONS.trend); }
+  function loadDrawBar() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(FDB_KEY));
+      const pos = raw && raw.pos && Number.isFinite(raw.pos.left) && Number.isFinite(raw.pos.top)
+        ? { left: raw.pos.left, top: raw.pos.top } : null;
+      const tools = Array.isArray(raw?.tools) ? [...new Set(raw.tools.filter((t) => FDB_TOOL_MAP.has(t)))] : [];
+      return { pos, tools };
+    } catch { return { pos: null, tools: [] }; }
+  }
+  const fdb = loadDrawBar();
+  if (!fdb.tools.length) fdb.tools = [...FDB_DEFAULT_TOOLS];
+  function saveDrawBar() { try { localStorage.setItem(FDB_KEY, JSON.stringify({ pos: fdb.pos, tools: fdb.tools })); } catch { /* ignore */ } }
+  function fdbBounds() {
+    const bar = $('#float-drawbar'), wrap = $('#chart-wrap');
+    if (!bar || !wrap) return null;
+    const ww = wrap.clientWidth, wh = wrap.clientHeight, w = bar.offsetWidth, h = bar.offsetHeight;
+    if (!ww || !wh || !w || !h) return null;
+    return { bar, wrap, ww, wh, w, h };
+  }
+  /* Clamp inside #chart-wrap. With no saved position the bar sits near the
+     horizontal centre, ~24% down from the top of the chart. */
+  function clampDrawBar(pos) {
+    const b = fdbBounds(); if (!b || b.bar.hidden) return;
+    const src = pos || fdb.pos;
+    let left, top;
+    if (src) { left = src.left; top = src.top; }
+    else { left = (b.ww - b.w) / 2; top = b.wh * 0.24; }
+    const maxL = Math.max(4, b.ww - b.w - 4), maxT = Math.max(4, b.wh - b.h - 4);
+    left = Math.min(maxL, Math.max(4, left)); top = Math.min(maxT, Math.max(4, top));
+    b.bar.style.left = Math.round(left) + 'px';
+    b.bar.style.top = Math.round(top) + 'px';
+  }
+  function renderFdbEditor() {
+    const host = $('#fdb-editor-list'); if (!host) return;
+    host.innerHTML = '';
+    for (const t of FDB_TOOLS) {
+      const on = fdb.tools.includes(t.tool);
+      const lab = document.createElement('label'); lab.classList.toggle('on', on);
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = on; cb.dataset.fdbTool = t.tool;
+      const ic = document.createElement('span'); ic.className = 'fdb-ic'; ic.innerHTML = fdbIcon(t.tool);
+      const nm = document.createElement('span'); nm.className = 'fdb-tool-name'; nm.textContent = t.label;
+      lab.append(cb, ic, nm); host.appendChild(lab);
+    }
+    const cnt = $('#fdb-count'); if (cnt) cnt.textContent = `${fdb.tools.length} of ${FDB_TOOLS.length} shown`;
+  }
+  function renderDrawBar() {
+    const host = $('#fdb-tools'); if (!host) return;
+    host.innerHTML = '';
+    for (const tool of fdb.tools) {
+      const t = FDB_TOOL_MAP.get(tool); if (!t) continue;
+      const b = document.createElement('button');
+      b.type = 'button'; b.dataset.tool = tool; b.title = t.label; b.setAttribute('aria-label', t.label);
+      const on = currentTool === tool;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      b.innerHTML = fdbIcon(tool);
+      host.appendChild(b);
+    }
+    renderFdbEditor();
+    positionFdbEditor();
+  }
+  function positionFdbEditor() {
+    const ed = $('#fdb-editor'), bar = $('#float-drawbar'), wrap = $('#chart-wrap');
+    if (!ed || ed.hidden || !bar || !wrap) return;
+    ed.classList.remove('up'); ed.style.left = '0px';
+    const br = bar.getBoundingClientRect(), wr = wrap.getBoundingClientRect(), er = ed.getBoundingClientRect();
+    if (er.bottom > wr.bottom - 6 && br.top - wr.top > er.height + 14) ed.classList.add('up');
+    let left = 0;
+    if (er.right > wr.right - 6) left = Math.min(0, wr.right - 6 - er.right);
+    if (er.left + left < wr.left + 6) left = wr.left + 6 - er.left;
+    ed.style.left = Math.round(left) + 'px';
+  }
+  function setFdbEditor(open) {
+    const ed = $('#fdb-editor'), btn = $('#fdb-edit'); if (!ed) return;
+    const on = open == null ? ed.hidden : !!open;
+    ed.hidden = !on;
+    btn?.setAttribute('aria-expanded', on ? 'true' : 'false');
+    if (on) { renderFdbEditor(); positionFdbEditor(); }
+  }
+  $('#fdb-handle')?.addEventListener('pointerdown', (e) => {
+    if (e.button != null && e.button !== 0) return;
+    const bar = $('#float-drawbar'), wrap = $('#chart-wrap'); if (!bar || !wrap) return;
+    e.preventDefault();
+    const wr = wrap.getBoundingClientRect(), br = bar.getBoundingClientRect();
+    const drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ox: br.left - wr.left, oy: br.top - wr.top, w: br.width, h: br.height, moved: false };
+    const handle = e.currentTarget;
+    try { handle.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+    bar.classList.add('dragging');
+    const move = (ev) => {
+      if (ev.pointerId !== drag.id) return;
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 2) return;
+      drag.moved = true;
+      const maxL = Math.max(4, wrap.clientWidth - drag.w - 4), maxT = Math.max(4, wrap.clientHeight - drag.h - 4);
+      const left = Math.min(maxL, Math.max(4, drag.ox + dx)), top = Math.min(maxT, Math.max(4, drag.oy + dy));
+      fdb.pos = { left, top };
+      bar.style.left = Math.round(left) + 'px'; bar.style.top = Math.round(top) + 'px';
+      positionFdbEditor();
+    };
+    const end = (ev) => {
+      if (ev && ev.pointerId !== drag.id) return;
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', end);
+      handle.removeEventListener('pointercancel', end);
+      bar.classList.remove('dragging');
+      if (drag.moved) { saveDrawBar(); clampDrawBar(); }
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', end);
+    handle.addEventListener('pointercancel', end);
+  });
+  $('#fdb-tools')?.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tool]'); if (!b) return;
+    const tool = b.dataset.tool;
+    setTool(currentTool === tool ? '' : tool, FDB_TOOL_MAP.get(tool)?.label || tool);
+  });
+  $('#fdb-edit')?.addEventListener('click', (e) => { e.stopPropagation(); setFdbEditor(); });
+  $('#fdb-editor-close')?.addEventListener('click', () => setFdbEditor(false));
+  $('#fdb-done')?.addEventListener('click', () => setFdbEditor(false));
+  $('#fdb-editor-list')?.addEventListener('change', (e) => {
+    const cb = e.target.closest('input[data-fdb-tool]'); if (!cb) return;
+    const tool = cb.dataset.fdbTool; if (!FDB_TOOL_MAP.has(tool)) return;
+    if (cb.checked) {
+      if (!fdb.tools.includes(tool)) fdb.tools.push(tool);
+    } else {
+      if (fdb.tools.length <= 1) { cb.checked = true; showToast('Keep at least one tool in the floating bar'); return; }
+      fdb.tools = fdb.tools.filter((t) => t !== tool);
+      if (currentTool === tool) setTool('');
+    }
+    saveDrawBar(); renderDrawBar();
+  });
+  $('#fdb-reset')?.addEventListener('click', () => {
+    fdb.tools = [...FDB_DEFAULT_TOOLS];
+    if (currentTool && !fdb.tools.includes(currentTool)) setTool('');
+    saveDrawBar(); renderDrawBar(); clampDrawBar();
+    showToast('Floating bar tools reset to defaults');
+  });
+  $('#fdb-reset-pos')?.addEventListener('click', () => {
+    fdb.pos = null; saveDrawBar(); clampDrawBar(); positionFdbEditor();
+    showToast('Floating bar moved back to its default spot');
+  });
+  document.addEventListener('pointerdown', (e) => {
+    const ed = $('#fdb-editor'); if (!ed || ed.hidden) return;
+    if (!e.target.closest || !e.target.closest('#float-drawbar')) setFdbEditor(false);
+  }, true);
+  window.addEventListener('resize', () => clampDrawBar());
+  if (typeof ResizeObserver === 'function') {
+    const cw = $('#chart-wrap');
+    if (cw) new ResizeObserver(() => clampDrawBar()).observe(cw);
+  }
   $('#opt-magnet').addEventListener('change', (e) => { panes.forEach((p) => { p.chart.magnet = e.target.checked; }); syncRailToggles(); });
   $('#opt-hide').addEventListener('change', (e) => { panes.forEach((p) => { p.chart.hideDrawings = e.target.checked; p.chart.dirty = true; }); syncRailToggles(); });
   $('#opt-lock').addEventListener('change', (e) => { panes.forEach((p) => { p.chart.lockDrawings = e.target.checked; }); syncRailToggles(); });
@@ -2465,7 +2833,7 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !inField) { e.preventDefault(); e.shiftKey ? redoDrawings() : undoDrawings(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !inField) { e.preventDefault(); redoDrawings(); return; }
     if (e.key === '/' && !inField) { e.preventDefault(); $('#symbol-input').focus(); $('#symbol-input').select(); return; }
-    if (e.key === 'Escape') { setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#sync-panel').hidden = true; $('#sync-btn')?.setAttribute('aria-expanded', 'false'); $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#draw-palette').hidden = true; }
+    if (e.key === 'Escape') { setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#sync-panel').hidden = true; $('#sync-btn')?.setAttribute('aria-expanded', 'false'); $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#layouts-btn')?.classList.remove('on'); $('#draw-palette').hidden = true; const fdbEd = $('#fdb-editor'); if (fdbEd) fdbEd.hidden = true; $('#fdb-edit')?.setAttribute('aria-expanded', 'false'); }
   });
 
   /* ---- Pine editor wiring ---- */
@@ -3173,6 +3541,41 @@
     targets.forEach(recomputePane);
   });
 
+  /* ---- layouts panel (arrangement grid + sync in layout + saved layouts) ---- */
+  function renderLayoutsGrid() {
+    const host = $('#layouts-grid'); if (!host) return;
+    host.innerHTML = '';
+    const counts = Object.keys(LAYOUT_CATALOG).map(Number).sort((a, b) => a - b);
+    for (const n of counts) {
+      const row = document.createElement('div'); row.className = 'lay-row';
+      const num = document.createElement('span'); num.className = 'lay-n'; num.textContent = String(n);
+      const opts = document.createElement('div'); opts.className = 'lay-opts';
+      for (const lay of LAYOUT_CATALOG[n]) {
+        const b = document.createElement('button');
+        b.type = 'button'; b.className = 'lay-opt'; b.dataset.layoutId = lay.id; b.dataset.n = String(n);
+        const desc = lay.cells.length === 1 ? 'single chart' : `${lay.cols}×${lay.rows} grid, ${n} charts`;
+        b.title = `${n} chart${n > 1 ? 's' : ''} — ${desc}`;
+        b.setAttribute('aria-label', b.title);
+        const selected = lay.id === currentLayoutId;
+        b.classList.toggle('on', selected);
+        b.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        const th = document.createElement('span'); th.className = 'lay-thumb';
+        th.style.setProperty('--cols', String(lay.cols));
+        th.style.setProperty('--rows', String(lay.rows));
+        if (Math.max(lay.cols, lay.rows) >= 8) { th.style.setProperty('--tg', '.5px'); th.style.setProperty('--bw', '1px'); }
+        if (Math.max(lay.cols, lay.rows) >= 10) { th.style.setProperty('--tg', '0px'); th.style.setProperty('--bw', '.9px'); }
+        for (const [c, r, cs, rs] of lay.cells) {
+          const i = document.createElement('i');
+          i.style.gridColumn = `${c} / span ${cs}`;
+          i.style.gridRow = `${r} / span ${rs}`;
+          th.appendChild(i);
+        }
+        b.appendChild(th); opts.appendChild(b);
+      }
+      row.append(num, opts); host.appendChild(row);
+    }
+  }
+
   /* ---- named layouts (save / load / delete) ---- */
   const LAYOUTS_KEY = 'am-fast-layouts-v1';
   function loadLayouts() { try { return JSON.parse(localStorage.getItem(LAYOUTS_KEY)) || {}; } catch { return {}; } }
@@ -3240,7 +3643,7 @@
     state.hiddenInd = new Set();
     const ct = $('#chart-type'); const ctVal = lay.chartType || 'candles';
     if (ct) ct.value = ctVal;
-    setLayout(lay.n || 1, { fresh: true, deferLoad: true });
+    setLayout(lay.n || 1, { fresh: true, deferLoad: true, layoutId: lay.layoutId });
     // Shared-drawings store transitions with the layout's Drawings sync flag.
     if (oldSync.drawings !== sync.drawings) {
       if (sync.drawings) {
@@ -3274,7 +3677,31 @@
     const panel = $('#layouts-panel');
     panel.hidden = !panel.hidden;
     closeTopPanels('#layouts-panel');
-    if (!panel.hidden) { renderLayoutsList(); if (!isMobileLayout()) $('#layout-name').focus(); }
+    $('#layouts-btn')?.classList.toggle('on', !panel.hidden);
+    if (!panel.hidden) {
+      renderLayoutsGrid(); renderLayoutsList();
+      panel.scrollTop = 0;
+      const cur = panel.querySelector('.lay-opt.on') || panel.querySelector('.lay-opt');
+      if (cur && !isMobileLayout()) cur.focus({ preventScroll: true });
+    }
+  });
+  $('#layouts-grid')?.addEventListener('click', (e) => {
+    const b = e.target.closest('.lay-opt'); if (!b) return;
+    setLayout(+b.dataset.n, { layoutId: b.dataset.layoutId });
+  });
+  $('#lay-sync-list')?.addEventListener('click', (e) => {
+    const info = e.target.closest('.lay-info');
+    if (info) {
+      const key = info.dataset.syncInfo || info.closest('[data-sync-key]')?.dataset.syncKey;
+      const meta = SYNC_META.find((m) => m.key === key);
+      showToast(`${meta?.label || key}: ${meta?.desc || ''}`);
+      return;
+    }
+    const sw = e.target.closest('.lay-switch');
+    const labelRow = sw ? null : e.target.closest('.lay-sync-row');
+    const key = sw?.dataset.syncKey || labelRow?.dataset.syncKey;
+    if (!key || !(key in SYNC_DEFAULTS)) return;
+    setSyncKey(key, !sync[key]);
   });
   $('#layout-save').addEventListener('click', () => {
     const name = $('#layout-name').value.trim() || prompt('Layout name:', 'My Layout');
@@ -3282,6 +3709,7 @@
     const all = loadLayouts();
     all[name] = {
       n: panes.length,
+      layoutId: currentLayoutId,
       panes: panes.map((p) => ({
         symbol: p.symbol, tf: p.tf,
         enabled: { ...p.enabled }, pineEnabled: p.pineOn, hiddenInd: [...p.hiddenInd],
@@ -3519,7 +3947,7 @@
   if (savedSize.tz) $('#set-tz').value = savedSize.tz;
   if (savedSize.showLegend === false) $('#ohlc-legend').style.display = 'none';
 
-  if (savedSize.paneGap != null) {
+  if (savedSize.paneGap != null && $('#layout-gap')) {
     $('#layout-gap').value = String(savedSize.paneGap);
     document.documentElement.style.setProperty('--pane-gap', savedSize.paneGap + 'px');
   }
@@ -3553,6 +3981,17 @@
     watchlistDrawer: (open) => setWlDrawer(open),
     sync: () => ({ ...sync }),
     setSync: (key, on) => setSyncKey(key, on, { silent: true }),
+    layout: () => ({ id: currentLayoutId, count: panes.length, catalog: Object.fromEntries(Object.entries(LAYOUT_CATALOG).map(([n, arr]) => [n, arr.map((l) => l.id)])) }),
+    drawBar: () => ({ pos: fdb.pos ? { ...fdb.pos } : null, tools: [...fdb.tools], defaultTools: [...FDB_DEFAULT_TOOLS], allTools: FDB_TOOLS.map((t) => t.tool) }),
+    setDrawBarTools: (list) => {
+      const valid = [...new Set((Array.isArray(list) ? list : []).filter((t) => FDB_TOOL_MAP.has(t)))];
+      if (!valid.length) return null;
+      fdb.tools = valid;
+      if (currentTool && !fdb.tools.includes(currentTool)) setTool('');
+      saveDrawBar(); renderDrawBar(); clampDrawBar();
+      return { pos: fdb.pos ? { ...fdb.pos } : null, tools: [...fdb.tools] };
+    },
+    resetDrawBarPos: () => { fdb.pos = null; saveDrawBar(); clampDrawBar(); return { pos: null }; },
     loadSymbol,
     syncWatchlists: (override) => runWatchlistSync({ override, force: true }),
     wlSync: () => JSON.parse(JSON.stringify({ enabled: wlSync.enabled, lists: wlSync.lists, synced: wlSync.synced, lastSync: wlSync.lastSync, mapSize: Object.keys(wlSync.map).length })),
@@ -3567,6 +4006,134 @@
     clearCache: () => AM.clearCache(),
   };
 
+  /* ---- pane edge dragging: drag a boundary between two adjacent charts to
+     redistribute the space between them (replaces the removed Gap slider).
+     Only simple layouts (every pane a 1×1 grid cell) support it. ---- */
+  function paneCellSpan(p) {
+    const cs = (p.el.style.gridColumn || '').match(/(\d+)\s*\/\s*span\s+(\d+)/);
+    const rs = (p.el.style.gridRow || '').match(/(\d+)\s*\/\s*span\s+(\d+)/);
+    return { c: cs ? +cs[1] : 1, cs: cs ? +cs[2] : 1, r: rs ? +rs[1] : 1, rs: rs ? +rs[2] : 1 };
+  }
+  function allSimpleCells() {
+    if (!panes.length) return false;
+    return panes.every((p) => { const s = paneCellSpan(p); return s.cs === 1 && s.rs === 1; });
+  }
+  function frFromTemplate(val) {
+    if (!val) return null;
+    if (val.includes('repeat')) {
+      const m = /repeat\((\d+)/.exec(val); if (!m) return null;
+      const n = +m[1]; return new Array(n).fill(1 / n);
+    }
+    return val.split(/\s+/).map((s) => parseFloat(s));
+  }
+  function cumFr(fr) { const out = []; let s = 0; for (const f of fr) { s += f; out.push(s); } return out; }
+  function applyPaneFr(host, axis, fr) {
+    const val = fr.map((f) => (Math.max(0, Math.min(1, f)) * 100) + '%').join(' ');
+    if (axis === 'col') host.style.gridTemplateColumns = val; else host.style.gridTemplateRows = val;
+  }
+  function initPaneEdgeDrag() {
+    const host = $('#panes');
+    if (!host) return;
+    let drag = null;
+    const start = (e) => {
+      if (drag || !allSimpleCells()) return;
+      const W = host.clientWidth, H = host.clientHeight;
+      if (!W || !H) return;
+      const frc = frFromTemplate(host.style.gridTemplateColumns);
+      const frr = frFromTemplate(host.style.gridTemplateRows);
+      let axis = null, c = 0;
+      if (frc && frc.length >= 2) {
+        const cumc = cumFr(frc);
+        for (let i = 1; i < frc.length; i++) if (e.clientX >= W * cumc[i - 1] && e.clientX < W * cumc[i]) { axis = 'col'; c = i; break; }
+      }
+      if (!axis && frr && frr.length >= 2) {
+        const cumr = cumFr(frr);
+        for (let i = 1; i < frr.length; i++) if (e.clientY >= H * cumr[i - 1] && e.clientY < H * cumr[i]) { axis = 'row'; c = i; break; }
+      }
+      if (!axis) return;
+      drag = { axis, c, startX: e.clientX, startY: e.clientY, total: axis === 'col' ? W : H,
+        fr: axis === 'col' ? (frc || []).slice() : (frr || []).slice() };
+    };
+    const move = (e) => {
+      if (!drag) return;
+      const d = (drag.axis === 'col' ? e.clientX - drag.startX : e.clientY - drag.startY) / drag.total;
+      const ia = drag.c - 1, ib = drag.c;
+      const origA = drag.fr[ia];
+      const others = drag.fr.reduce((s, f, j) => (j !== ia && j !== ib ? s + f : s), 0);
+      let a = origA - d;
+      const minF = 0.05;
+      a = Math.max(minF, Math.min(1 - minF - others, a));
+      const b = (origA + drag.fr[ib]) - a;
+      drag.fr[ia] = a; drag.fr[ib] = b;
+      applyPaneFr(host, drag.axis, drag.fr);
+    };
+    const end = () => { drag = null; };
+    host.addEventListener('pointerdown', start);
+    host.addEventListener('pointermove', move);
+    host.addEventListener('pointerup', end);
+    host.addEventListener('pointercancel', end);
+  }
+  /* ---- AI Screener (Chartink preset for now; simple text conditions) ----
+     Supported condition syntax (one per line, all must hold; the symbol
+     prefix is optional and informational):
+       price > N | price < N | price >= N | price <= N
+       change > N% | change < N% | ... (change vs prev close)
+     A stock matches when it satisfies every condition; data comes from
+     the live quote store. */
+  function parseAiCond(line) {
+    const m = /^\s*([A-Za-z0-9&^._-]+\s+)?(price|change|close)\s*(>=|<=|>|<)\s*(-?[\d.]+)(%?)\s*$/.exec(String(line || ''));
+    if (!m) return null;
+    return { sym: m[1] ? m[1].toUpperCase() : null, field: m[2], op: m[3], val: parseFloat(m[4]), pct: m[5] === '%' };
+  }
+  function aiCondValue(sym, field) {
+    const p = watchlist.prices ? watchlist.prices.get(sym) : null;
+    if (!p || p.price == null) return null;
+    if (field === 'change') { const ref = p.prevClose ?? p.prev; if (ref == null) return null; return ((p.price - ref) / ref) * 100; }
+    return p.price;
+  }
+  function aiCondHolds(cond, sym) {
+    const v = aiCondValue(sym, cond.field);
+    if (v == null) return false;
+    if (cond.op === '>') return v > cond.val;
+    if (cond.op === '<') return v < cond.val;
+    if (cond.op === '>=') return v >= cond.val;
+    return v <= cond.val;
+  }
+  function renderAiResults() {
+    const host = $('#ai-scan-results');
+    if (!host) return;
+    const ta = $('#ai-cond-input');
+    const lines = (ta ? ta.value : '').split('\n').map((s) => s.trim()).filter(Boolean);
+    const bad = lines.filter((l) => !parseAiCond(l));
+    if (bad.length) { host.textContent = 'Unrecognized: ' + bad.join(' | '); return; }
+    if (!lines.length) { host.textContent = 'Add at least one condition.'; return; }
+    const conds = lines.map(parseAiCond);
+    const syms = watchlist.symbols;
+    // Each condition is a predicate over the live quote data; a stock matches
+    // when it satisfies every condition (the SYMBOL in a condition is
+    // informational — the comparison is evaluated for every stock).
+    const sets = conds.map((c) => syms.filter((s) => aiCondHolds(c, s)));
+    if (!sets.some((s) => s.length)) { host.textContent = 'No stock matches all conditions.'; return; }
+    const result = sets.reduce((a, b) => a.filter((x) => b.includes(x)));
+    if (!result.length) { host.textContent = 'No stock matches all conditions.'; return; }
+    host.textContent = 'Match: ' + result.join(' · ');
+  }
+  function runAiScan() { renderAiResults(); }
+  $('#ai-scan-btn')?.addEventListener('click', () => {
+    const p = $('#ai-scan-panel'); if (!p) return;
+    p.hidden = !p.hidden;
+    if (!p.hidden) renderAiResults();
+    closeTopPanels('#ai-scan-panel');
+  });
+  $('#ai-scan-now')?.addEventListener('click', () => { renderAiResults(); showToast('AI Screener scan run'); });
+  $('#ai-cond-input')?.addEventListener('input', () => renderAiResults());
+  let aiAutoTimer = null;
+  const aiAutoCb = $('#ai-auto');
+  if (aiAutoCb) aiAutoCb.addEventListener('change', () => {
+    if (aiAutoCb.checked) {
+      if (!aiAutoTimer) aiAutoTimer = setInterval(() => { if (isMarketOpenIST()) runAiScan(); }, 5 * 60 * 1000);
+    } else if (aiAutoTimer) { clearInterval(aiAutoTimer); aiAutoTimer = null; }
+  });
   buildThemeGrid();
   applyThemeToChrome();
   syncCustomColorInputs();
@@ -3575,5 +4142,9 @@
   syncRailToggles();
   applyChartSettings();
   setLayout(1);
+  renderDrawBar();
+  clampDrawBar();
+  requestAnimationFrame(() => clampDrawBar());   // layout may settle after first clamp
+  initPaneEdgeDrag();
   paintSyncUi();
 })();

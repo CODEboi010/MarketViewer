@@ -79,11 +79,77 @@ function yahooTicker(sym) {
   if (map[s]) return map[s];
   return SERVER_ALIAS[s] || (s.includes('.') ? s : s + '.NS');
 }
+/* ================= Timeframes (full TradingView interval set) =================
+   Yahoo only serves a fixed set of native intervals (1m,2m,5m,15m,30m,60m,1d,1wk,1mo),
+   so every other TradingView time interval is built by aggregating REAL provider
+   candles: intraday buckets are anchored to the NSE session open (09:15 IST =
+   03:45 UTC = 13500 s) and calendar intervals group by IST month/quarter/half/year.
+   Nothing here is synthetic — each bar's OHLCV comes from provider bars. */
 const TF_YAHOO = {
-  '1m': { interval: '1m', range: '5d' }, '2m': { interval: '2m', range: '5d' }, '3m': { interval: '5m', range: '5d' }, '5m': { interval: '5m', range: '5d' },
-  '15m': { interval: '15m', range: '5d' }, '30m': { interval: '30m', range: '1mo' }, '1H': { interval: '60m', range: '1mo' }, '4H': { interval: '60m', range: '3mo' },
-  '1D': { interval: '1d', range: '6mo' }, '1W': { interval: '1wk', range: '2y' }, '1M': { interval: '1mo', range: '5y' },
+  '1m':  { interval: '1m',  range: '7d' },
+  '2m':  { interval: '2m',  range: '5d' },
+  '3m':  { interval: '1m',  range: '7d',  step: 180 },
+  '5m':  { interval: '5m',  range: '5d' },
+  '10m': { interval: '5m',  range: '1mo', step: 600 },
+  '15m': { interval: '15m', range: '1mo' },
+  '30m': { interval: '30m', range: '1mo' },
+  '45m': { interval: '15m', range: '1mo', step: 2700 },
+  '1H':  { interval: '60m', range: '1mo' },
+  '2H':  { interval: '60m', range: '6mo', step: 7200 },
+  '3H':  { interval: '60m', range: '6mo', step: 10800 },
+  '4H':  { interval: '60m', range: '6mo', step: 14400 },
+  '1D':  { interval: '1d',  range: '1y' },
+  '1W':  { interval: '1wk', range: '5y' },
+  '1M':  { interval: '1mo', range: 'max' },
+  '3M':  { interval: '1mo', range: 'max', months: 3 },
+  '6M':  { interval: '1mo', range: 'max', months: 6 },
+  '12M': { interval: '1mo', range: 'max', months: 12 },
 };
+const SESSION_OPEN_UTC_SEC = 13500;   // 09:15 IST in UTC seconds-of-day
+const IST_OFFSET_SEC = 19800;         // +05:30
+/* Group provider bars into fixed intraday buckets (e.g. 15m x 3 -> 45m bars at
+   09:15, 10:00, 10:45 ...). Bucket timestamp = first real bar's timestamp. */
+function aggIntraday(cs, step) {
+  const out = []; let cur = null, key = null;
+  for (const c of cs) {
+    const k = Math.floor((c.t - SESSION_OPEN_UTC_SEC) / step);
+    if (k !== key) {
+      if (cur) out.push(cur);
+      key = k;
+      cur = { t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 };
+    } else {
+      if (c.h > cur.h) cur.h = c.h;
+      if (c.l < cur.l) cur.l = c.l;
+      cur.c = c.c; cur.v += c.v || 0;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+/* Group provider bars by calendar months (IST): 3 → quarters, 6 → halves, 12 → years. */
+function aggByMonths(cs, months) {
+  const out = []; let cur = null, key = null;
+  for (const c of cs) {
+    const d = new Date((c.t + IST_OFFSET_SEC) * 1000);
+    const k = Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / months);
+    if (k !== key) {
+      if (cur) out.push(cur);
+      key = k;
+      cur = { t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 };
+    } else {
+      if (c.h > cur.h) cur.h = c.h;
+      if (c.l < cur.l) cur.l = c.l;
+      cur.c = c.c; cur.v += c.v || 0;
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+function aggregateCandles(cs, spec) {
+  if (spec.step) return aggIntraday(cs, spec.step);
+  if (spec.months) return aggByMonths(cs, spec.months);
+  return cs;
+}
 async function yahooCandlesAny(ticker, interval, range) {
   let lastErr = null;
   for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
@@ -108,7 +174,8 @@ async function yahooCandlesHost(host, ticker, interval, range) {
   return { candles, price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime, currency: r.meta.currency || 'INR' };
 }
 async function realCandles(sym, tf, signal) {
-  const TF = TF_YAHOO[tf] || TF_YAHOO['5m'];
+  const TF = TF_YAHOO[tf];
+  if (!TF) throw new Error('unsupported timeframe: ' + tf);
   let dhanErr = null;
   if (dhanConfigured) {
     try {
@@ -117,7 +184,11 @@ async function realCandles(sym, tf, signal) {
     } catch (e) { dhanErr = e; }
   }
   const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, TF.range);
-  return { candles: y.candles, price: y.price ?? y.candles[y.candles.length - 1].c, prevClose: y.prevClose ?? y.candles[0].o, asOf: y.asOf || y.candles[y.candles.length - 1].t, source: 'Yahoo feed', currency: y.currency };
+  const candles = aggregateCandles(y.candles, TF);
+  return {
+    candles, price: y.price ?? candles[candles.length - 1].c, prevClose: y.prevClose ?? candles[0].o,
+    asOf: y.asOf || candles[candles.length - 1].t, source: 'Yahoo feed', currency: y.currency,
+  };
 }
 
 /* ================= NSE website (best-effort, cookie session) ================= */
@@ -251,14 +322,31 @@ async function dhanQuotes(symbols) {
   }
   return out;
 }
-function aggCandles(cs, n) {
-  const out = [];
-  for (let i = 0; i < cs.length; i += n) {
-    const g = cs.slice(i, i + n);
-    out.push({ t: g[0].t, o: g[0].o, h: Math.max(...g.map((x) => x.h)), l: Math.min(...g.map((x) => x.l)), c: g[g.length - 1].c, v: g.reduce((a, x) => a + x.v, 0) });
+/* Calendar week (Monday, IST) grouping for provider daily candles. */
+function aggWeeks(cs) {
+  const out = []; let cur = null, key = null;
+  for (const c of cs) {
+    const d = new Date((c.t + IST_OFFSET_SEC) * 1000);
+    const day = (d.getUTCDay() + 6) % 7;   // Monday = 0
+    const k = Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day) / (7 * 86400000));
+    if (k !== key) {
+      if (cur) out.push(cur);
+      key = k;
+      cur = { t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 };
+    } else {
+      if (c.h > cur.h) cur.h = c.h;
+      if (c.l < cur.l) cur.l = c.l;
+      cur.c = c.c; cur.v += c.v || 0;
+    }
   }
+  if (cur) out.push(cur);
   return out;
 }
+const DHAN_TF = {
+  '1m': [1, 1], '2m': [1, 2], '3m': [1, 3], '5m': [5, 1], '10m': [5, 2], '15m': [15, 1], '30m': [15, 2], '45m': [15, 3],
+  '1H': [60, 1], '2H': [60, 2], '3H': [60, 3], '4H': [60, 4],
+};
+const DHAN_CAL_MONTHS = { '3M': 3, '6M': 6, '12M': 12 };
 async function dhanCandles(sym, tf) {
   const map = await ensureScripMap();
   const e = map.get(sym.toUpperCase());
@@ -271,20 +359,21 @@ async function dhanCandles(sym, tf) {
     if (!root) return null;
     return root.open.map((_, i) => ({ t: Number(root.timestamp?.[i]) || 0, o: root.open[i], h: root.high[i], l: root.low[i], c: root.close[i], v: root.volume?.[i] || 0 }));
   };
-  if (tf === '1D' || tf === '1W' || tf === '1M') {
-    const from = new Date(now - (tf === '1D' ? 400 : 2500) * 864e5);
+  if (tf === '1D' || tf === '1W' || tf === '1M' || tf in DHAN_CAL_MONTHS) {
+    const from = new Date(now - (tf === '1D' ? 400 : 3650) * 864e5);
     data = await dhanPost('/charts/historical', { securityId: e.id, exchangeSegment: e.segment, instrument: 'EQUITY', expiryCode: 0, oi: false, fromDate: fmt(from), toDate: fmt(now) });
     candles = toArr(data) || [];
-    if (tf === '1W') candles = aggCandles(candles, 5);
-    if (tf === '1M') candles = aggCandles(candles, 21);
+    if (tf === '1W') candles = aggWeeks(candles);
+    else if (tf === '1M') candles = aggByMonths(candles, 1);
+    else if (tf in DHAN_CAL_MONTHS) candles = aggByMonths(candles, DHAN_CAL_MONTHS[tf]);
   } else {
-  const ivMap = { '1m': [1, 1], '2m': null, '3m': [1, 3], '5m': [5, 1], '15m': [15, 1], '30m': [15, 2], '1H': [60, 1], '4H': [60, 4] };
-    const spec = ivMap[tf];
+    const spec = DHAN_TF[tf];
     if (!spec) throw new Error('unsupported tf for Dhan: ' + tf);
     const from = new Date(now - 10 * 864e5);
     data = await dhanPost('/charts/intraday', { securityId: e.id, exchangeSegment: e.segment, instrument: 'EQUITY', interval: spec[0], oi: false, fromDate: fmt(from), toDate: fmt(now) });
     candles = toArr(data) || [];
-    if (spec[1] > 1) candles = aggCandles(candles, spec[1]);
+    // Align aggregated buckets to the session open (Dhan 1m/5m/15m/60m bars are session-aligned).
+    if (spec[1] > 1) candles = aggIntraday(candles, spec[0] * 60 * spec[1]);
   }
   candles = candles.filter((c) => c.t > 0).sort((a, b) => a.t - b.t);
   return { candles, source: 'Dhan (real-time feed)', asOf: candles.length ? candles[candles.length - 1].t : undefined };

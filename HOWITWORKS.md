@@ -115,30 +115,48 @@ There is no synthetic fallback.
 
 ## 4. Timeframe mapping
 
-MarketViewer's timeframe is mapped to provider interval and range:
+MarketViewer's timeframe is mapped in `data.js` (`TF_MAP`) to a
+provider interval and range, then aggregated to the exact interval when the
+provider does not offer it (`step` in seconds, or `months` for multi-month
+bars):
 
-| UI timeframe | Yahoo interval | Range |
-|---|---:|---:|
-| `1m` | `1m` | `5d` |
-| `2m` | `2m` | `5d` |
-| `3m` | `5m` | `5d` |
-| `5m` | `5m` | `5d` |
-| `15m` | `15m` | `5d` |
-| `30m` | `30m` | `1mo` |
-| `1H` | `60m` | `1mo` |
-| `4H` | `60m` | `3mo` |
-| `1D` | `1d` | `6mo` |
-| `1W` | `1wk` | `2y` |
-| `1M` | `1mo` | `5y` |
+| UI timeframe | Yahoo interval | Range | Built by |
+|---|---:|---:|---|
+| `1m` | `1m` | `7d` | provider |
+| `2m` | `2m` | `5d` | provider |
+| `3m` | `1m` | `7d` | aggregate 180 s |
+| `5m` | `5m` | `5d` | provider |
+| `10m` | `5m` | `1mo` | aggregate 600 s |
+| `15m` | `15m` | `1mo` | provider |
+| `30m` | `30m` | `1mo` | provider |
+| `45m` | `15m` | `1mo` | aggregate 2700 s |
+| `1H` | `60m` | `1mo` | provider |
+| `2H` | `60m` | `6mo` | aggregate 7200 s |
+| `3H` | `60m` | `6mo` | aggregate 10800 s |
+| `4H` | `60m` | `6mo` | aggregate 14400 s |
+| `1D` | `1d` | `1y` | provider |
+| `1W` | `1wk` | `5y` | provider |
+| `1M` | `1mo` | `max` | provider |
+| `3M` | `1mo` | `max` | aggregate 3 months |
+| `6M` | `1mo` | `max` | aggregate 6 months |
+| `12M` | `1mo` | `max` | aggregate 12 months |
+
+The same aggregation exists twice: `server.mjs` (`aggIntraday`,
+`aggByMonths`, `aggWeeks`, `realCandles`) for the API path, and `data.js`
+(`aggCandlesClient`) for the direct-Yahoo fallback. Buckets are built from
+real provider candles only, so an aggregation can never invent sub-minute
+bars; `1s`–`45s` are listed in the menu but disabled ("live ticks needed")
+until a real-time tick feed exists.
 
 In the UI these intervals sit behind one compact top-bar dropdown button
 showing the active interval (for example `5m ▾`). Clicking it opens a
-TradingView-style interval grid (`#tf-menu`); `app.js` (`setTfMenu`) anchors
-the menu under the button with fixed positioning and clamps it inside the
-viewport so it also fits mobile screens where the selector wraps to its own
-row. Arrow keys move between options, Enter/click applies the interval to the
-active chart (and to every chart when **Timeframe** sync is on), and Escape or
-an outside click closes the menu.
+TradingView-style interval menu (`#tf-menu`) grouped into Seconds (disabled),
+Minutes, Hours, Days, Weeks and Months; `app.js` (`setTfMenu`) anchors the
+menu under the button with fixed positioning and clamps it inside the viewport
+so it also fits mobile screens where the selector wraps to its own row. Arrow
+keys move between options, Enter/click applies the interval to the active
+chart (and to every chart when **Timeframe** sync is on), and Escape or an
+outside click closes the menu.
 
 Dhan supports its own intraday and historical intervals. MarketViewer
 aggregates Dhan bars for timeframes such as `3m`, `30m`, `4H`, `1W`, and `1M`
@@ -308,8 +326,15 @@ The active pane is the target for:
 - Pine execution
 - Watchlist selection
 
-The layout system changes the number of panes from 1 through 12 and assigns
-grid rows/columns. Pane loading is staggered so a 12-pane layout does not
+The layout system changes the number of panes from 1 through 16 and assigns
+grid rows/columns; the **Layouts ▾** panel renders every arrangement in
+`LAYOUT_CATALOG` (55 options across 1–10, 12, 14 and 16 panes) and
+`setLayout(n, { layoutId })` applies inline `gridColumn`/`gridRow` spans per
+pane. Dragging the boundary strip between two adjacent charts redistributes
+the space between them (`initPaneEdgeDrag`: only for simple layouts where
+every pane is a 1×1 cell; it rewrites the grid track fractions with a 5%
+minimum per track). This replaced the old Gap slider.
+Pane loading is staggered so a 16-pane layout does not
 create one large burst of network work.
 
 Time navigation is endless: `chart.offset` (bars scrolled back from the live
@@ -319,7 +344,10 @@ guards against absurd magnitudes. `_offsetBounds()` is still used by `Home` and
 `End`, which jump to the real data edges. `visible()` returns an unclamped
 window start (it can be negative, or past the end), so panning moves the bars
 at their true x position instead of pinning them to an edge; `draw()` clamps
-only the loop indices (`from = max(0, start)`). When the viewport is entirely
+only the loop indices (`from = max(0, floor(start))`), because `offset` stays
+fractional: `visible()` no longer floors it, which makes wheel zoom keep the
+bar under the cursor exactly in place (the ticks sub-chart floors only where
+it indexes its array). When the viewport is entirely
 past the data, `draw()` keeps the last price scale (so the axis stays stable),
 paints an empty grid, and skips series drawing instead of failing on missing
 bars. The time axis extrapolates timestamps past the data edges with the
@@ -431,7 +459,7 @@ pane immediately.
 The **Sync** button in the top bar opens a **Sync in layout** popover (same
 bottom-sheet treatment on mobile). Sync is per-layout (state in
 `am-fast-sync-v1`, defaults symbol/timeframe/indicators/crosshair ON,
-drawings/range OFF) and only applies when 2+ charts are in the layout.
+drawings/time/range OFF) and only applies when 2+ charts are in the layout.
 
 Options:
 
@@ -443,8 +471,11 @@ Options:
   mirrored to every chart regardless of symbol; turning it OFF copies the shared
   drawings back into each chart's per-symbol store so visuals don't change.
 - **Crosshair** — hover time mirrors to other charts by timestamp index.
-- **Date range** — pan/zoom is mirrored across charts by time range (so mixed
-  timeframes stay aligned).
+- **Time** — the right-edge bar time is mirrored (`applyRightEdgeTime`), so
+  charts with different timeframes show the same latest moment without
+  forcing the same zoom level.
+- **Date range** — pan/zoom is mirrored across charts by exact time range
+  (`viewRange()` → `applyTimeRange()`), so mixed timeframes stay aligned.
 
 Implementation notes:
 
@@ -455,9 +486,11 @@ Implementation notes:
   active pane. Loads are staggered (90 ms) to avoid provider bursts.
 - `loadSymbol()` loads the active pane and, when Symbol sync is ON, loads the
   same symbol on other panes (keeping their own TF when Timeframe sync is OFF).
-- `chart.js` exposes `onViewChange` / `viewRange()` / `applyTimeRange()` for
-  range sync; keyboard pan/zoom targets the active chart only (`isActive` guard)
-  and is mirrored through `onViewChange` when Date range sync is ON.
+- `chart.js` exposes `onViewChange` / `viewRange()` / `applyTimeRange()` /
+  `applyRightEdgeTime()` for range and time sync; keyboard pan/zoom targets the
+  active chart only (`isActive` guard) and is mirrored through `onViewChange`
+  when Date range sync is ON (time-only sync broadcasts the right edge via
+  `broadcastRightEdge()`).
 - **All / None** bulk actions seed from the active chart (symbol+timeframe
   reloads are awaited before range is linked; in-flight "All" is cancelled by
   "None" or any manual toggle).
@@ -465,6 +498,9 @@ Implementation notes:
   `{symbol,tf,enabled,pineEnabled,hiddenInd}` plus `sync`; loading restores the
   sync state, rebuilds panes, and loads each pane with its own timeframe.
   The layouts list shows per-pane timeframes (e.g. `5m / 1D`).
+- The **Layouts ▾** panel puts the arrangement grid first and the **Sync in
+  layout** switches at the bottom as pill rows (Symbol, Interval, Crosshair,
+  Time, Date range) with info (i) buttons that explain each option.
 
 ## 11. Drawings
 
@@ -503,6 +539,17 @@ The active chart owns the editing interaction. After a change:
 3. Other panes showing the same symbol receive a cloned drawing array.
 4. The symbol's undo history is updated.
 5. LocalStorage is written.
+
+### 11.1 Floating draw toolbar
+
+A draggable white pill (`#float-drawbar`) floats inside `#chart-wrap` with a
+drag handle (`#fdb-handle`, pointer capture) and buttons for the chosen tools.
+The ⚙ button (`#fdb-edit`) opens a tool editor listing all 24 drawing tools;
+ticking them changes the bar (minimum 1, with a toast when removing the last).
+Position and tool list persist in `am-fast-drawbar-v1` (`{pos, tools}`),
+are clamped inside the chart on resize/engine change, and can be reset from
+`window.MARKETVIEWER.resetDrawBarPos()`; `drawBar()` and
+`setDrawBarTools([...])` expose the state for tests.
 
 The chart context menu also provides an object tree for drawings and Pine
 scripts.
@@ -582,6 +629,26 @@ It runs on load (when the last sync is older than a minute), every 15 minutes
 while the tab is visible, and from the **Sync now** button. A failed sync never
 touches the lists.
 
+### 13.2 AI Screener
+
+The **🤖 AI Screener** topbar button opens `#ai-scan-panel`. The engine is the
+Chartink preset for now (link to
+`https://chartink.com/screener/copy-copy-stockman1`; a Chartink page cannot be
+scraped safely, so it is only linked). Conditions are text lines, one per line,
+and a stock matches when it satisfies every condition:
+
+```text
+price > 1000        price < 2000
+change > 2%         change <= -1%
+RELIANCE price > 900   (symbol prefix is accepted but ignored)
+```
+
+`parseAiCond()` parses a line, `aiCondValue()` reads the real quote from
+`watchlist.prices` (price, or change vs previous close), and
+`renderAiResults()` intersects the per-condition matches. Lines that do not
+parse are reported as "Unrecognized". **Scan now** runs a scan; **Auto every 5
+min** repeats it every five minutes while the market is open in IST.
+
 ## 14. Other persisted data
 
 MarketViewer uses browser localStorage for:
@@ -595,6 +662,7 @@ MarketViewer uses browser localStorage for:
 | `am-fast-chartsize-v1` | Chart theme, interface theme, accent, custom chart colors, scale, pane sizes, stock-info height, axis width, gaps, and indicator preferences |
 | `am-fast-pine-v1` | Saved Pine scripts |
 | `am-fast-layouts-v1` | Named layouts |
+| `am-fast-drawbar-v1` | Floating draw toolbar position and tool list |
 | `am-fast-templates-v1` | Custom chart templates |
 | `am-fast-watchlist-v1` | Legacy single watchlist |
 | `am-fast-watchlists-v2` | Multiple watchlists |
