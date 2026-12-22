@@ -254,8 +254,10 @@ exchange-grade real time without authenticated Dhan credentials.
   history range is 1y, or 2y when a clause asks for a lookback over 180 bars
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
-- Matches are listed with their live price and change; clicking one opens
-  that stock on the chart
+- Matches are listed on the right with their live price and change; clicking one
+  opens its chart inside the screener (with a timeframe selector), so you can
+  flip through filtered stocks without leaving the screen or changing the main
+  layout behind it
 
 ### Indicators
 

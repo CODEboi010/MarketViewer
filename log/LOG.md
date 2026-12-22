@@ -479,4 +479,11 @@ TradingView widget toggle, console-verified at each step.
 - **Note:** quote-only conditions still run over the quoted symbols (the watchlists + open charts), since live quotes do not exist for the whole market.
 - **Docs:** README (AI Screener, API table) and HOWITWORKS §13.2 updated.
 
+## Iter 62 - AI Screener opens the chart inside the screener, filtered list on the right
+
+- **Change:** clicking a filtered stock no longer loads it into the main chart and closes the screener. A second `AM.FastChart` is embedded in the AI workspace (`#ai-chart-canvas`) and loads that symbol from `/api/candles`, with a 5m/15m/1H/1D selector and an OHLC header. The main layout behind the screener is untouched.
+- **Layout:** the workspace is now conditions · chart · matches on wide screens; under 1150px the chart shares the top row with the conditions and the matches move to a full-width row below; on phones everything stacks. Verified live at 1280×800, 1000×700 and 390×844 with no vertical overflow.
+- **Details:** the embedded chart gets its own keyboard focus guard (`isActive`), so arrow keys do not pan the main chart while the screener is open; the theme/accent/timezone follow the app settings, and the empty state shows loading/error text over the chart area.
+- **Docs:** README (AI Screener) and HOWITWORKS §13.2 updated.
+
 <!-- NEXT -->

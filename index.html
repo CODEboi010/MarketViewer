@@ -639,6 +639,20 @@ plot(slow, "Slow EMA", color.red)
         </div>
         <div id="ai-scan-status" class="hint"></div>
       </section>
+      <section class="ai-scan-chart">
+        <div class="ai-chart-head">
+          <span id="ai-chart-sym" class="ai-chart-sym">Chart</span>
+          <span id="ai-chart-sub" class="ai-chart-sub"></span>
+          <span class="spacer"></span>
+          <select id="ai-chart-tf" aria-label="Screener chart timeframe">
+            <option value="5m">5m</option><option value="15m">15m</option><option value="1H">1H</option><option value="1D" selected>1D</option>
+          </select>
+        </div>
+        <div id="ai-chart-host" class="ai-chart-host">
+          <canvas id="ai-chart-canvas" class="ai-chart-canvas" aria-label="Screener chart"></canvas>
+          <div id="ai-chart-empty" class="ai-chart-empty">Pick a stock from the list to open its chart here.</div>
+        </div>
+      </section>
       <section class="ai-scan-main">
         <div class="ai-scan-main-head"><span class="set-sub">Matches</span><span id="ai-scan-count" class="ai-scan-count"></span></div>
         <div id="ai-scan-results" class="ai-scan-results"></div>

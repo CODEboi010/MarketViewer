@@ -776,7 +776,7 @@
         if (sync.crosshair) for (const q of panes) if (q !== p && q.chart) q.chart.setHoverAt(c ? c.t : null);
       },
       onViewChange: (src) => broadcastTimeRange(src),
-      isActive: () => p === activePane(),
+      isActive: () => p === activePane() && !$('#ai-scan-modal')?.hidden,
       onDrawingChange: (arr) => applyDrawings(p.symbol, arr, p),
       onDrawingDrag: (arr) => broadcastDrawings(p.symbol, arr, p),
       onDrawingComplete: (d) => {
@@ -4748,9 +4748,56 @@
   $('#ai-cond-input')?.addEventListener('input', () => renderAiResults());
   $('#ai-scan-results')?.addEventListener('click', (e) => {
     const row = e.target.closest('.ai-match'); if (!row) return;
-    loadSymbol(row.dataset.sym, state.tf);
-    closeAiScan();
+    aiOpenChart(row.dataset.sym);
   });
+  /* Embedded screener chart: clicking a filtered stock opens it here (the
+     main layout behind the screener is untouched). */
+  let aiChart = null, aiChartSym = null, aiChartTf = '1D', aiChartSeq = 0;
+  function aiChartInstance() {
+    if (aiChart) return aiChart;
+    const canvas = $('#ai-chart-canvas');
+    if (!canvas) return null;
+    aiChart = new AM.FastChart(canvas, {
+      isActive: () => !$('#ai-scan-modal')?.hidden,
+      onHover: (c) => {
+        if (!c) return;
+        const sub = $('#ai-chart-sub');
+        if (sub) sub.textContent = 'O ' + AM.fmtPrice(c.o) + '  H ' + AM.fmtPrice(c.h) + '  L ' + AM.fmtPrice(c.l) + '  C ' + AM.fmtPrice(c.c);
+      },
+    });
+    aiChart.theme = state.chartTheme;
+    aiChart.accent = state.accent;
+    aiChart.customColors = state.customColors;
+    aiChart.tz = savedSize.tz || 'Asia/Kolkata';
+    return aiChart;
+  }
+  async function aiOpenChart(sym, tf) {
+    if (!sym) return;
+    const ch = aiChartInstance(); if (!ch) return;
+    aiChartSym = sym;
+    aiChartTf = tf || $('#ai-chart-tf')?.value || aiChartTf;
+    const symEl = $('#ai-chart-sym'); if (symEl) symEl.textContent = sym;
+    const tfEl = $('#ai-chart-tf'); if (tfEl) tfEl.value = aiChartTf;
+    const empty = $('#ai-chart-empty');
+    if (empty) { empty.hidden = false; empty.textContent = 'Loading ' + sym + ' ' + aiChartTf + '…'; }
+    const seq = ++aiChartSeq;
+    try {
+      const r = await fetch('/api/candles?symbol=' + encodeURIComponent(sym) + '&tf=' + encodeURIComponent(aiChartTf));
+      const j = await r.json();
+      if (seq !== aiChartSeq) return;
+      if (!Array.isArray(j.candles) || !j.candles.length) throw new Error(j.error || 'no candles');
+      ch.setData(j.candles, {});
+      ch.offset = 0; ch.spacing = 9;
+      ch.resize(); ch.dirty = true;
+      const last = j.candles[j.candles.length - 1];
+      const sub = $('#ai-chart-sub');
+      if (sub) sub.textContent = 'O ' + AM.fmtPrice(last.o) + '  H ' + AM.fmtPrice(last.h) + '  L ' + AM.fmtPrice(last.l) + '  C ' + AM.fmtPrice(last.c);
+      if (empty) empty.hidden = true;
+    } catch (e) {
+      if (empty) { empty.hidden = false; empty.textContent = 'Could not load ' + sym + ': ' + String(e.message || e); }
+    }
+  }
+  $('#ai-chart-tf')?.addEventListener('change', () => { if (aiChartSym) aiOpenChart(aiChartSym, $('#ai-chart-tf').value); });
   let aiAutoTimer = null;
   const aiAutoCb = $('#ai-auto');
   if (aiAutoCb) aiAutoCb.addEventListener('change', () => {

@@ -687,8 +687,12 @@ is shown in the status line ("Fetching daily history… 120/2624 · 5 matches"),
 too. Symbols with no history are counted and reported.
 
 `renderAiResults()` / `runAiScan()` fill the status line and list each match
-as a `.ai-match` row with its live price and change (clicking a row loads that
-symbol and closes the workspace). Lines that do not parse are reported as
+as a `.ai-match` row with its live price and change. Clicking a row opens that
+stock in the embedded screener chart (`#ai-chart-canvas`, a second
+`AM.FastChart` fed by `/api/candles` with its own 5m/15m/1H/1D selector)
+instead of touching the main layout, and the filtered list stays on the right.
+The workspace is a three-column grid (conditions · chart · matches) on wide
+screens, a two-row grid under 1150px, and a single stacked column on phones. Lines that do not parse are reported as
 "Unrecognized"; custom Chartink formulas (`^…^`) cannot be evaluated, so
 that comparison is false and the formula is listed in the status note
 ("Skipped: …") while the rest of the scan still runs. **Scan now** runs a scan; **Auto every 5
