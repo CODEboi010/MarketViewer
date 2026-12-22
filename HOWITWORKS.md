@@ -631,7 +631,9 @@ touches the lists.
 
 ### 13.2 AI Screener
 
-The **🤖 AI Screener** topbar button opens `#ai-scan-panel`. The engine is the
+The **🤖 AI Screener** topbar button opens its own window (`#ai-scan-modal`,
+a centered `.modal` card like Fundamentals/News; full-screen on phones, closed
+by ×, Escape, or a backdrop click). The engine is the
 Chartink preset for now (link to
 `https://chartink.com/screener/copy-copy-stockman1`; a Chartink page cannot be
 scraped safely, so it is only linked). Conditions are text lines, one per line,

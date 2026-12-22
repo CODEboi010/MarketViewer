@@ -228,8 +228,9 @@ exchange-grade real time without authenticated Dhan credentials.
 
 ### AI Screener
 
-- Topbar **🤖 AI Screener** button opens a panel with the Chartink Technical
-  Analysis Scanner preset link (https://chartink.com/screener/copy-copy-stockman1)
+- Topbar **🤖 AI Screener** button opens its own window with the Chartink
+  Technical Analysis Scanner preset link
+  (https://chartink.com/screener/copy-copy-stockman1)
 - Add text conditions (one per line): `price > N`, `price < N`,
   `price >= N`, `price <= N`, `change > N%`, `change < N%`, or with an
   ignored symbol prefix. A stock matches when it satisfies every condition

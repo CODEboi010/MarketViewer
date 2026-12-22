@@ -417,4 +417,11 @@ TradingView widget toggle, console-verified at each step.
 - **Verified live (Chrome, localhost:5173):** no fresh console errors; timeframe menu switches to 1H and back to 5m; Extra menu lists the six moved buttons and stays inside a 390×844 viewport; layouts sync switch toggles `symbol` and the info button toasts "Symbol: Same stock or index on every chart"; drawbar min-1 rule toasts and keeps the last tool; dark theme styles the Extra menu; mobile has no horizontal overflow and the drawbar stays inside the chart.
 - **Docs:** README (timeframes, layouts, floating drawbar, AI Screener) and HOWITWORKS (§4 timeframe table, §8 panes, §10.5 sync, §11.1 drawbar, §13.2 AI Screener, §14 storage) updated.
 
+## Iter 55 - AI Screener opens its own window
+
+- **Change:** the 🤖 AI Screener topbar button now opens a modal window instead of an inline topbar dropdown. The window (`#ai-scan-modal`, `.modal-card.ai-scan-card`) has a title bar ("AI Screener", subtitle, × close), the Chartink preset link, the conditions textarea, Scan now / Auto every 5 min, and the results line, over a dimmed backdrop. It closes with ×, Escape, or a backdrop click, and it is full-screen on phones like the other modals.
+- **Code:** index.html moves the markup next to the other modals; app.js removes `#ai-scan-panel` from `topPanelSelectors` and adds `openAiScan()` / `closeAiScan()` (opening also closes any open topbar panel); style.css adds `.ai-scan-card` / `.ai-scan-body` (dark theme comes from the shared `.modal-card` rules).
+- **Verified live (Chrome, localhost:5173):** clicking AI Screener shows the centered window (full-screen under the 820px breakpoint), `price > 1000` still matches against live quotes, and × / Escape / backdrop all close it with no console errors.
+- **Docs:** README and HOWITWORKS §13.2 updated.
+
 <!-- NEXT -->

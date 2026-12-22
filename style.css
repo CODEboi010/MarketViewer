@@ -306,6 +306,12 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .modal-close { font-size: 22px; line-height: 1; padding: 2px 8px; color: #787b86; }
 .modal-close:hover { background: #f0f3fa; color: #131722; }
 .fund-body { overflow: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+.ai-scan-card { width: min(620px, 96vw); }
+.ai-scan-body { overflow: auto; padding: 14px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+.ai-scan-body textarea { width: 100%; resize: vertical; min-height: 96px; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.ai-scan-body .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.ai-scan-body .row button { padding: 6px 12px; }
+.ai-scan-body #ai-scan-results { min-height: 18px; }
 .fund-section-title { font-weight: 700; font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: #787b86; margin-bottom: 6px; }
 .fund-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(158px, 1fr)); gap: 8px; }
 .fund-cell { border: 1px solid #e0e3eb; border-radius: 6px; padding: 7px 9px; background: #fbfcfe; min-width: 0; }
@@ -913,7 +919,7 @@ body.ui-dark .search-popup-title, body.ui-dark .search-filters { border-color: v
   .modal { padding: 0; }
   .modal-card { width: 100vw; height: 100vh; height: 100dvh; max-height: 100dvh; border-radius: 0; }
   .modal-head { padding: 12px 12px; }
-  .fund-body, .pf-body, .cal-body { padding: 10px 12px 16px; }
+  .fund-body, .pf-body, .cal-body, .ai-scan-body { padding: 10px 12px 16px; }
   .pf-toolbar { padding: 8px 12px; }
   .pf-toolbar .mini-input { flex: 1 1 92px; width: auto; min-width: 0; }
   .pf-exec { flex: 1 1 auto; }

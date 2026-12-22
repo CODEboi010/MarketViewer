@@ -2127,7 +2127,7 @@
   /* ---------------- mobile layout: watchlist drawer + panel dismissal (Feature 11) ---------------- */
   const mobileMQ = window.matchMedia('(max-width: 820px), (max-height: 500px)');
   const isMobileLayout = () => mobileMQ.matches;
-  const topPanelSelectors = ['#ind-panel', '#sync-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel', '#ai-scan-panel'];
+  const topPanelSelectors = ['#ind-panel', '#sync-panel', '#settings-panel', '#layouts-panel', '#templates-panel', '#export-panel'];
   function closeTopPanels(except) {
     for (const sel of topPanelSelectors) {
       if (sel === except) continue;
@@ -4119,12 +4119,19 @@
     host.textContent = 'Match: ' + result.join(' · ');
   }
   function runAiScan() { renderAiResults(); }
-  $('#ai-scan-btn')?.addEventListener('click', () => {
-    const p = $('#ai-scan-panel'); if (!p) return;
-    p.hidden = !p.hidden;
-    if (!p.hidden) renderAiResults();
-    closeTopPanels('#ai-scan-panel');
-  });
+  /* AI Screener opens as its own window (modal), like Fundamentals/News. */
+  const aiModal = $('#ai-scan-modal');
+  function openAiScan() {
+    if (!aiModal) return;
+    aiModal.hidden = false;
+    closeTopPanels('#ai-scan-modal');
+    renderAiResults();
+  }
+  function closeAiScan() { if (aiModal) aiModal.hidden = true; }
+  $('#ai-scan-btn')?.addEventListener('click', () => { if (aiModal && aiModal.hidden) openAiScan(); else closeAiScan(); });
+  $('#ai-scan-close')?.addEventListener('click', closeAiScan);
+  aiModal?.addEventListener('click', (e) => { if (e.target === aiModal) closeAiScan(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !aiModal?.hidden) closeAiScan(); });
   $('#ai-scan-now')?.addEventListener('click', () => { renderAiResults(); showToast('AI Screener scan run'); });
   $('#ai-cond-input')?.addEventListener('input', () => renderAiResults());
   let aiAutoTimer = null;

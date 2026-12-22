@@ -202,15 +202,6 @@
       <div class="exp-actions"><button type="button" data-export="portfolio:holdings" id="exp-pf-holdings">Holdings CSV</button><button type="button" data-export="portfolio:trades" id="exp-pf-trades">Trades CSV</button><button type="button" data-export="portfolio:json" id="exp-pf-json">JSON</button></div>
     </div>
   </div>
-  <div id="ai-scan-panel" class="ind-panel" hidden role="dialog" aria-label="AI Screener">
-    <div class="set-title">AI Screener</div>
-    <p class="hint">For now the engine is the Chartink Technical Analysis Scanner preset. Add your own conditions (one per line); a stock matches when every condition holds. Supported: <code>price &gt; N</code>, <code>price &lt; N</code>, <code>change &gt; N%</code> (the symbol in a condition is ignored).</p>
-    <div class="row"><a id="ai-chartink-link" class="screener-link" href="https://chartink.com/screener/copy-copy-stockman1" target="_blank" rel="noopener">Open Chartink Technical Analysis Scanner ↗</a></div>
-    <div class="set-sub">Conditions</div>
-    <textarea id="ai-cond-input" rows="4" placeholder="RELIANCE price &gt; 1000&#10;NIFTY change &gt; 2%"></textarea>
-    <div class="row"><button id="ai-scan-now" type="button">Scan now</button><label><input type="checkbox" id="ai-auto"> Auto every 5 min</label></div>
-    <div id="ai-scan-results" class="hint"></div>
-  </div>
   <div class="tf-group" id="engine-group" role="tablist" aria-label="Chart engine">
     <button data-engine="canvas" class="on">My chart</button><button data-engine="tv">TradingView</button>
   </div>
@@ -588,6 +579,26 @@ plot(slow, "Slow EMA", color.red)
       <button id="news-refresh" type="button" title="Refresh market news">↻ Refresh</button>
     </div>
     <div id="news-body" class="news-body"><p class="hint">Loading…</p></div>
+  </div>
+</div>
+
+<div id="ai-scan-modal" class="modal" hidden>
+  <div class="modal-card ai-scan-card" role="dialog" aria-modal="true" aria-labelledby="ai-scan-title">
+    <div class="modal-head">
+      <div>
+        <div id="ai-scan-title" class="modal-title">AI Screener</div>
+        <div class="modal-sub">Chartink Technical Analysis Scanner preset · auto-scan every 5 min while the market is open</div>
+      </div>
+      <button id="ai-scan-close" class="modal-close" type="button" aria-label="Close AI Screener">×</button>
+    </div>
+    <div class="ai-scan-body">
+      <p class="hint">Add your own conditions (one per line); a stock matches when every condition holds. Supported: <code>price &gt; N</code>, <code>price &lt; N</code>, <code>change &gt; N%</code> (the symbol in a condition is ignored). Results use the real live quotes of the watchlist.</p>
+      <div class="row"><a id="ai-chartink-link" class="screener-link" href="https://chartink.com/screener/copy-copy-stockman1" target="_blank" rel="noopener">Open Chartink Technical Analysis Scanner ↗</a></div>
+      <div class="set-sub">Conditions</div>
+      <textarea id="ai-cond-input" rows="5" placeholder="price &gt; 1000&#10;change &gt; 2%"></textarea>
+      <div class="row"><button id="ai-scan-now" type="button">Scan now</button><label><input type="checkbox" id="ai-auto"> Auto every 5 min</label></div>
+      <div id="ai-scan-results" class="hint"></div>
+    </div>
   </div>
 </div>
 
