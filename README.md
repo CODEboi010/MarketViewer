@@ -246,7 +246,8 @@ exchange-grade real time without authenticated Dhan credentials.
   `daily close > daily sma ( close,20 ) and daily rsi ( 14 ) > 55`). History is
   fetched per symbol on demand (2y daily candles, cached for 15 minutes,
   weekly bars built from it), with progress shown while scanning. Custom
-  Chartink formulas (`^...^`) are still reported as unsupported
+  Chartink formulas (`^...^`) cannot be evaluated and are skipped with a note
+  in the status line instead of blocking the whole scan
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
 - Matches are listed with their live price and change; clicking one opens

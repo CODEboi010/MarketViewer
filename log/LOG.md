@@ -464,4 +464,10 @@ TradingView widget toggle, console-verified at each step.
 - **Verified live (Chrome, localhost:5173):** `range=2y` returned 495 daily candles; `daily rsi ( 14 ) > 50` matched 4/10, `weekly close > weekly sma ( close,20 )` 6/10, `daily volume > 0 and daily close > 100` 8/10 (indices have no volume), `daily supertrend ( 10 , 3 )` split 5/5 above/below close, `daily max ( 260 , daily high ) > daily close` 10/10, `daily close > daily sma ( close,20 )` 0/10 (all ten were below their 20-day average, checked independently), and custom `^…^` formulas still report unsupported; no console errors.
 - **Docs:** README (AI Screener, candles API) and HOWITWORKS §13.2 updated.
 
+## Iter 60 - AI Screener skips unevaluable custom formulas instead of blocking
+
+- **Change:** a Chartink clause containing a custom `^…^` formula no longer stops the whole scan. The comparison evaluates false and the formula is listed in the status note ("Skipped: … (custom formulas need Chartink)"), so all other OR branches still produce matches. This is conservative: it can only miss matches, never invent them.
+- **Verified live (Chrome, localhost:5173):** a compound query mixing `{cash}` wrappers, `daily sma ( close,20 )`, `macd line`/`macd signal`, `supertrend` and `daily ^3723('length'='260','output'='val')^` parsed, ran on history and reported "No stock matches all conditions. Skipped: ^3723 …"; no console errors.
+- **Docs:** README and HOWITWORKS §13.2 updated.
+
 <!-- NEXT -->

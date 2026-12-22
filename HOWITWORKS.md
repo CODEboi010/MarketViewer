@@ -681,8 +681,9 @@ daily history… 12/822") and typing a new condition cancels the in-flight scan
 `renderAiResults()` / `runAiScan()` fill the status line and list each match
 as a `.ai-match` row with its live price and change (clicking a row loads that
 symbol and closes the workspace). Lines that do not parse are reported as
-"Unrecognized"; custom Chartink formulas (`^…^`) are reported as
-unsupported. **Scan now** runs a scan; **Auto every 5
+"Unrecognized"; custom Chartink formulas (`^…^`) cannot be evaluated, so
+that comparison is false and the formula is listed in the status note
+("Skipped: …") while the rest of the scan still runs. **Scan now** runs a scan; **Auto every 5
 min** repeats it every five minutes while the market is open in IST.
 
 ## 14. Other persisted data

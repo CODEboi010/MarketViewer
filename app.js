@@ -4638,19 +4638,20 @@
     const p = aiParseInput();
     if (!p.lines.length) { aiStatus('Add at least one condition.'); return; }
     if (p.bad.length) { aiStatus('Unrecognized: ' + p.bad.join(' | ')); return; }
-    if (p.unsupported.length) { aiStatus('Not available in this app: ' + aiCapList(p.unsupported) + '. Custom formulas need Chartink itself.'); return; }
-    if (aiNeedsHistory(p.conds)) { aiStatus('This scan uses historical data. Press Scan now (or enable Auto every 5 min) to run it.'); return; }
+    const skipNote = p.unsupported.length ? ' Skipped: ' + aiCapList(p.unsupported) + ' (custom formulas need Chartink).' : '';
+    if (aiNeedsHistory(p.conds)) { aiStatus('This scan uses historical data. Press Scan now (or enable Auto every 5 min) to run it.' + skipNote); return; }
     const { syms, note } = aiTargetSymbols(p.conds);
     if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
-    aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note);
+    aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note + skipNote);
   }
   async function runAiScan() {
     const p = aiParseInput();
-    if (!p.lines.length || p.bad.length || p.unsupported.length) { renderAiResults(); return; }
+    if (!p.lines.length || p.bad.length) { renderAiResults(); return; }
+    const skipNote = p.unsupported.length ? ' Skipped: ' + aiCapList(p.unsupported) + ' (custom formulas need Chartink).' : '';
     const { syms, note } = aiTargetSymbols(p.conds);
     if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
     if (!aiNeedsHistory(p.conds)) {
-      aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note);
+      aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note + skipNote);
       return;
     }
     const seq = ++aiScanSeq;
@@ -4677,7 +4678,7 @@
       if (p.conds.every((c) => aiEval(sym, c.expr, ctx))) result.push(sym);
     }
     const skipped = syms.length - hist.size;
-    aiPaint(result, syms.length, note + (skipped ? ' ' + skipped + ' symbol' + (skipped === 1 ? '' : 's') + ' had no history.' : ''));
+    aiPaint(result, syms.length, note + skipNote + (skipped ? ' ' + skipped + ' symbol' + (skipped === 1 ? '' : 's') + ' had no history.' : ''));
   }
 
   /* AI Screener opens as its own window (modal), like Fundamentals/News. */
