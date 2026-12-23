@@ -256,10 +256,13 @@ exchange-grade real time without authenticated Dhan credentials.
   `{SYMBOL}` segment narrows either. **Stop** cancels a running scan. The
   history range is 1y, or 2y when a clause asks for a lookback over 180 bars
 - **Save your screeners:** name your conditions (plus universe and Auto
-  setting) under **My screeners** and press Save; click a saved name anytime to
-  reload and re-scan it, or × to delete it. Saved screeners persist in
-  `am-fast-screeners-v1`, and your last-used conditions/universe are restored
-  when you reopen the screener (`am-fast-screener-state-v1`)
+  setting) under **My screeners** and press Save; click a saved name to reload
+  it (its cached matches appear instantly) and press Scan now to refresh, or ×
+  to delete it. Each saved screener caches its own matches in
+  `am-fast-screeners-v1` (cleared when its next scan starts, replaced when it
+  finishes), so results from one screener never show under another. Your
+  last-used conditions/universe are restored when you reopen the screener
+  (`am-fast-screener-state-v1`)
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
 - Matches are listed on the right with their price and day change (from the

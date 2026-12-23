@@ -738,10 +738,17 @@ that comparison is false and the formula is listed in the status note
 min** repeats it every five minutes while the market is open in IST.
 
 Named screeners can be saved under **My screeners** (`am-fast-screeners-v1`:
-name → `{conds, universe, auto, savedAt}`); clicking one reloads its
-conditions/universe/auto state and re-scans, × deletes it, and re-saving the
-same name updates it. The last-used conditions and universe are also kept in
-`am-fast-screener-state-v1` and restored on load.
+name → `{conds, universe, auto, savedAt, matches, matchQuotes, matchTotal,
+scannedAt}`); clicking one reloads its conditions/universe/auto state, shows its
+cached matches (rows show the count) and × deletes it; re-saving the same name
+updates it. Matches are cached per screener: \`clearAiMatchesForActive()\` drops
+the active screener's cache when its next scan starts, and
+\`storeAiMatchesForActive()\` replaces it when the scan finishes (a scan
+remembered in \`aiLastResults\` is attached even if you save right after
+scanning). Loading a screener never mixes another screener's stocks because the
+cache lives inside that screener's record. The last-used conditions, universe
+and active screener are also kept in `am-fast-screener-state-v1` and restored
+on load.
 
 ### 13.3 AI Chat (small local model)
 

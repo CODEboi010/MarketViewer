@@ -550,5 +550,11 @@ Reviewed the user's full AI Screener recording (scan → match browsing → draw
 - **Tiny listings render as a sliver:** symbols with <80 bars (e.g. MONOMARK, 11 bars) sat compressed at the right edge. `aiOpenChart()` now widens spacing (up to 32px/bar) for short histories so they fill more of the pane.
 - **Not bugs (checked in the recording):** indicator chips turning off mid-video was the user toggling them while the model loaded; the disconnected candle cluster is the new listing's own early bars; the long black stretches are panning into empty time/price space.
 - **Docs:** README (AI Screener) and HOWITWORKS (§13.2, §13.3) updated.
+## Iter 73 - Per-screener match cache
+
+- **Change:** each saved screener now caches its own matches (and the price/change shown per row) inside its record in `am-fast-screeners-v1`. Loading a saved screener shows its cached matches with a "(cached results from … — Scan now to refresh)" note instead of another screener's stocks; scan rows list each screener's match count.
+- **Lifecycle:** the active screener's cache is cleared when its next scan starts (`clearAiMatchesForActive`) and replaced when the scan completes (`storeAiMatchesForActive`). A stopped or failed scan leaves the cache cleared. The last scan is remembered in memory (`aiLastResults`) so saving right after scanning attaches those matches to the new screener. Editing conditions/universe or re-saving under the same name detaches/refreshes the cache, and the active screener is restored with the session state.
+- **Verified live (Chrome, localhost:5173):** scanned-then-saved scr1 (10 matches, 10 quotes) and scr2 (2 matches); loading scr1 showed its 10 rows from cache and scr2 its 2 (NIFTY, BANKNIFTY), each with its own cached timestamp; re-scanning scr2 replaced only its cache while scr1 stayed at 10.
+- **Docs:** README (AI Screener) and HOWITWORKS §13.2 updated.
 
 <!-- NEXT -->

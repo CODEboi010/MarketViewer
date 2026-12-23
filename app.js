@@ -4772,6 +4772,7 @@
   function aiCapList(list) { return list.slice(0, 4).join(', ') + (list.length > 4 ? ', …' : ''); }
   function renderAiResults() {
     aiScanSeq++;   // cancels any in-flight history scan
+    aiDeactivateIfEdited();
     const stopBtn = $('#ai-scan-stop'); if (stopBtn) stopBtn.hidden = true;
     const host = $('#ai-scan-results'); if (!host) return;
     host.textContent = '';
@@ -4780,7 +4781,11 @@
     if (!p.lines.length) { aiStatus('Add at least one condition.'); return; }
     if (p.bad.length) { aiStatus('Unrecognized: ' + p.bad.join(' | ')); return; }
     const skipNote = p.unsupported.length ? ' Skipped: ' + aiCapList(p.unsupported) + ' (custom formulas need Chartink).' : '';
-    if (aiNeedsHistory(p.conds)) { aiStatus('This scan uses historical data. Press Scan now (or enable Auto every 5 min) to run it.' + skipNote); return; }
+    if (aiNeedsHistory(p.conds)) {
+      if (aiPaintCachedMatches()) return;
+      aiStatus('This scan uses historical data. Press Scan now (or enable Auto every 5 min) to run it.' + skipNote);
+      return;
+    }
     const { syms, note } = aiTargetSymbols(p.conds, aiWatchlistUnion());
     if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
     aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note + skipNote);
@@ -4808,12 +4813,16 @@
     if (!aiNeedsHistory(p.conds)) {
       const { syms, note } = aiTargetSymbols(p.conds, aiWatchlistUnion());
       if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
-      aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note + skipNote);
+      clearAiMatchesForActive();
+      const result = syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr)));
+      aiPaint(result, syms.length, note + skipNote);
+      storeAiMatchesForActive(result, syms.length);
       return;
     }
     const uni = await aiUniverse();
     const { syms, note } = aiTargetSymbols(p.conds, uni.syms);
     if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
+    clearAiMatchesForActive();
     const range = aiHistoryRange(p.conds);
     const seq = ++aiScanSeq;
     const host = $('#ai-scan-results'); if (host) host.textContent = '';
@@ -4845,7 +4854,9 @@
     if (seq !== aiScanSeq) return;
     if (!matched.size && failed === syms.length) { aiStatus('Could not load daily history for any symbol. Check the server and try again.'); return; }
     const failNote = failed ? ' ' + failed + ' symbol' + (failed === 1 ? '' : 's') + ' could not be loaded.' : '';
-    aiPaint(syms.filter((s) => matched.has(s)), syms.length, note + skipNote + failNote, histQuotes);
+    const resultSyms = syms.filter((s) => matched.has(s));
+    aiPaint(resultSyms, syms.length, note + skipNote + failNote, histQuotes);
+    storeAiMatchesForActive(resultSyms, syms.length, histQuotes);
   }
 
   /* AI Screener opens as its own window (modal), like Fundamentals/News. */
@@ -4880,24 +4891,94 @@
     catch { return {}; }
   }
   function persistSavedScreeners(o) { try { localStorage.setItem(AI_SAVED_KEY, JSON.stringify(o)); } catch { /* storage unavailable */ } }
+  /* Matches are cached per saved screener (inside its record), so one
+     screener's results never show under another. A new scan for the active
+     screener clears its cache first and stores the fresh matches (with the
+     quotes shown in the rows) when it completes. */
+  let aiActiveScreener = null;
+  function clearAiMatchesForActive() {
+    if (!aiActiveScreener) return;
+    const all = loadSavedScreeners();
+    const rec = all[aiActiveScreener];
+    if (!rec || !Array.isArray(rec.matches)) return;
+    delete rec.matches; delete rec.matchQuotes; delete rec.matchTotal; delete rec.scannedAt;
+    all[aiActiveScreener] = rec;
+    persistSavedScreeners(all);
+    renderSavedScreeners();
+  }
+  function aiMatchQuotes(syms, histQuotes) {
+    const mq = {};
+    for (const s of syms) {
+      const p = watchlist.prices ? watchlist.prices.get(s) : null;
+      if (p && p.price != null) {
+        const ref = p.prevClose ?? p.prev;
+        mq[s] = { price: p.price, chg: ref ? ((p.price - ref) / ref) * 100 : null };
+      } else {
+        const h = histQuotes?.get(s);
+        if (h) mq[s] = h;
+      }
+    }
+    return mq;
+  }
+  let aiLastResults = null;
+  function storeAiMatchesForActive(resultSyms, total, histQuotes) {
+    // Remember the latest scan even before the screener is named, so saving
+    // right after a scan keeps its matches.
+    aiLastResults = {
+      conds: $('#ai-cond-input')?.value || '',
+      universe: $('#ai-universe')?.value || 'all',
+      syms: resultSyms.slice(), total, histQuotes,
+    };
+    if (!aiActiveScreener || !Array.isArray(resultSyms)) return;
+    const all = loadSavedScreeners();
+    const rec = all[aiActiveScreener];
+    if (!rec) return;
+    rec.matches = resultSyms.slice();
+    rec.matchQuotes = aiMatchQuotes(resultSyms, histQuotes);
+    rec.matchTotal = total;
+    rec.scannedAt = Date.now();
+    all[aiActiveScreener] = rec;
+    persistSavedScreeners(all);
+    renderSavedScreeners();
+  }
+  function aiPaintCachedMatches() {
+    const rec = aiActiveScreener ? loadSavedScreeners()[aiActiveScreener] : null;
+    if (!rec || !Array.isArray(rec.matches)) return false;
+    const hq = new Map(Object.entries(rec.matchQuotes || {}));
+    const when = rec.scannedAt ? new Date(rec.scannedAt).toLocaleString('en-IN') : '';
+    aiPaint(rec.matches, rec.matchTotal || rec.matches.length,
+      ' (cached results' + (when ? ' from ' + when : '') + ' — Scan now to refresh)', hq);
+    return true;
+  }
+  function aiDeactivateIfEdited() {
+    if (!aiActiveScreener) return;
+    const rec = loadSavedScreeners()[aiActiveScreener];
+    if (!rec) { aiActiveScreener = null; return; }
+    if (($('#ai-cond-input')?.value || '') !== rec.conds
+      || ($('#ai-universe')?.value || 'all') !== (rec.universe || 'all')) aiActiveScreener = null;
+  }
   function saveAiSessionState() {
     try {
       localStorage.setItem(AI_STATE_KEY, JSON.stringify({
         conds: $('#ai-cond-input')?.value || '',
         universe: $('#ai-universe')?.value || 'all',
+        active: aiActiveScreener,
       }));
     } catch { /* storage unavailable */ }
   }
   function applySavedScreener(name) {
     const s = loadSavedScreeners()[name];
-    if (!s) return;
+    if (!s) return false;
+    aiActiveScreener = name;
     const ta = $('#ai-cond-input'); if (ta) ta.value = s.conds || '';
     const uni = $('#ai-universe'); if (uni && (s.universe === 'all' || s.universe === 'watchlist')) uni.value = s.universe;
     const auto = $('#ai-auto');
     if (auto) { auto.checked = !!s.auto; auto.dispatchEvent(new Event('change', { bubbles: true })); }
     saveAiSessionState();
-    renderAiResults();
+    const hasCache = aiPaintCachedMatches();
+    if (!hasCache) renderAiResults();
     showToast('Loaded screener "' + name + '"');
+    return hasCache;
   }
   function renderSavedScreeners() {
     const host = $('#ai-saved-list'); if (!host) return;
@@ -4908,16 +4989,19 @@
       return;
     }
     for (const name of names) {
+      const rec = loadSavedScreeners()[name] || {};
       const row = document.createElement('div'); row.className = 'ai-saved-row';
       const load = document.createElement('button');
-      load.type = 'button'; load.className = 'ai-saved-name'; load.textContent = name;
-      load.title = 'Load screener and scan';
-      load.addEventListener('click', () => { applySavedScreener(name); runAiScan(); });
+      load.type = 'button'; load.className = 'ai-saved-name';
+      load.textContent = name + (Array.isArray(rec.matches) ? ' · ' + rec.matches.length + ' match' + (rec.matches.length === 1 ? '' : 'es') : '');
+      load.title = Array.isArray(rec.matches) ? 'Load screener (shows its cached matches; Scan now refreshes)' : 'Load screener and scan';
+      load.addEventListener('click', () => { const hasCache = applySavedScreener(name); if (!hasCache) runAiScan(); });
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'ai-saved-del'; del.textContent = '×';
       del.title = 'Delete saved screener';
       del.setAttribute('aria-label', 'Delete ' + name);
       del.addEventListener('click', () => {
+        if (aiActiveScreener === name) aiActiveScreener = null;
         const cur = loadSavedScreeners(); delete cur[name]; persistSavedScreeners(cur); renderSavedScreeners();
         showToast('Deleted screener "' + name + '"');
       });
@@ -4933,7 +5017,17 @@
     if (!conds) { showToast('Add at least one condition before saving.'); return; }
     const all = loadSavedScreeners();
     const existed = !!all[name];
-    all[name] = { conds, universe: $('#ai-universe')?.value || 'all', auto: !!$('#ai-auto')?.checked, savedAt: Date.now() };
+    // Re-saving under the same name starts fresh: matches cached for the old
+    // conditions belong to those conditions, not the new ones.
+    const rec = { conds, universe: $('#ai-universe')?.value || 'all', auto: !!$('#ai-auto')?.checked, savedAt: Date.now() };
+    if (aiLastResults && aiLastResults.conds === conds && aiLastResults.universe === rec.universe) {
+      rec.matches = aiLastResults.syms.slice();
+      rec.matchQuotes = aiMatchQuotes(aiLastResults.syms, aiLastResults.histQuotes);
+      rec.matchTotal = aiLastResults.total;
+      rec.scannedAt = Date.now();
+    }
+    all[name] = rec;
+    aiActiveScreener = name;
     persistSavedScreeners(all);
     renderSavedScreeners();
     if (nameEl) nameEl.value = '';
@@ -4941,14 +5035,15 @@
   }
   $('#ai-save-btn')?.addEventListener('click', saveCurrentScreener);
   $('#ai-save-name')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveCurrentScreener(); } });
-  $('#ai-cond-input')?.addEventListener('input', saveAiSessionState);
-  $('#ai-universe')?.addEventListener('change', saveAiSessionState);
-  /* restore last-used conditions/universe, then list saved screeners */
+  $('#ai-cond-input')?.addEventListener('input', () => { aiDeactivateIfEdited(); saveAiSessionState(); });
+  $('#ai-universe')?.addEventListener('change', () => { aiDeactivateIfEdited(); saveAiSessionState(); });
+  /* restore last-used conditions/universe (+ active saved screener), then list saved screeners */
   try {
     const st = JSON.parse(localStorage.getItem(AI_STATE_KEY) || 'null');
     if (st) {
       const ta = $('#ai-cond-input'); if (ta && st.conds) ta.value = st.conds;
       const uni = $('#ai-universe'); if (uni && (st.universe === 'all' || st.universe === 'watchlist')) uni.value = st.universe;
+      if (st.active && loadSavedScreeners()[st.active]) aiActiveScreener = st.active;
     }
   } catch { /* storage unavailable */ }
   renderSavedScreeners();
