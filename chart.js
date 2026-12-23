@@ -812,12 +812,15 @@ window.AM = window.AM || {};
       if (this.hover && this.hoverIdx >= start && this.hoverIdx < end) {
         const x = this.xOf(this.hoverIdx, start);
         // Palette alphas (~0.35) are too faint to see; draw both lines at a
-        // stronger opacity taken from the theme's crosshair hue.
+        // stronger opacity taken from the theme's crosshair hue, snapped to
+        // half-pixel coordinates so a 1px line lands on one pixel row/column
+        // instead of splitting across two and fading out.
         const chm = /rgba\(([^)]+)\)/.exec(PAL.crosshair || '');
-        ctx.strokeStyle = chm ? `rgba(${chm[1].split(',').slice(0, 3).join(',')},0.65)` : PAL.crosshair;
+        ctx.strokeStyle = chm ? `rgba(${chm[1].split(',').slice(0, 3).join(',')},0.75)` : PAL.crosshair;
         ctx.setLineDash([6, 4]); ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H - TIME_H); ctx.stroke();
-        if (this.hover.y < H - TIME_H) { ctx.beginPath(); ctx.moveTo(0, this.hover.y); ctx.lineTo(plotW, this.hover.y); ctx.stroke(); }
+        const sx = Math.round(x - 0.5) + 0.5, sy = Math.round(this.hover.y - 0.5) + 0.5;
+        ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, H - TIME_H); ctx.stroke();
+        if (this.hover.y < H - TIME_H) { ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(plotW, sy); ctx.stroke(); }
         ctx.setLineDash([]);
         const p = this._priceAtY(this.hover.y);
         if (this.hover.y >= priceTop && this.hover.y <= priceTop + priceH) {

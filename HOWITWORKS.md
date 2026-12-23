@@ -351,8 +351,10 @@ it indexes its array). Every series that indexes by bar must do the same:
 `_line()` floors/ceils its bounds — a fractional start there made each sample
 read `undefined`, so EMA/RSI and the other line indicators vanished whenever
 the window start was not a whole number. The crosshair is drawn at a fixed
-65% opacity (from the theme's crosshair hue) with a 6/4 dash so both lines
-stay visible on light and dark palettes. When the viewport is entirely
+75% opacity (from the theme's crosshair hue) with a 6/4 dash, snapped to
+half-pixel coordinates so each 1px line lands on a single pixel row/column
+instead of splitting across two and fading out; both lines stay visible on
+light and dark palettes. When the viewport is entirely
 past the data, `draw()` keeps the last price scale (so the axis stays stable),
 paints an empty grid, and skips series drawing instead of failing on missing
 bars. The time axis extrapolates timestamps past the data edges with the

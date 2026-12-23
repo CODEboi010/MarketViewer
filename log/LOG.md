@@ -504,5 +504,11 @@ TradingView widget toggle, console-verified at each step.
 - **Indicator lines disappearing (from the user's screen recording):** EMA/RSI and the other line series flickered in and out while panning/zooming. Root cause: since `visible()` keeps `start` fractional (exact zoom anchoring), `_line()` began its loop at that fractional index, so every `arr[i]` read `undefined` and the line was skipped — visible only when the fraction happened to be 0. `_line()` now floors/ceils its bounds, and the Ichimoku cloud's reverse loop uses the integer `from`/`effEnd` bounds. Histogram series (Volume/MACD) were unaffected because they already loop over the floored `from`.
 - **Verified live (Chrome, localhost:5173):** after wheel zooming to a fractional window start (280.116), EMA 20/50 and RSI paint correctly (screenshot checked, 856 fast-EMA and 2140 slow-EMA colored pixels); the horizontal crosshair pixel row differs strongly from the background on the Daylight palette.
 - **Docs:** README (Charts) and HOWITWORKS §8 updated.
+## Iter 66 - Crisp crosshair lines in dark themes (half-pixel snapping, 75% opacity)
+
+- **Bug:** in dark themes the crosshair lines were still barely visible. At 65% the horizontal pixel row measured only ~83/255 grey on black: the snapped bar-center x and the mouse y are fractional, so each 1px line straddled two pixel rows/columns and lost half its coverage.
+- **Fix:** crosshair lines are drawn at 75% opacity and snapped to half-pixel coordinates (`Math.round(v - 0.5) + 0.5`), so each line lands fully on one pixel row/column.
+- **Verified live (Chrome, localhost:5173, Midnight theme):** horizontal line pixels measure 191/255 grey on black (was ~83), the vertical column's peak luminance is 573 (191 per channel) with the neighbouring column completely dark, and a screenshot shows both dashed lines clearly across the chart.
+- **Docs:** HOWITWORKS §8 updated.
 
 <!-- NEXT -->
