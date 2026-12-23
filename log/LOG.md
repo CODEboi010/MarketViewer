@@ -516,5 +516,11 @@ TradingView widget toggle, console-verified at each step.
 - **Fix:** `seg()` now defaults to the current drawing's color (`_currentDrawColor`), so Line color recolors trend, ray, extended, pitchfork, and default segments. Fib mid-levels previously hardcoded light blue (`rgba(79,195,247,0.55)`); they now use the drawing hue at 55% alpha via a `withAlpha()` helper.
 - **Verified live (Chrome, localhost:5173):** with Line color set to `#ff00ff`, sampled pixels near the strokes found magenta on the trend line (18px in a 7×7 window), the pitchfork median (26px), and the fib 50% level (43px across samples) — previously 0 magenta pixels on the trend line.
 - **Docs:** HOWITWORKS §11 updated.
+## Iter 68 - Solid white/black crosshair; theme sync hardened against stale custom backgrounds and corrupted remembered themes
+
+- **Crosshair:** lines are now solid pure white on dark palettes and pure black on light palettes (chosen from the resolved palette lightness, so custom backgrounds are respected), keeping the half-pixel snapping from Iter 66.
+- **Background stuck black:** theme-sync decisions used the palette lightness *with* custom-color overrides applied — a dark custom background makes every palette report "dark", which corrupts the remembered light/dark chart themes (`lastLightChartTheme`/`lastDarkChartTheme`) and can pin the background black in Light mode. Sync now uses each palette's own lightness, validates remembered themes against the requested side, and drops just the custom `bg` override when it would pin the background to the wrong side.
+- **Verified live (Chrome, localhost:5173):** Midnight hover row pixel [255,255,255] vs [0,0,0] off-line; Daylight hover row [0,0,0] vs [255,255,255] off-line. With a custom black background set, toggling to Light drops that override and shows a white background (Daylight), toggling back restores Midnight/black. Seeding swapped remembered themes (`lastLightChartTheme=midnight`) in storage and reloading heals to Daylight with a white background.
+- **Docs:** README (Charts) and HOWITWORKS (§8 crosshair, §9 theme sync) updated.
 
 <!-- NEXT -->

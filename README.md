@@ -123,7 +123,7 @@ exchange-grade real time without authenticated Dhan credentials.
   Watchlist &amp; sidebar, and Alerts categories; chart type is selected there too)
 - PNG screenshot and fullscreen chart
 - Thin internal price-axis and time-axis separators
-- Crosshair (clearly visible dashed lines in every theme) and synchronized time position across multi-pane layouts
+- Crosshair (solid white lines on dark themes, solid black on light themes) and synchronized time position across multi-pane layouts
 
 ### Theme customization
 

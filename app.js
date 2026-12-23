@@ -3956,22 +3956,35 @@
   }
   /* Interface and chart themes stay in sync: Light interface <-> a light
      chart palette, Dark interface <-> a dark one. The last palette chosen
-     for each side is remembered so toggling back restores it. */
+     for each side is remembered so toggling back restores it. Sync decisions
+     use the palette's own lightness (without custom-color overrides), so a
+     custom background cannot pin the chart to the wrong side forever. */
+  function baseThemeLight(name) {
+    return !!AM.resolveChartTheme(name, state.accent).light;
+  }
   function chartThemeForUi(uiTheme) {
+    const wantLight = uiTheme !== 'dark';
     const key = uiTheme === 'dark' ? 'lastDarkChartTheme' : 'lastLightChartTheme';
     const remembered = savedSize[key];
-    if (remembered && AM.chartThemes?.[remembered]) return remembered;
+    if (remembered && AM.chartThemes?.[remembered] && baseThemeLight(remembered) === wantLight) return remembered;
     return uiTheme === 'dark' ? 'midnight' : 'daylight';
   }
   function rememberChartThemeForUi(name) {
-    const pal = AM.resolveChartTheme(name, state.accent, state.customColors);
+    const pal = AM.resolveChartTheme(name, state.accent);
     savedSize[pal.light ? 'lastLightChartTheme' : 'lastDarkChartTheme'] = pal.name;
   }
   function reconcileThemeSync() {
-    const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
     const wantLight = state.uiTheme !== 'dark';
-    if (!!pal.light !== wantLight) state.chartTheme = chartThemeForUi(state.uiTheme);
-    else savedSize[pal.light ? 'lastLightChartTheme' : 'lastDarkChartTheme'] = pal.name;
+    state.chartTheme = AM.resolveChartTheme(state.chartTheme, state.accent).name;
+    if (baseThemeLight(state.chartTheme) !== wantLight) {
+      state.chartTheme = chartThemeForUi(state.uiTheme);
+    } else {
+      savedSize[wantLight ? 'lastLightChartTheme' : 'lastDarkChartTheme'] = state.chartTheme;
+    }
+    // A custom bg from the other side would still pin the background to the
+    // wrong lightness; drop just that override so the palette background shows.
+    const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
+    if (!!pal.light !== wantLight && state.customColors?.bg) delete state.customColors.bg;
   }
   function applyThemeToChrome() {
     state.accent = normalizeAccent(state.accent);

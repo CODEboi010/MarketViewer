@@ -350,11 +350,10 @@ bar under the cursor exactly in place (the ticks sub-chart floors only where
 it indexes its array). Every series that indexes by bar must do the same:
 `_line()` floors/ceils its bounds — a fractional start there made each sample
 read `undefined`, so EMA/RSI and the other line indicators vanished whenever
-the window start was not a whole number. The crosshair is drawn at a fixed
-75% opacity (from the theme's crosshair hue) with a 6/4 dash, snapped to
+the window start was not a whole number. The crosshair is drawn as a solid
+pure-white line on dark palettes and pure black on light ones, snapped to
 half-pixel coordinates so each 1px line lands on a single pixel row/column
-instead of splitting across two and fading out; both lines stay visible on
-light and dark palettes. When the viewport is entirely
+instead of splitting across two and fading out. When the viewport is entirely
 past the data, `draw()` keeps the last price scale (so the axis stays stable),
 paints an empty grid, and skips series drawing instead of failing on missing
 bars. The time axis extrapolates timestamps past the data edges with the
@@ -415,7 +414,11 @@ properties (`--accent`, `--accent-hover`, `--accent-soft`, `--accent-rgb`,
 `--chart-bg`, `--pane-gap-bg`) plus the `body.ui-dark` class for interface
 chrome. `reconcileThemeSync()` keeps the two themes paired: a Light interface
 uses a light chart palette and a Dark interface a dark one (`chartThemeForUi`
-restores the last palette picked for that side), so the day/night toggle, the
+restores the last palette picked for that side, validating that the remembered
+palette really belongs to that side). Sync decisions use the palette's own
+lightness without custom-color overrides; if a custom background from the
+other side would pin the chart background to the wrong lightness, just that
+override is dropped so the background follows the toggle. The day/night toggle, the
 Interface segment, and the chart swatches all move the chart background and
 the surrounding chrome together. The settings panel is organized into Chart, Appearance, Watchlist &
 sidebar, and Alerts sections; the Alerts section is also the single alerts
