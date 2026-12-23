@@ -255,6 +255,11 @@ exchange-grade real time without authenticated Dhan credentials.
   master, ~2600 symbols, via `/api/universe`) or **My watchlists**; a
   `{SYMBOL}` segment narrows either. **Stop** cancels a running scan. The
   history range is 1y, or 2y when a clause asks for a lookback over 180 bars
+- **Save your screeners:** name your conditions (plus universe and Auto
+  setting) under **My screeners** and press Save; click a saved name anytime to
+  reload and re-scan it, or × to delete it. Saved screeners persist in
+  `am-fast-screeners-v1`, and your last-used conditions/universe are restored
+  when you reopen the screener (`am-fast-screener-state-v1`)
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
 - Matches are listed on the right with their live price and change; clicking one

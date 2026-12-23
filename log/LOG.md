@@ -529,5 +529,11 @@ TradingView widget toggle, console-verified at each step.
 - **AI Chat:** one shared drawer (`#ai-chat`) opened from the home topbar (💬 AI Chat) and from inside the screener. **Load local model** imports WebLLM from jsDelivr and creates a browser-local engine (Qwen2.5 0.5B default, TinyLlama 1.1B option; WebGPU, cached after first download). Context follows the chart in front (screener symbol/timeframe/conditions or active home pane, live price/day-change, last RSI/EMA/MACD). Without a loaded engine it answers from built-in rules over the same live data and says so.
 - **Verified live (Chrome, localhost:5173):** dotted crosshair pixel checks in both themes; screener chart loads 1H (148 bars), switches type to Line, EMA/RSI chips populate series (148 samples), a trend drawing opens the editor reparented into `#ai-scan-modal` and recolors; chat answers price/RSI/screener questions from both entry points with live data; Load model reaches WebLLM "Start to fetch params" (WebGPU present; full download continues on first use). No console errors.
 - **Docs:** README (AI Screener parity, new AI Chat section) and HOWITWORKS (§8, §13.2, §13.3) updated.
+## Iter 70 - Save named screeners (+ restore last-used conditions)
+
+- **Saved screeners:** a **My screeners** section in the AI Screener panel lets you name the current conditions (+ universe + Auto setting) and Save (`am-fast-screeners-v1`). Clicking a saved name reloads its conditions/universe/auto state and re-scans; × deletes it; saving the same name updates it. Empty name/conditions are rejected with a toast.
+- **Last-used state:** conditions and universe persist on every edit (`am-fast-screener-state-v1`) and are restored when the app loads, so reopening the screener shows your last setup.
+- **Verified live (Chrome, localhost:5173):** saved "My EMA Test" (`daily close > daily sma ( close,20 )`, watchlist universe) — stored correctly with toast; clearing the editor and clicking the saved name restored conditions + universe and started a scan; re-saving the same name updated the conditions; deleting emptied the list; after a reload the last-used conditions/universe were restored.
+- **Docs:** README (AI Screener) and HOWITWORKS §13.2 updated.
 
 <!-- NEXT -->

@@ -639,6 +639,12 @@ plot(slow, "Slow EMA", color.red)
           </select>
           <label><input type="checkbox" id="ai-auto"> Auto every 5 min</label>
         </div>
+        <div class="set-sub">My screeners</div>
+        <div class="ai-save-row">
+          <input id="ai-save-name" type="text" placeholder="Name this screener…" maxlength="60" aria-label="Screener name">
+          <button id="ai-save-btn" type="button">Save</button>
+        </div>
+        <div id="ai-saved-list" class="ai-saved-list"></div>
         <div id="ai-scan-status" class="hint"></div>
       </section>
       <section class="ai-scan-chart">

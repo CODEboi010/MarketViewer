@@ -4862,6 +4862,87 @@
     const row = e.target.closest('.ai-match'); if (!row) return;
     aiOpenChart(row.dataset.sym);
   });
+  /* ---- saved screeners (named condition sets) + last-used state ---- */
+  const AI_SAVED_KEY = 'am-fast-screeners-v1';
+  const AI_STATE_KEY = 'am-fast-screener-state-v1';
+  function loadSavedScreeners() {
+    try { const o = JSON.parse(localStorage.getItem(AI_SAVED_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; }
+    catch { return {}; }
+  }
+  function persistSavedScreeners(o) { try { localStorage.setItem(AI_SAVED_KEY, JSON.stringify(o)); } catch { /* storage unavailable */ } }
+  function saveAiSessionState() {
+    try {
+      localStorage.setItem(AI_STATE_KEY, JSON.stringify({
+        conds: $('#ai-cond-input')?.value || '',
+        universe: $('#ai-universe')?.value || 'all',
+      }));
+    } catch { /* storage unavailable */ }
+  }
+  function applySavedScreener(name) {
+    const s = loadSavedScreeners()[name];
+    if (!s) return;
+    const ta = $('#ai-cond-input'); if (ta) ta.value = s.conds || '';
+    const uni = $('#ai-universe'); if (uni && (s.universe === 'all' || s.universe === 'watchlist')) uni.value = s.universe;
+    const auto = $('#ai-auto');
+    if (auto) { auto.checked = !!s.auto; auto.dispatchEvent(new Event('change', { bubbles: true })); }
+    saveAiSessionState();
+    renderAiResults();
+    showToast('Loaded screener "' + name + '"');
+  }
+  function renderSavedScreeners() {
+    const host = $('#ai-saved-list'); if (!host) return;
+    host.textContent = '';
+    const names = Object.keys(loadSavedScreeners()).sort((a, b) => a.localeCompare(b));
+    if (!names.length) {
+      host.innerHTML = '<span class="hint">No saved screeners yet — name your conditions above and press Save.</span>';
+      return;
+    }
+    for (const name of names) {
+      const row = document.createElement('div'); row.className = 'ai-saved-row';
+      const load = document.createElement('button');
+      load.type = 'button'; load.className = 'ai-saved-name'; load.textContent = name;
+      load.title = 'Load screener and scan';
+      load.addEventListener('click', () => { applySavedScreener(name); runAiScan(); });
+      const del = document.createElement('button');
+      del.type = 'button'; del.className = 'ai-saved-del'; del.textContent = '×';
+      del.title = 'Delete saved screener';
+      del.setAttribute('aria-label', 'Delete ' + name);
+      del.addEventListener('click', () => {
+        const cur = loadSavedScreeners(); delete cur[name]; persistSavedScreeners(cur); renderSavedScreeners();
+        showToast('Deleted screener "' + name + '"');
+      });
+      row.append(load, del);
+      host.appendChild(row);
+    }
+  }
+  function saveCurrentScreener() {
+    const nameEl = $('#ai-save-name');
+    const name = (nameEl?.value || '').trim();
+    if (!name) { showToast('Give your screener a name first.'); nameEl?.focus(); return; }
+    const conds = ($('#ai-cond-input')?.value || '').trim();
+    if (!conds) { showToast('Add at least one condition before saving.'); return; }
+    const all = loadSavedScreeners();
+    const existed = !!all[name];
+    all[name] = { conds, universe: $('#ai-universe')?.value || 'all', auto: !!$('#ai-auto')?.checked, savedAt: Date.now() };
+    persistSavedScreeners(all);
+    renderSavedScreeners();
+    if (nameEl) nameEl.value = '';
+    showToast((existed ? 'Updated' : 'Saved') + ' screener "' + name + '"');
+  }
+  $('#ai-save-btn')?.addEventListener('click', saveCurrentScreener);
+  $('#ai-save-name')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveCurrentScreener(); } });
+  $('#ai-cond-input')?.addEventListener('input', saveAiSessionState);
+  $('#ai-universe')?.addEventListener('change', saveAiSessionState);
+  /* restore last-used conditions/universe, then list saved screeners */
+  try {
+    const st = JSON.parse(localStorage.getItem(AI_STATE_KEY) || 'null');
+    if (st) {
+      const ta = $('#ai-cond-input'); if (ta && st.conds) ta.value = st.conds;
+      const uni = $('#ai-universe'); if (uni && (st.universe === 'all' || st.universe === 'watchlist')) uni.value = st.universe;
+    }
+  } catch { /* storage unavailable */ }
+  renderSavedScreeners();
+
   /* Embedded screener chart with (near) home-chart parity: same timeframes,
      chart types, built-in indicators (via the shared recomputePane pipeline
      on a pseudo-pane), drawings (shared store, editor popup reparented into
