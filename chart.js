@@ -721,7 +721,7 @@ window.AM = window.AM || {};
           const v = ic.spanA[i]; if (!Number.isFinite(v)) { pen = false; continue; }
           const x = this.xOf(i, start); if (!pen) { ctx.moveTo(x, y(v)); pen = true; } else ctx.lineTo(x, y(v));
         }
-        for (let i = end - 1; i >= start; i--) { const v = ic.spanB[i]; if (Number.isFinite(v)) ctx.lineTo(this.xOf(i, start), y(v)); }
+        for (let i = effEnd - 1; i >= from; i--) { const v = ic.spanB[i]; if (Number.isFinite(v)) ctx.lineTo(this.xOf(i, start), y(v)); }
         ctx.closePath(); ctx.fillStyle = 'rgba(38,166,154,0.13)'; ctx.fill();
         this._line(ic.tenkan, start, end, y, ip.ich?.color || PAL.ichTenkan, 1.2);
         this._line(ic.kijun, start, end, y, ip.ich?.color || PAL.ichKijun, 1.2);
@@ -811,9 +811,13 @@ window.AM = window.AM || {};
       /* crosshair */
       if (this.hover && this.hoverIdx >= start && this.hoverIdx < end) {
         const x = this.xOf(this.hoverIdx, start);
-        ctx.strokeStyle = PAL.crosshair; ctx.setLineDash([4, 4]);
+        // Palette alphas (~0.35) are too faint to see; draw both lines at a
+        // stronger opacity taken from the theme's crosshair hue.
+        const chm = /rgba\(([^)]+)\)/.exec(PAL.crosshair || '');
+        ctx.strokeStyle = chm ? `rgba(${chm[1].split(',').slice(0, 3).join(',')},0.65)` : PAL.crosshair;
+        ctx.setLineDash([6, 4]); ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H - TIME_H); ctx.stroke();
-        if (this.hover.y < priceTop + priceH) { ctx.beginPath(); ctx.moveTo(0, this.hover.y); ctx.lineTo(plotW, this.hover.y); ctx.stroke(); }
+        if (this.hover.y < H - TIME_H) { ctx.beginPath(); ctx.moveTo(0, this.hover.y); ctx.lineTo(plotW, this.hover.y); ctx.stroke(); }
         ctx.setLineDash([]);
         const p = this._priceAtY(this.hover.y);
         if (this.hover.y >= priceTop && this.hover.y <= priceTop + priceH) {
@@ -1036,7 +1040,9 @@ window.AM = window.AM || {};
     _line(arr, start, end, yFn, color, width = 1.4, dash = null) {
       if (!Array.isArray(arr)) return;
       const { ctx } = this; let pen = false;
-      const s0 = Math.max(0, start), e0 = Math.min(end, arr.length);
+      // start/end are fractional since visible() stopped flooring the offset;
+      // integer loop indices are required or every sample reads undefined.
+      const s0 = Math.max(0, Math.floor(start)), e0 = Math.min(Math.ceil(end), arr.length);
       ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
       ctx.beginPath();
       for (let i = s0; i < e0; i++) {

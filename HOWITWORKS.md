@@ -347,7 +347,12 @@ at their true x position instead of pinning them to an edge; `draw()` clamps
 only the loop indices (`from = max(0, floor(start))`), because `offset` stays
 fractional: `visible()` no longer floors it, which makes wheel zoom keep the
 bar under the cursor exactly in place (the ticks sub-chart floors only where
-it indexes its array). When the viewport is entirely
+it indexes its array). Every series that indexes by bar must do the same:
+`_line()` floors/ceils its bounds — a fractional start there made each sample
+read `undefined`, so EMA/RSI and the other line indicators vanished whenever
+the window start was not a whole number. The crosshair is drawn at a fixed
+65% opacity (from the theme's crosshair hue) with a 6/4 dash so both lines
+stay visible on light and dark palettes. When the viewport is entirely
 past the data, `draw()` keeps the last price scale (so the axis stays stable),
 paints an empty grid, and skips series drawing instead of failing on missing
 bars. The time axis extrapolates timestamps past the data edges with the
