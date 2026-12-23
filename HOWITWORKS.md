@@ -557,6 +557,9 @@ also starts a body drag, so the drawing can be moved immediately. The app opens
 with points color, line color, weight, opacity, duplicate, lock and delete.
 `_paintDrawings()` draws a circle at every anchor (the first/last point for a
 brush path) using `d.pointColor`, and applies `d.width` to lines and shapes.
+Segment strokes default to the drawing's own color (`_currentDrawColor`), so
+the editor's Line color recolors trend/ray/pitchfork and default segments;
+fib mid-levels use the same hue at 55% alpha via `withAlpha()`.
 
 The Text tool calls `onTextRequest`; the app shows an inline `.text-input`.
 The chart prevents the pointerdown default so the canvas cannot steal focus

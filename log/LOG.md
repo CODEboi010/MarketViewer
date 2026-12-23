@@ -510,5 +510,11 @@ TradingView widget toggle, console-verified at each step.
 - **Fix:** crosshair lines are drawn at 75% opacity and snapped to half-pixel coordinates (`Math.round(v - 0.5) + 0.5`), so each line lands fully on one pixel row/column.
 - **Verified live (Chrome, localhost:5173, Midnight theme):** horizontal line pixels measure 191/255 grey on black (was ~83), the vertical column's peak luminance is 573 (191 per channel) with the neighbouring column completely dark, and a screenshot shows both dashed lines clearly across the chart.
 - **Docs:** HOWITWORKS §8 updated.
+## Iter 67 - Drawing line color actually applies to line segments
+
+- **Bug:** changing a drawing's Line color in the settings popup stored the new color but trend lines kept painting the default blue. The `seg()` helper defaulted its color parameter to the palette drawing color, and trend/ray/pitchfork segments call it without an explicit color.
+- **Fix:** `seg()` now defaults to the current drawing's color (`_currentDrawColor`), so Line color recolors trend, ray, extended, pitchfork, and default segments. Fib mid-levels previously hardcoded light blue (`rgba(79,195,247,0.55)`); they now use the drawing hue at 55% alpha via a `withAlpha()` helper.
+- **Verified live (Chrome, localhost:5173):** with Line color set to `#ff00ff`, sampled pixels near the strokes found magenta on the trend line (18px in a 7×7 window), the pitchfork median (26px), and the fib 50% level (43px across samples) — previously 0 magenta pixels on the trend line.
+- **Docs:** HOWITWORKS §11 updated.
 
 <!-- NEXT -->

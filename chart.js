@@ -838,9 +838,15 @@ window.AM = window.AM || {};
       if (!this.hideDrawings) {
         ctx.save(); ctx.beginPath(); ctx.rect(0, priceTop, plotW, priceH); ctx.clip();
         const P = (a) => this._anchorPx(a, start, y);
-        const seg = (A, B, color = PAL.drawing, dash = null, w = LW) => {
+        const seg = (A, B, color = this._currentDrawColor || PAL.drawing, dash = null, w = LW) => {
           ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(dash || []);
           ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+        };
+        const withAlpha = (c, a) => {
+          const m = /^#([0-9a-f]{6})$/i.exec(c || '');
+          if (!m) return c;
+          const n = parseInt(m[1], 16);
+          return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
         };
          const handles = (color, pts) => {
            ctx.fillStyle = color || PAL.drawing;
@@ -914,7 +920,7 @@ window.AM = window.AM || {};
               ctx.font = '10px system-ui'; ctx.textAlign = 'left';
               for (const lv of levels) {
                 const price = d.a.p + (d.b.p - d.a.p) * lv, yy = y(price);
-                seg({ x: x0, y: yy }, { x: plotW, y: yy }, lv === 0 || lv === 1 ? DC : 'rgba(79,195,247,0.55)', lv === 0.5 ? null : [5, 4], 1.2);
+                seg({ x: x0, y: yy }, { x: plotW, y: yy }, lv === 0 || lv === 1 ? DC : withAlpha(DC, 0.55), lv === 0.5 ? null : [5, 4], 1.2);
                 ctx.fillStyle = PAL.text;
                 ctx.fillText(`${(lv * 100).toFixed(1)}% ${fmtP(price)}`, Math.min(x1 + 6, plotW - 86), yy);
               }
