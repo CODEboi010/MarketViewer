@@ -716,7 +716,9 @@ is shown in the status line ("Fetching daily history… 120/2624 · 5 matches"),
 too. Symbols with no history are counted and reported.
 
 `renderAiResults()` / `runAiScan()` fill the status line and list each match
-as a `.ai-match` row with its live price and change. Clicking a row opens that
+as a `.ai-match` row with its price and day change — from the live watchlist
+quote when available, otherwise from the daily history the scan already
+fetched (`histQuotes`), so universe matches don't show "—". Clicking a row opens that
 stock in the embedded screener chart (`#ai-chart-canvas`, a second
 `AM.FastChart` fed by `/api/candles`) instead of touching the main layout, and
 the filtered list stays on the right. The screener chart has near-parity with
@@ -750,7 +752,10 @@ from jsDelivr and creates an engine in the browser (WebGPU) for Qwen2.5 0.5B
 browser. Chat context (`chatContextData()`) follows the chart in front: the
 screener chart (symbol, timeframe, screener conditions) while the workspace is
 open, otherwise the active home pane, plus live price/day-change and the last
-RSI/EMA/MACD values from the computed series. If no engine is loaded (or it
+RSI/EMA/MACD values from the computed series. Replies stream token-by-token
+with a 60-second deadline (`chatModelAnswer`): on timeout generation is
+interrupted, any partial text is kept, and the answer falls back to the rules
+instead of hanging on "…" forever. If no engine is loaded (or it
 errors), `chatRuleAnswer()` answers from that same live data with built-in
 rules and says so in the status line.
 

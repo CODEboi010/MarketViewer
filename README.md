@@ -262,7 +262,9 @@ exchange-grade real time without authenticated Dhan credentials.
   when you reopen the screener (`am-fast-screener-state-v1`)
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
-- Matches are listed on the right with their live price and change; clicking one
+- Matches are listed on the right with their price and day change (from the
+  scan's own daily history for universe stocks, which have no watchlist quote);
+  clicking one
   opens its chart inside the screener, so you can flip through filtered stocks
   without leaving the screen or changing the main layout behind it. The
   embedded chart repaints through the app's main render loop and has near-parity

@@ -4687,12 +4687,18 @@
     const st = $('#ai-scan-status');
     if (st) st.textContent = msg;
   }
-  function aiQuoteBits(sym) {
+  function aiQuoteBits(sym, histQuotes) {
     const p = watchlist.prices ? watchlist.prices.get(sym) : null;
-    const price = p && p.price != null ? AM.fmtPrice(p.price) : '—';
-    const ref = p ? (p.prevClose ?? p.prev) : null;
-    const chg = p && p.price != null && ref ? ((p.price - ref) / ref) * 100 : null;
-    return { price, chg };
+    if (p && p.price != null) {
+      const ref = p.prevClose ?? p.prev;
+      const chg = ref ? ((p.price - ref) / ref) * 100 : null;
+      return { price: AM.fmtPrice(p.price), chg };
+    }
+    // Universe matches usually have no live watchlist quote; the scan already
+    // fetched their daily history, so show its last close/change instead of —.
+    const h = histQuotes?.get(sym);
+    if (h && h.price != null) return { price: AM.fmtPrice(h.price), chg: h.chg ?? null };
+    return { price: '—', chg: null };
   }
   function aiParseInput() {
     const ta = $('#ai-cond-input');
@@ -4741,7 +4747,7 @@
     } catch { /* fall back to watchlists */ }
     return { syms: aiWatchlistUnion(), label: 'watchlist (NSE list unavailable)' };
   }
-  function aiPaint(result, total, note) {
+  function aiPaint(result, total, note, histQuotes) {
     const host = $('#ai-scan-results'); if (!host) return;
     host.textContent = '';
     const count = $('#ai-scan-count');
@@ -4749,7 +4755,7 @@
     if (!result.length) { aiStatus('No stock matches all conditions.' + note); return; }
     aiStatus('Scanned ' + total + ' symbol' + (total === 1 ? '' : 's') + '.' + note);
     for (const sym of result) {
-      const { price, chg } = aiQuoteBits(sym);
+      const { price, chg } = aiQuoteBits(sym, histQuotes);
       const row = document.createElement('button');
       row.type = 'button'; row.className = 'ai-match'; row.dataset.sym = sym;
       row.title = 'Open ' + sym + ' on the chart';
@@ -4815,6 +4821,7 @@
     const stopBtn = $('#ai-scan-stop'); if (stopBtn) stopBtn.hidden = false;
     aiStatus('Fetching daily history… 0/' + syms.length + ' (' + range + ')');
     const matched = new Set();
+    const histQuotes = new Map();
     let done = 0, idx = 0, failed = 0;
     const worker = async () => {
       while (idx < syms.length && seq === aiScanSeq) {
@@ -4822,6 +4829,9 @@
         try {
           const h = await aiFetchHistory(k, range);
           const ctx = aiCtx(k, h);
+          const daily = ctx.series.daily;
+          const lc = daily[daily.length - 1]?.c, pc = daily[daily.length - 2]?.c;
+          if (lc != null) histQuotes.set(k, { price: lc, chg: pc ? ((lc - pc) / pc) * 100 : null });
           if (p.conds.every((c) => aiEval(k, c.expr, ctx))) matched.add(k);
         } catch { failed++; }
         done++;
@@ -4835,7 +4845,7 @@
     if (seq !== aiScanSeq) return;
     if (!matched.size && failed === syms.length) { aiStatus('Could not load daily history for any symbol. Check the server and try again.'); return; }
     const failNote = failed ? ' ' + failed + ' symbol' + (failed === 1 ? '' : 's') + ' could not be loaded.' : '';
-    aiPaint(syms.filter((s) => matched.has(s)), syms.length, note + skipNote + failNote);
+    aiPaint(syms.filter((s) => matched.has(s)), syms.length, note + skipNote + failNote, histQuotes);
   }
 
   /* AI Screener opens as its own window (modal), like Fundamentals/News. */
@@ -5054,8 +5064,14 @@
       ch.showLastLine = $('#ai-chart-last')?.checked !== false;
       ch.showVolume = !!aiPane.enabled.volume;
       recomputePane(aiPane);
-      ch.offset = 0; ch.spacing = 9;
-      ch.resize(); ch.dirty = true;
+      ch.offset = 0;
+      ch.resize();
+      // Short histories (recent listings) would sit as a sliver at the right
+      // edge at the default spacing; widen bars so they fill more of the pane.
+      ch.spacing = j.candles.length < 80
+        ? Math.min(32, Math.max(9, Math.floor(ch.plotW() / Math.max(1, j.candles.length)) || 9))
+        : 9;
+      ch.dirty = true;
       const last = j.candles[j.candles.length - 1];
       const sub = $('#ai-chart-sub');
       if (sub) sub.textContent = 'O ' + AM.fmtPrice(last.o) + '  H ' + AM.fmtPrice(last.h) + '  L ' + AM.fmtPrice(last.l) + '  C ' + AM.fmtPrice(last.c);
@@ -5114,7 +5130,7 @@
     const p = $('#ai-chat'); if (!p) return;
     p.hidden = false;
     if (!chatHistory.length) chatAdd('system', 'Ask me about the chart in front of you, a stock price, RSI/EMA/MACD, or the screener conditions. Load the small local model for open-ended chat.');
-    setTimeout(() => $('#ai-chat-input')?.focus(), 30);
+    setTimeout(() => { const inp = $('#ai-chat-input'); if (inp) { inp.scrollLeft = 0; inp.focus(); } }, 30);
   }
   function closeAiChat() { const p = $('#ai-chat'); if (p) p.hidden = true; }
   $('#ai-chat-btn')?.addEventListener('click', openAiChat);
@@ -5200,6 +5216,30 @@
     }
   }
   $('#ai-chat-load')?.addEventListener('click', () => { chatLoadModel(); });
+  /* Ask the local model with streaming replies and a hard deadline: on slow
+     hardware the first token can take a while, and without a timeout the
+     bubble hangs on "…" forever (seen in the user's recording). On timeout
+     generation is interrupted and the caller falls back to built-in rules,
+     keeping any partial text already streamed. */
+  async function chatModelAnswer(messages, bubble) {
+    const deadline = Date.now() + 60000;
+    let acc = '';
+    const stream = await chatEngine.chat.completions.create({ messages, temperature: 0.4, max_tokens: 400, stream: true });
+    for await (const chunk of stream) {
+      const piece = chunk?.choices?.[0]?.delta?.content || chunk?.choices?.[0]?.message?.content || '';
+      if (piece) {
+        acc += piece;
+        if (bubble) bubble.textContent = acc;
+      }
+      if (Date.now() > deadline) {
+        try { chatEngine.interruptGenerate?.(); } catch { /* ignore */ }
+        const err = new Error('local model timed out');
+        err.partial = acc.trim();
+        throw err;
+      }
+    }
+    return acc.trim();
+  }
   $('#ai-chat-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const inp = $('#ai-chat-input');
@@ -5214,8 +5254,19 @@
       let answer = null;
       if (chatEngine) {
         const messages = [{ role: 'system', content: chatSystemPrompt() }, ...chatHistory.slice(-6)];
-        const out = await chatEngine.chat.completions.create({ messages, temperature: 0.4, max_tokens: 400 });
-        answer = out?.choices?.[0]?.message?.content?.trim() || null;
+        try {
+          answer = await chatModelAnswer(messages, thinking);
+        } catch (err) {
+          if (err?.partial) {
+            answer = err.partial;
+            chatHistory.push({ role: 'assistant', content: answer });
+            if (thinking) thinking.textContent = answer;
+            chatStatus('Local model timed out — partial answer shown');
+            chatAdd('system', 'The local model stopped after 60s; the answer above may be incomplete.');
+            return;
+          }
+          throw err;
+        }
       }
       if (!answer) answer = chatRuleAnswer(text);
       chatHistory.push({ role: 'assistant', content: answer });
@@ -5228,6 +5279,7 @@
     } finally {
       chatBusy = false;
       const host = $('#ai-chat-messages'); if (host) host.scrollTop = host.scrollHeight;
+      inp.scrollLeft = 0;
       inp.focus();
     }
   });

@@ -541,5 +541,14 @@ TradingView widget toggle, console-verified at each step.
 - **Fix:** `_anchorFromXY()` now returns the continuous timestamp at the fractional bar slot via `timeAtFloat()` (the exact inverse of `_floatIdxForTime()`), so drags track the cursor pixel-for-pixel at any zoom. Virtual slots beyond the data still extrapolate with the average bar step. Bar/OHLC snapping now happens only when Magnet is on, which is what that toggle is for.
 - **Verified live (Chrome, localhost:5173):** dragging an endpoint in 2px steps advanced its time by ~67s per step (fractional bars; previously 300s bar jumps, 9 of 10 samples off bar timestamps); body-drag midpoint tracked the cursor exactly (+3/+2px per step); with Magnet on, the endpoint still snaps exactly to a bar's OHLC. No console errors.
 - **Docs:** HOWITWORKS §11 updated.
+## Iter 72 - Video bug pass: chat hang timeout, universe match prices, small-listing chart fit
+
+Reviewed the user's full AI Screener recording (scan → match browsing → drawings/colors → indicator chips → AI Chat model load/send → home) and fixed everything it showed:
+
+- **Chat reply hangs forever:** after sending a message with the local model loaded, the assistant bubble stayed at "…" for 40s+ with no way out. Replies now stream token-by-token with a 60s deadline (`chatModelAnswer`); on timeout generation is interrupted, partial text is kept with a note, otherwise the answer falls back to the live-data rules. The chat input's scrolled placeholder clip is also reset on open/send.
+- **Match rows show "—" for most universe stocks:** only watchlist symbols have live quotes, so universe matches had no price/change. The history scan now captures each fetched symbol's last close/day change (`histQuotes`) and `aiPaint()` falls back to it. Verified: GAEL shows 140.86 (+4.04%) and MONOMARK 94.68 (+7.33%).
+- **Tiny listings render as a sliver:** symbols with <80 bars (e.g. MONOMARK, 11 bars) sat compressed at the right edge. `aiOpenChart()` now widens spacing (up to 32px/bar) for short histories so they fill more of the pane.
+- **Not bugs (checked in the recording):** indicator chips turning off mid-video was the user toggling them while the model loaded; the disconnected candle cluster is the new listing's own early bars; the long black stretches are panning into empty time/price space.
+- **Docs:** README (AI Screener) and HOWITWORKS (§13.2, §13.3) updated.
 
 <!-- NEXT -->
