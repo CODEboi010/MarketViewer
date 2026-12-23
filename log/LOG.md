@@ -485,5 +485,11 @@ TradingView widget toggle, console-verified at each step.
 - **Layout:** the workspace is now conditions · chart · matches on wide screens; under 1150px the chart shares the top row with the conditions and the matches move to a full-width row below; on phones everything stacks. Verified live at 1280×800, 1000×700 and 390×844 with no vertical overflow.
 - **Details:** the embedded chart gets its own keyboard focus guard (`isActive`), so arrow keys do not pan the main chart while the screener is open; the theme/accent/timezone follow the app settings, and the empty state shows loading/error text over the chart area.
 - **Docs:** README (AI Screener) and HOWITWORKS §13.2 updated.
+## Iter 63 - Fix blank screener chart
+
+- **Bug:** clicking a filtered stock loaded candles into the embedded screener chart, but the area stayed blank white. `FastChart.setData()` only marks the chart dirty; the main panes are painted by the app's single `loop()`, which did not include the screener chart.
+- **Fix:** `loop()` in `app.js` now also draws `aiChart` when it is dirty and `#ai-scan-modal` is open. `MARKETVIEWER.screenerChart()` exposes the embedded chart for verification.
+- **Verified live (Chrome, localhost:5173, after restarting the server):** selected RELIANCE from a scan; the canvas sampled 40,000 opaque pixels across 33 unique colors in the center region, the header showed RELIANCE, the empty overlay was hidden, and there were no console errors.
+- **Docs:** README (AI Screener) and HOWITWORKS §13.2 updated.
 
 <!-- NEXT -->

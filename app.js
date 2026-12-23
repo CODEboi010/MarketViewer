@@ -683,6 +683,7 @@
     requestAnimationFrame(loop);
     frames++;
     for (const p of panes) if (p.chart?.dirty) { drawMs = p.chart.draw(); draws++; }
+    if (aiChart && aiChart.dirty && !$('#ai-scan-modal')?.hidden) { drawMs = aiChart.draw(); draws++; }
     const now = performance.now();
     if (now - fpsAt > 500) {
       const fps = Math.round(frames * 1000 / (now - fpsAt));
@@ -4057,6 +4058,7 @@
     setSync: (key, on) => setSyncKey(key, on, { silent: true }),
     layout: () => ({ id: currentLayoutId, count: panes.length, catalog: Object.fromEntries(Object.entries(LAYOUT_CATALOG).map(([n, arr]) => [n, arr.map((l) => l.id)])) }),
     drawBar: () => ({ pos: fdb.pos ? { ...fdb.pos } : null, tools: [...fdb.tools], defaultTools: [...FDB_DEFAULT_TOOLS], allTools: FDB_TOOLS.map((t) => t.tool) }),
+    screenerChart: () => aiChart,
     setDrawBarTools: (list) => {
       const valid = [...new Set((Array.isArray(list) ? list : []).filter((t) => FDB_TOOL_MAP.has(t)))];
       if (!valid.length) return null;

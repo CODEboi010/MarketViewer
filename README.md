@@ -257,7 +257,8 @@ exchange-grade real time without authenticated Dhan credentials.
 - Matches are listed on the right with their live price and change; clicking one
   opens its chart inside the screener (with a timeframe selector), so you can
   flip through filtered stocks without leaving the screen or changing the main
-  layout behind it
+  layout behind it. The embedded chart repaints through the app's main render
+  loop, so switching stocks or timeframes updates immediately
 
 ### Indicators
 

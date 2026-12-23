@@ -691,6 +691,9 @@ as a `.ai-match` row with its live price and change. Clicking a row opens that
 stock in the embedded screener chart (`#ai-chart-canvas`, a second
 `AM.FastChart` fed by `/api/candles` with its own 5m/15m/1H/1D selector)
 instead of touching the main layout, and the filtered list stays on the right.
+The main `loop()` also draws `aiChart` when it is dirty while the workspace is
+open; `setData()` only marks the chart dirty, so without that step the canvas
+stayed blank.
 The workspace is a three-column grid (conditions · chart · matches) on wide
 screens, a two-row grid under 1150px, and a single stacked column on phones. Lines that do not parse are reported as
 "Unrecognized"; custom Chartink formulas (`^…^`) cannot be evaluated, so
