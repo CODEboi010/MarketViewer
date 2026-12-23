@@ -406,7 +406,11 @@ baseline shades. `FastChart.palette()` returns the active resolved palette and
 `state.customColors`, applies chart colors to every pane, and sets CSS custom
 properties (`--accent`, `--accent-hover`, `--accent-soft`, `--accent-rgb`,
 `--chart-bg`, `--pane-gap-bg`) plus the `body.ui-dark` class for interface
-chrome. The settings panel is organized into Chart, Appearance, Watchlist &
+chrome. `reconcileThemeSync()` keeps the two themes paired: a Light interface
+uses a light chart palette and a Dark interface a dark one (`chartThemeForUi`
+restores the last palette picked for that side), so the day/night toggle, the
+Interface segment, and the chart swatches all move the chart background and
+the surrounding chrome together. The settings panel is organized into Chart, Appearance, Watchlist &
 sidebar, and Alerts sections; the Alerts section is also the single alerts
 manager (add, remove, clear all, history, clear history, notifications) and the
 Import watchlist box lives under Watchlist & sidebar. Named layouts store
@@ -546,6 +550,15 @@ also starts a body drag, so the drawing can be moved immediately. The app opens
 with points color, line color, weight, opacity, duplicate, lock and delete.
 `_paintDrawings()` draws a circle at every anchor (the first/last point for a
 brush path) using `d.pointColor`, and applies `d.width` to lines and shapes.
+
+The Text tool calls `onTextRequest`; the app shows an inline `.text-input`.
+The chart prevents the pointerdown default so the canvas cannot steal focus
+before typing, Enter commits, Esc cancels, and an empty blur only drops the
+input (the tool stays active). Movable popups (`#drawing-editor`,
+`#draw-palette`, `#chart-tools-panel`, `#ind-settings-editor`) share
+`makeFloatingDraggable()`/`startPopupDrag()`, which starts from the rendered
+rect and saves the last closed position to `am-fast-popup-pos-v1`; the open
+paths restore it with `applyPopupPos()`.
 
 ### 11.1 Floating draw toolbar
 
@@ -715,6 +728,7 @@ MarketViewer uses browser localStorage for:
 | `am-fast-pine-v1` | Saved Pine scripts |
 | `am-fast-layouts-v1` | Named layouts |
 | `am-fast-drawbar-v1` | Floating draw toolbar position and tool list |
+| `am-fast-popup-pos-v1` | Last closed positions of movable chart popups |
 | `am-fast-templates-v1` | Custom chart templates |
 | `am-fast-watchlist-v1` | Legacy single watchlist |
 | `am-fast-watchlists-v2` | Multiple watchlists |

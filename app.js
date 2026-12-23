@@ -244,7 +244,7 @@
   }
   let editedDrawing = null, editedDrawingPane = null;
   function closeDrawingEditor() {
-    const el = $('#drawing-editor'); if (el) el.hidden = true;
+    const el = $('#drawing-editor'); if (el) rememberPopupPos(el); if (el) el.hidden = true;
     editedDrawing = null; editedDrawingPane = null;
   }
   function showDrawingEditor(p, d) {
@@ -261,6 +261,8 @@
     width.value = String(d.width || 1.5);
     opacity.value = String(d.opacity ?? 100);
     $('#drawing-lock').textContent = d.locked ? 'Unlock' : 'Lock';
+    el.hidden = false;
+    if (applyPopupPos(el, $('#chart-wrap'))) return;   // reopen where it was last closed
     const pts = p.chart._getPoints(d);
     let x = 20, y = 50;
     try {
@@ -274,7 +276,7 @@
         y = Math.max(35, Math.min(wrapRect.height - 150, paneY + px.y + 12));
       }
     } catch { /* default position */ }
-    el.style.left = x + 'px'; el.style.top = y + 'px'; el.hidden = false;
+    el.style.left = x + 'px'; el.style.top = y + 'px';
   }
   function updateEditedDrawing() {
     if (!editedDrawing || !editedDrawingPane) return;
@@ -804,9 +806,9 @@
         inp.style.top = Math.max(4, px.y - 24) + 'px';
         wrap.appendChild(inp); inp.focus();
         let done = false;
-        const commit = () => {
+        const finish = (save) => {
           if (done) return; done = true;
-          const txt = inp.value.trim(); inp.remove();
+          const txt = save ? inp.value.trim() : ''; inp.remove();
            if (txt) {
              const drawing = { kind: 'text', a: { ...anchor }, text: txt };
              p.chart.addDrawing(drawing);
@@ -814,13 +816,19 @@
            }
           if (p === activePane() && !state.keepDrawing) setTool('');
         };
+        const commit = () => finish(true);
         inp.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') commit();
-          else if (e.key === 'Escape') { done = true; inp.remove(); if (p === activePane()) setTool(''); }
+          else if (e.key === 'Escape') finish(false);
           e.stopPropagation();
         });
         inp.addEventListener('pointerdown', (e) => e.stopPropagation());
-        inp.addEventListener('blur', commit);
+        inp.addEventListener('blur', () => {
+          // An empty blur (e.g. focus moving on mouse release) just drops the
+          // input and keeps the text tool active so the user can click again.
+          if (inp.value.trim()) commit();
+          else if (!done) { done = true; inp.remove(); }
+        });
       },
     });
     p.chart.type = $('#chart-type')?.value || 'candles';
@@ -2626,7 +2634,7 @@
       if (p) { p.chart.setDrawings([]); applyDrawings(p.symbol, [], p); }
       return;
     }
-    if (e.target.closest('#draw-toggle')) { const pal = $('#draw-palette'); pal.hidden = !pal.hidden; return; }
+    if (e.target.closest('#draw-toggle')) { const pal = $('#draw-palette'); const opening = pal.hidden; pal.hidden = !pal.hidden; if (opening) applyPopupPos(pal, $('#chart-wrap')); return; }
     const b = e.target.closest('[data-tool]'); if (!b) return;
     setTool(currentTool === b.dataset.tool ? '' : b.dataset.tool, b.title || b.dataset.tool);
   });
@@ -2863,33 +2871,75 @@
     $('#drawing-lock').textContent = editedDrawing.locked ? 'Unlock' : 'Lock';
     updateEditedDrawing();
   });
-  /* Drag floating popups (drawing settings, all-tools palette) by their header. */
+  /* Floating popups (drawing settings, all-tools palette, chart tools panel,
+     indicator settings) are draggable by their header, and each one reopens
+     where it was last closed. Positions persist in am-fast-popup-pos-v1. */
+  const POPUP_POS_KEY = 'am-fast-popup-pos-v1';
+  function loadPopupPos() { try { return JSON.parse(localStorage.getItem(POPUP_POS_KEY) || '{}'); } catch { return {}; } }
+  function savedPopupPos(id) {
+    const p = loadPopupPos()[id];
+    return p && Number.isFinite(p.left) && Number.isFinite(p.top) ? p : null;
+  }
+  function savePopupPos(id, left, top) {
+    if (!id || !Number.isFinite(left) || !Number.isFinite(top)) return;
+    try { const all = loadPopupPos(); all[id] = { left, top }; localStorage.setItem(POPUP_POS_KEY, JSON.stringify(all)); } catch { /* storage unavailable */ }
+  }
+  function clampPopupPos(el, left, top, boundsEl) {
+    const maxL = Math.max(4, (boundsEl?.clientWidth || 0) - el.offsetWidth - 4);
+    const maxT = Math.max(4, (boundsEl?.clientHeight || 0) - el.offsetHeight - 4);
+    return { left: Math.min(maxL, Math.max(4, left)), top: Math.min(maxT, Math.max(4, top)) };
+  }
+  function applyPopupPos(el, boundsEl) {
+    const saved = savedPopupPos(el.id);
+    if (!saved) return false;
+    const p = clampPopupPos(el, saved.left, saved.top, boundsEl);
+    el.style.left = p.left + 'px'; el.style.top = p.top + 'px';
+    return true;
+  }
+  function rememberPopupPos(el) {
+    if (!el) return;
+    const left = parseFloat(el.style.left), top = parseFloat(el.style.top);
+    if (Number.isFinite(left) && Number.isFinite(top)) savePopupPos(el.id, left, top);
+  }
+  function startPopupDrag(el, handle, e, boundsEl) {
+    const startX = e.clientX, startY = e.clientY;
+    // Start from the rendered position (some panels are CSS-positioned, e.g.
+    // the chart tools panel anchors to the bottom), not from inline styles.
+    const er = el.getBoundingClientRect(), br = boundsEl?.getBoundingClientRect();
+    const startL = br ? er.left - br.left : (parseFloat(el.style.left) || 0);
+    const startT = br ? er.top - br.top : (parseFloat(el.style.top) || 0);
+    const move = (ev) => {
+      const p = clampPopupPos(el, startL + ev.clientX - startX, startT + ev.clientY - startY, boundsEl);
+      el.style.left = p.left + 'px'; el.style.top = p.top + 'px';
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.classList.remove('dragging');
+      rememberPopupPos(el);
+    };
+    try { handle.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
+    handle.classList.add('dragging');
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+  }
   function makeFloatingDraggable(el, handle, boundsEl) {
     if (!el || !handle) return;
     handle.addEventListener('pointerdown', (e) => {
       if (e.target.closest('button')) return;
       e.preventDefault();
-      const startX = e.clientX, startY = e.clientY;
-      const startL = parseFloat(el.style.left) || 0, startT = parseFloat(el.style.top) || 0;
-      const move = (ev) => {
-        const maxL = Math.max(0, (boundsEl?.clientWidth || el.offsetWidth) - el.offsetWidth - 4);
-        const maxT = Math.max(0, (boundsEl?.clientHeight || el.offsetHeight) - el.offsetHeight - 4);
-        el.style.left = Math.min(maxL, Math.max(4, startL + ev.clientX - startX)) + 'px';
-        el.style.top = Math.min(maxT, Math.max(4, startT + ev.clientY - startY)) + 'px';
-      };
-      const up = () => {
-        handle.removeEventListener('pointermove', move);
-        handle.removeEventListener('pointerup', up);
-        handle.classList.remove('dragging');
-      };
-      try { handle.setPointerCapture(e.pointerId); } catch { /* synthetic */ }
-      handle.classList.add('dragging');
-      handle.addEventListener('pointermove', move);
-      handle.addEventListener('pointerup', up);
+      startPopupDrag(el, handle, e, boundsEl);
     });
   }
   makeFloatingDraggable($('#drawing-editor'), $('#drawing-editor-title'), $('#chart-wrap'));
   makeFloatingDraggable($('#draw-palette'), $('#draw-palette-head'), $('#chart-wrap'));
+  makeFloatingDraggable($('#chart-tools-panel'), $('#chart-tools-panel .ctp-head'), $('#chart-wrap'));
+  $('#ind-settings-editor')?.addEventListener('pointerdown', (e) => {
+    const head = e.target.closest('.ind-settings-head');
+    if (!head || e.target.closest('button')) return;
+    e.preventDefault();
+    startPopupDrag($('#ind-settings-editor'), head, e, $('#chart-wrap'));
+  });
   $('#undo-btn').addEventListener('click', undoDrawings);
   $('#redo-btn').addEventListener('click', redoDrawings);
   document.addEventListener('keydown', (e) => {
@@ -3438,8 +3488,8 @@
   }
   function toggleToolsPanel(mode) {
     const panel = $('#chart-tools-panel');
-    if (state.toolsPanelMode === mode && !panel.hidden) { panel.hidden = true; state.toolsPanelMode = ''; return; }
-    state.toolsPanelMode = mode; panel.hidden = false; renderToolsPanel();
+    if (state.toolsPanelMode === mode && !panel.hidden) { rememberPopupPos(panel); panel.hidden = true; state.toolsPanelMode = ''; return; }
+    state.toolsPanelMode = mode; panel.hidden = false; applyPopupPos(panel, $('#chart-wrap')); renderToolsPanel();
   }
   function renderToolsPanel() {
     const p = activePane(); if (!p) return;
@@ -3473,7 +3523,7 @@
       }));
     }
   }
-  $('#ctp-close').addEventListener('click', () => { $('#chart-tools-panel').hidden = true; state.toolsPanelMode = ''; });
+  $('#ctp-close').addEventListener('click', () => { const panel = $('#chart-tools-panel'); rememberPopupPos(panel); panel.hidden = true; state.toolsPanelMode = ''; });
 
   /* indicator legend (eye toggles, TV-style) */
   const IND_LABELS = { ema: 'EMA 20/50', vwap: 'VWAP', volume: 'Volume', st: 'Supertrend', bb: 'Bollinger Bands', ich: 'Ichimoku', piv: 'Pivots', sma200: 'SMA 200', psar: 'Parabolic SAR', rsi: 'RSI', stoch: 'Stochastic', adx: 'ADX', macd: 'MACD', atr: 'ATR', obv: 'OBV', cci: 'CCI' };
@@ -3521,11 +3571,13 @@
         row.append(document.createTextNode(label), input); panel.appendChild(row);
       }
     }
-    panel.style.left = Math.max(8, Math.min(wr.width - 285, br.left - wr.left - 130)) + 'px';
-    panel.style.top = Math.max(40, Math.min(wr.height - 230, br.bottom - wr.top + 6)) + 'px';
     panel.hidden = false;
+    if (!applyPopupPos(panel, wrap)) {
+      panel.style.left = Math.max(8, Math.min(wr.width - 285, br.left - wr.left - 130)) + 'px';
+      panel.style.top = Math.max(40, Math.min(wr.height - 230, br.bottom - wr.top + 6)) + 'px';
+    }
   }
-  function closeIndicatorSettings() { const p = $('#ind-settings-editor'); if (p) p.hidden = true; }
+  function closeIndicatorSettings() { const p = $('#ind-settings-editor'); if (p) { rememberPopupPos(p); p.hidden = true; } }
   function saveIndicatorField(input) {
     const key = input.dataset.indKey, field = input.dataset.indField;
     const value = input.type === 'number' ? Number(input.value) : input.value;
@@ -3902,6 +3954,25 @@
     });
     const custom = $('#accent-custom'); if (custom && custom.value.toLowerCase() !== state.accent) custom.value = state.accent;
   }
+  /* Interface and chart themes stay in sync: Light interface <-> a light
+     chart palette, Dark interface <-> a dark one. The last palette chosen
+     for each side is remembered so toggling back restores it. */
+  function chartThemeForUi(uiTheme) {
+    const key = uiTheme === 'dark' ? 'lastDarkChartTheme' : 'lastLightChartTheme';
+    const remembered = savedSize[key];
+    if (remembered && AM.chartThemes?.[remembered]) return remembered;
+    return uiTheme === 'dark' ? 'midnight' : 'daylight';
+  }
+  function rememberChartThemeForUi(name) {
+    const pal = AM.resolveChartTheme(name, state.accent, state.customColors);
+    savedSize[pal.light ? 'lastLightChartTheme' : 'lastDarkChartTheme'] = pal.name;
+  }
+  function reconcileThemeSync() {
+    const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
+    const wantLight = state.uiTheme !== 'dark';
+    if (!!pal.light !== wantLight) state.chartTheme = chartThemeForUi(state.uiTheme);
+    else savedSize[pal.light ? 'lastLightChartTheme' : 'lastDarkChartTheme'] = pal.name;
+  }
   function applyThemeToChrome() {
     state.accent = normalizeAccent(state.accent);
     const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
@@ -3923,6 +3994,7 @@
   }
   function applyChartSettings() {
     state.accent = normalizeAccent(state.accent);
+    reconcileThemeSync();
     const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
     state.chartTheme = pal.name;
     const scaleMode = document.querySelector('input[name="scalemode"]:checked')?.value || 'regular';
@@ -3945,6 +4017,7 @@
       if (autoScale) p.chart.manualScale = null;
       p.chart.dirty = true;
     }
+    if (aiChart) { aiChart.theme = state.chartTheme; aiChart.accent = state.accent; aiChart.customColors = state.customColors; aiChart.dirty = true; }
     applyThemeToChrome();
     $('#log-scale').checked = scaleMode === 'log';
     $('#ohlc-legend').style.display = $('#set-legend').checked ? '' : 'none';
@@ -3964,14 +4037,21 @@
   document.querySelectorAll('input[name="scalemode"]').forEach((r) => r.addEventListener('change', applyChartSettings));
   $('#theme-grid')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-chart-theme]'); if (!btn) return;
-    state.chartTheme = btn.dataset.chartTheme; applyChartSettings();
+    state.chartTheme = btn.dataset.chartTheme;
+    const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
+    state.uiTheme = pal.light ? 'light' : 'dark';
+    rememberChartThemeForUi(pal.name);
+    applyChartSettings();
   });
   $('#ui-theme-seg')?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-ui-theme]'); if (!btn) return;
-    state.uiTheme = btn.dataset.uiTheme === 'dark' ? 'dark' : 'light'; applyChartSettings();
+    state.uiTheme = btn.dataset.uiTheme === 'dark' ? 'dark' : 'light';
+    state.chartTheme = chartThemeForUi(state.uiTheme);
+    applyChartSettings();
   });
   $('#ui-theme-btn')?.addEventListener('click', () => {
     state.uiTheme = state.uiTheme === 'dark' ? 'light' : 'dark';
+    state.chartTheme = chartThemeForUi(state.uiTheme);
     applyChartSettings();
   });
   $('#accent-swatches')?.addEventListener('click', (e) => {
@@ -3983,7 +4063,7 @@
     state.accent = e.target.value.toLowerCase(); applyChartSettings();
   });
   $('#theme-reset')?.addEventListener('click', () => {
-    state.chartTheme = 'midnight'; state.uiTheme = 'light'; state.accent = ACCENT_DEFAULT;
+    state.chartTheme = 'midnight'; state.uiTheme = 'dark'; state.accent = ACCENT_DEFAULT;
     applyChartSettings(); showToast('Theme reset to defaults');
   });
 
@@ -4072,8 +4152,18 @@
     syncWatchlists: (override) => runWatchlistSync({ override, force: true }),
     wlSync: () => JSON.parse(JSON.stringify({ enabled: wlSync.enabled, lists: wlSync.lists, synced: wlSync.synced, lastSync: wlSync.lastSync, mapSize: Object.keys(wlSync.map).length })),
     setTheme: (opts = {}) => {
-      if (opts.chartTheme && AM.chartThemes?.[opts.chartTheme]) state.chartTheme = opts.chartTheme;
-      if (opts.uiTheme === 'light' || opts.uiTheme === 'dark') state.uiTheme = opts.uiTheme;
+      const hasChart = !!(opts.chartTheme && AM.chartThemes?.[opts.chartTheme]);
+      const hasUi = opts.uiTheme === 'light' || opts.uiTheme === 'dark';
+      if (hasChart) {
+        state.chartTheme = opts.chartTheme;
+        const pal = AM.resolveChartTheme(state.chartTheme, state.accent, state.customColors);
+        if (!hasUi) state.uiTheme = pal.light ? 'light' : 'dark';
+        rememberChartThemeForUi(pal.name);
+      }
+      if (hasUi) {
+        state.uiTheme = opts.uiTheme;
+        if (!hasChart) state.chartTheme = chartThemeForUi(state.uiTheme);
+      }
       if (/^#[0-9a-f]{6}$/i.test(opts.accent || '')) state.accent = opts.accent.toLowerCase();
       if (opts.customColors && typeof opts.customColors === 'object') state.customColors = { ...opts.customColors };
       applyChartSettings();

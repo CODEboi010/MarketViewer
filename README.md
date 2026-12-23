@@ -134,9 +134,12 @@ exchange-grade real time without authenticated Dhan credentials.
 - Custom color overrides for chart background, up candle, down candle, grid,
   and axis text on top of any theme (volume/area shades are derived from the
   candle colors); **Reset custom colors** returns to the pure theme
-- Separate interface chrome theme (Light or Dark) independent of the chart
-  theme; dark chrome restyles the top bars, sidebars, panels, menus, modals,
-  tables, and inputs
+- Interface chrome (Light or Dark) stays in sync with the chart palette:
+  switching to Light also picks a light chart theme (Daylight, or your last
+  light pick such as Paper), and Dark picks a dark one (Midnight, or your last
+  dark pick). Picking a chart swatch switches the interface to match. Dark
+  chrome restyles the top bars, sidebars, panels, menus, modals, tables, and
+  inputs
 - Accent color presets (Blue, Violet, Emerald, Amber, Rose) plus a custom color
   picker; the accent recolors active controls, links, focus rings, and the
   chart's HLC/area line
@@ -145,7 +148,7 @@ exchange-grade real time without authenticated Dhan credentials.
   values migrate automatically, and named layouts save and restore chart
   theme, interface theme, and accent
 - Open via the **⚙** topbar button → **Appearance**; **Reset** returns to
-  Midnight + Light + Blue
+  Midnight + Dark + Blue
 - A **☾ / ☀** toggle at the top right of the topbar switches day/night mode
   instantly (same setting as Appearance → Interface)
 
@@ -343,10 +346,14 @@ Drawings support:
 
 - Click-click placement with live preview
 - Brush click-drag placement
+- Text annotation: click the chart, type, press Enter (Esc cancels)
 - Anchor and body movement in Select mode
 - Alt-click deletion
 - Clicking a drawing in Select mode opens a movable settings popup and starts a
   drag, so the drawing can be repositioned right away
+- Movable popups (drawing settings, all-tools palette, chart tools panel,
+  indicator settings) reopen where they were last closed; positions persist in
+  `am-fast-popup-pos-v1`
 - Magnet snap to OHLC
 - Hide and lock controls
 - Undo and redo

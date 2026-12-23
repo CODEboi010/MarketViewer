@@ -638,7 +638,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .chart-wrap.light-theme .ind-row .ind-settings { color: #787b86; }
 .ind-settings-editor { position: absolute; top: 52px; left: 10px; z-index: 97; width: 270px; max-height: 420px; overflow-y: auto; background: #fff; color: #131722; border: 1px solid #d1d4dc; border-radius: 8px; box-shadow: 0 12px 40px rgba(19,23,34,.24); padding: 10px; }
 .ind-settings-editor[hidden] { display: none; }
-.ind-settings-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; border-bottom: 1px solid #e0e3eb; padding-bottom: 6px; margin-bottom: 7px; }
+.ind-settings-head { display: flex; justify-content: space-between; align-items: center; font-weight: 700; border-bottom: 1px solid #e0e3eb; padding-bottom: 6px; margin-bottom: 7px; cursor: move; user-select: none; touch-action: none; }
 .ind-settings-head button { padding: 0 5px; font-size: 18px; line-height: 1; }
 .ind-settings-field { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 7px 0; font-size: 12px; }
 .ind-settings-field input { width: 110px; padding: 4px 6px; }
@@ -655,7 +655,7 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .ctx-sep { height: 1px; background: #e0e3eb; margin: 5px 4px; }
 .chart-tools-panel { position: absolute; left: 8px; bottom: 30px; z-index: 45; width: min(560px, 92%); height: 210px; background: #fff; border: 1px solid #d1d4dc; border-radius: 8px; box-shadow: 0 12px 40px rgba(19,23,34,.22); display: flex; flex-direction: column; }
 .chart-tools-panel[hidden] { display: none; }
-.ctp-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-bottom: 1px solid #e0e3eb; font-weight: 700; font-size: 12.5px; }
+.ctp-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 10px; border-bottom: 1px solid #e0e3eb; font-weight: 700; font-size: 12.5px; cursor: move; user-select: none; touch-action: none; }
 .ctp-head button { padding: 0 6px; font-size: 16px; }
 .ctp-body { overflow-y: auto; padding: 6px 10px; font-size: 12px; }
 .ctp-body table { border-collapse: collapse; width: 100%; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }

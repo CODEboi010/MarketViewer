@@ -1118,6 +1118,7 @@ window.AM = window.AM || {};
             return;
           }
           if (mode === 'text' && inPricePane(y)) {
+            e.preventDefault();   // keep the inline text input focused (no canvas focus steal)
             if (this.onTextRequest) this.onTextRequest(this._anchorFromXY(x, y));
             return;
           }
