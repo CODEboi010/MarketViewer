@@ -93,6 +93,7 @@
   <div class="tb-group">
     <button id="ind-toggle" type="button" title="Indicators">◫ Indicators ▾</button>
     <button id="ai-scan-btn" type="button" title="AI Screener — add conditions and scan all stocks">🤖 AI Screener</button>
+    <button id="ai-chat-btn" type="button" title="AI Chat — ask about the chart or a stock (small local model)">💬 AI Chat</button>
     <button id="undo-btn" type="button" title="Undo drawing (Ctrl+Z)">↩</button>
     <button id="redo-btn" type="button" title="Redo drawing (Ctrl+Y)">↪</button>
   </div>
@@ -631,6 +632,7 @@ plot(slow, "Slow EMA", color.red)
         <div class="ai-scan-actions">
           <button id="ai-scan-now" type="button">Scan now</button>
           <button id="ai-scan-stop" type="button" hidden>Stop</button>
+          <button id="ai-chat-open2" type="button" title="AI Chat — ask about a stock or these conditions">💬 AI Chat</button>
           <select id="ai-universe" aria-label="Scan universe">
             <option value="all" selected>All NSE stocks</option>
             <option value="watchlist">My watchlists</option>
@@ -644,9 +646,50 @@ plot(slow, "Slow EMA", color.red)
           <span id="ai-chart-sym" class="ai-chart-sym">Chart</span>
           <span id="ai-chart-sub" class="ai-chart-sub"></span>
           <span class="spacer"></span>
-          <select id="ai-chart-tf" aria-label="Screener chart timeframe">
-            <option value="5m">5m</option><option value="15m">15m</option><option value="1H">1H</option><option value="1D" selected>1D</option>
+          <select id="ai-chart-type" aria-label="Screener chart type">
+            <option value="candles" selected>Candles</option><option value="bars">Bars</option><option value="hollow">Hollow</option><option value="hlc">HLC area</option><option value="line">Line</option><option value="step">Step line</option><option value="area">Area</option><option value="baseline">Baseline</option><option value="columns">Columns</option><option value="heikin">Heikin Ashi</option><option value="renko">Renko</option><option value="linebreak">Line break</option><option value="range">Range</option>
           </select>
+          <select id="ai-chart-tf" aria-label="Screener chart timeframe">
+            <optgroup label="Seconds (live ticks needed)">
+              <option value="1s" disabled>1s</option><option value="5s" disabled>5s</option><option value="10s" disabled>10s</option><option value="15s" disabled>15s</option><option value="30s" disabled>30s</option><option value="45s" disabled>45s</option>
+            </optgroup>
+            <optgroup label="Minutes">
+              <option value="1m">1m</option><option value="2m">2m</option><option value="3m">3m</option><option value="5m">5m</option><option value="10m">10m</option><option value="15m">15m</option><option value="30m">30m</option><option value="45m">45m</option>
+            </optgroup>
+            <optgroup label="Hours">
+              <option value="1H">1H</option><option value="2H">2H</option><option value="3H">3H</option><option value="4H">4H</option>
+            </optgroup>
+            <optgroup label="Days"><option value="1D" selected>1D</option></optgroup>
+            <optgroup label="Weeks"><option value="1W">1W</option></optgroup>
+            <optgroup label="Months">
+              <option value="1M">1M</option><option value="3M">3M</option><option value="6M">6M</option><option value="12M">12M</option>
+            </optgroup>
+          </select>
+        </div>
+        <div class="ai-chart-tools">
+          <span class="ai-tool-group" id="ai-chart-tools" role="group" aria-label="Screener drawing tools">
+            <button type="button" data-ai-tool="select" class="on" aria-pressed="true" title="Select / move drawings">➤</button>
+            <button type="button" data-ai-tool="trend" aria-pressed="false" title="Trend line">╱</button>
+            <button type="button" data-ai-tool="hline" aria-pressed="false" title="Horizontal line">─</button>
+            <button type="button" data-ai-tool="vline" aria-pressed="false" title="Vertical line">│</button>
+            <button type="button" data-ai-tool="rect" aria-pressed="false" title="Rectangle">▭</button>
+            <button type="button" data-ai-tool="fib" aria-pressed="false" title="Fibonacci retracement">≣</button>
+            <button type="button" data-ai-tool="brush" aria-pressed="false" title="Brush">✎</button>
+            <button type="button" data-ai-tool="text" aria-pressed="false" title="Text">T</button>
+            <button type="button" id="ai-chart-clear-draw" title="Delete all drawings on this chart">🗑</button>
+          </span>
+          <span class="ai-ind-group" id="ai-chart-inds" role="group" aria-label="Screener indicators">
+            <button type="button" data-ai-ind="ema" aria-pressed="false" title="EMA 20/50">EMA</button>
+            <button type="button" data-ai-ind="vwap" aria-pressed="false" title="VWAP">VWAP</button>
+            <button type="button" data-ai-ind="st" aria-pressed="false" title="Supertrend">ST</button>
+            <button type="button" data-ai-ind="bb" aria-pressed="false" title="Bollinger Bands">BB</button>
+            <button type="button" data-ai-ind="rsi" aria-pressed="false" title="RSI">RSI</button>
+            <button type="button" data-ai-ind="macd" aria-pressed="false" title="MACD">MACD</button>
+            <button type="button" data-ai-ind="sma200" aria-pressed="false" title="SMA 200">SMA200</button>
+            <button type="button" data-ai-ind="volume" aria-pressed="true" title="Volume">Vol</button>
+          </span>
+          <label class="ai-chart-check"><input type="checkbox" id="ai-chart-grid" checked> Grid</label>
+          <label class="ai-chart-check"><input type="checkbox" id="ai-chart-last" checked> Last</label>
         </div>
         <div id="ai-chart-host" class="ai-chart-host">
           <canvas id="ai-chart-canvas" class="ai-chart-canvas" aria-label="Screener chart"></canvas>
@@ -659,6 +702,27 @@ plot(slow, "Slow EMA", color.red)
       </section>
     </div>
   </div>
+</div>
+
+<div id="ai-chat" class="ai-chat" hidden role="dialog" aria-label="AI Chat">
+  <div class="ai-chat-head">
+    <span class="ai-chat-title">💬 AI Chat</span>
+    <span id="ai-chat-status" class="ai-chat-status">Local model not loaded — answers use live app data</span>
+    <button id="ai-chat-close" type="button" aria-label="Close AI Chat">×</button>
+  </div>
+  <div class="ai-chat-controls">
+    <select id="ai-chat-model" aria-label="Local model">
+      <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC" selected>Qwen2.5 0.5B (small, fast)</option>
+      <option value="TinyLlama-1.1B-Chat-v0.4-q4f16_1-MLC">TinyLlama 1.1B</option>
+    </select>
+    <button id="ai-chat-load" type="button">Load local model</button>
+  </div>
+  <div id="ai-chat-messages" class="ai-chat-messages"></div>
+  <form id="ai-chat-form" class="ai-chat-form">
+    <input id="ai-chat-input" type="text" placeholder="Ask about this chart, a stock, RSI, or the screener…" autocomplete="off" aria-label="Chat message">
+    <button type="submit">Send</button>
+  </form>
+  <p class="hint ai-chat-note">The small model runs locally in your browser (WebLLM/WebGPU); nothing is sent to a server. Until it loads, answers come from built-in rules over live app data. Not financial advice.</p>
 </div>
 
 <div id="toast" class="toast" hidden></div>

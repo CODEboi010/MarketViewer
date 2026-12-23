@@ -255,6 +255,10 @@
     $('#layouts-panel')?.setAttribute('hidden', '');
     editedDrawing = d; editedDrawingPane = p;
     const el = $('#drawing-editor'); if (!el) return;
+    // The editor lives in whichever surface opened it: the main chart wrap,
+    // or inside the AI Screener modal for screener-chart drawings.
+    const wrapEl = p.isScreener ? $('#ai-scan-modal') : $('#chart-wrap');
+    if (wrapEl && el.parentElement !== wrapEl) wrapEl.appendChild(el);
     const color = $('#drawing-color'), pointColor = $('#drawing-point-color'), width = $('#drawing-width'), opacity = $('#drawing-opacity');
     color.value = /^#[0-9a-f]{6}$/i.test(d.color || '') ? d.color : '#4fc3f7';
     pointColor.value = /^#[0-9a-f]{6}$/i.test(d.pointColor || '') ? d.pointColor : color.value;
@@ -262,11 +266,11 @@
     opacity.value = String(d.opacity ?? 100);
     $('#drawing-lock').textContent = d.locked ? 'Unlock' : 'Lock';
     el.hidden = false;
-    if (applyPopupPos(el, $('#chart-wrap'))) return;   // reopen where it was last closed
+    if (applyPopupPos(el, wrapEl || $('#chart-wrap'))) return;   // reopen where it was last closed
     const pts = p.chart._getPoints(d);
     let x = 20, y = 50;
     try {
-      const wrapRect = $('#chart-wrap').getBoundingClientRect();
+      const wrapRect = (wrapEl || $('#chart-wrap')).getBoundingClientRect();
       const paneRect = p.el.getBoundingClientRect();
       if (pts[0] && p.chart._yFn) {
         const px = p.chart._anchorPx(pts[0], p.chart.visible().start, p.chart._yFn);
@@ -2905,11 +2909,14 @@
     const startX = e.clientX, startY = e.clientY;
     // Start from the rendered position (some panels are CSS-positioned, e.g.
     // the chart tools panel anchors to the bottom), not from inline styles.
-    const er = el.getBoundingClientRect(), br = boundsEl?.getBoundingClientRect();
+    // Bounds follow the element's current parent (the drawing editor can be
+    // reparented into the AI Screener modal).
+    const be = el.parentElement || boundsEl;
+    const er = el.getBoundingClientRect(), br = be?.getBoundingClientRect();
     const startL = br ? er.left - br.left : (parseFloat(el.style.left) || 0);
     const startT = br ? er.top - br.top : (parseFloat(el.style.top) || 0);
     const move = (ev) => {
-      const p = clampPopupPos(el, startL + ev.clientX - startX, startT + ev.clientY - startY, boundsEl);
+      const p = clampPopupPos(el, startL + ev.clientX - startX, startT + ev.clientY - startY, be);
       el.style.left = p.left + 'px'; el.style.top = p.top + 'px';
     };
     const up = () => {
@@ -4855,9 +4862,25 @@
     const row = e.target.closest('.ai-match'); if (!row) return;
     aiOpenChart(row.dataset.sym);
   });
-  /* Embedded screener chart: clicking a filtered stock opens it here (the
-     main layout behind the screener is untouched). */
-  let aiChart = null, aiChartSym = null, aiChartTf = '1D', aiChartSeq = 0;
+  /* Embedded screener chart with (near) home-chart parity: same timeframes,
+     chart types, built-in indicators (via the shared recomputePane pipeline
+     on a pseudo-pane), drawings (shared store, editor popup reparented into
+     the modal), grid/last-line toggles. The main layout behind the screener
+     is untouched except that drawings/indicators state is shared per symbol. */
+  let aiChart = null, aiChartSym = null, aiChartTf = '1D', aiChartSeq = 0, aiPane = null;
+  function syncAiIndChips() {
+    document.querySelectorAll('[data-ai-ind]').forEach((b) => {
+      const on = !!aiPane?.enabled?.[b.dataset.aiInd];
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function setAiTool(mode) {
+    if (aiChart) aiChart.drawingMode = mode;
+    document.querySelectorAll('#ai-chart-tools [data-ai-tool]').forEach((b) => {
+      const on = b.dataset.aiTool === mode;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
   function aiChartInstance() {
     if (aiChart) return aiChart;
     const canvas = $('#ai-chart-canvas');
@@ -4869,18 +4892,69 @@
         const sub = $('#ai-chart-sub');
         if (sub) sub.textContent = 'O ' + AM.fmtPrice(c.o) + '  H ' + AM.fmtPrice(c.h) + '  L ' + AM.fmtPrice(c.l) + '  C ' + AM.fmtPrice(c.c);
       },
+      onDrawingChange: (arr) => applyDrawings(aiChartSym, arr, aiPane),
+      onDrawingDrag: (arr) => broadcastDrawings(aiChartSym, arr, aiPane),
+      onDrawingComplete: (d) => { showDrawingEditor(aiPane, d); if (!state.keepDrawing) setAiTool('select'); },
+      onDrawingSelect: (d) => showDrawingEditor(aiPane, d),
+      onTextRequest: (anchor) => {
+        const host = $('#ai-chart-host');
+        if (!host || !aiPane) return;
+        let px = { x: 10, y: 10 };
+        try {
+          if (aiChart._yFn) px = aiChart._anchorPx(anchor, aiChart.visible().start, aiChart._yFn);
+        } catch { /* fallback */ }
+        const inp = document.createElement('input');
+        inp.className = 'text-input'; inp.placeholder = 'Annotation… (Enter ↵)';
+        inp.style.left = Math.max(4, Math.min(px.x, host.clientWidth - 190)) + 'px';
+        inp.style.top = Math.max(4, px.y - 24) + 'px';
+        host.appendChild(inp); inp.focus();
+        let done = false;
+        const finish = (save) => {
+          if (done) return; done = true;
+          const txt = save ? inp.value.trim() : ''; inp.remove();
+          if (txt) {
+            const drawing = { kind: 'text', a: { ...anchor }, text: txt };
+            aiChart.addDrawing(drawing);
+            applyDrawings(aiChartSym, aiChart.drawings, aiPane);
+            showDrawingEditor(aiPane, drawing);
+          }
+          if (!state.keepDrawing) setAiTool('select');
+        };
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') finish(true);
+          else if (e.key === 'Escape') finish(false);
+          e.stopPropagation();
+        });
+        inp.addEventListener('pointerdown', (e) => e.stopPropagation());
+        inp.addEventListener('blur', () => { if (inp.value.trim()) finish(true); else if (!done) { done = true; inp.remove(); } });
+      },
     });
     aiChart.theme = state.chartTheme;
     aiChart.accent = state.accent;
     aiChart.customColors = state.customColors;
     aiChart.tz = savedSize.tz || 'Asia/Kolkata';
+    aiChart.type = $('#ai-chart-type')?.value || 'candles';
+    aiChart.showGrid = $('#ai-chart-grid')?.checked !== false;
+    aiChart.showLastLine = $('#ai-chart-last')?.checked !== false;
+    const ap = activePane();
+    aiPane = {
+      isScreener: true,
+      el: $('#ai-chart-host'), chart: aiChart,
+      symbol: aiChartSym || ap?.symbol || 'RELIANCE', tf: aiChartTf,
+      enabled: { ...(ap?.enabled || {}), volume: ap?.enabled?.volume ?? true },
+      hiddenInd: new Set(), pineOn: false, version: 1, candles: [],
+    };
+    aiChart.showVolume = !!aiPane.enabled.volume;
+    syncAiIndChips();
     return aiChart;
   }
   async function aiOpenChart(sym, tf) {
     if (!sym) return;
-    const ch = aiChartInstance(); if (!ch) return;
+    const ch = aiChartInstance(); if (!ch || !aiPane) return;
     aiChartSym = sym;
     aiChartTf = tf || $('#ai-chart-tf')?.value || aiChartTf;
+    aiPane.symbol = sym;
+    aiPane.tf = aiChartTf;
     const symEl = $('#ai-chart-sym'); if (symEl) symEl.textContent = sym;
     const tfEl = $('#ai-chart-tf'); if (tfEl) tfEl.value = aiChartTf;
     const empty = $('#ai-chart-empty');
@@ -4891,7 +4965,14 @@
       const j = await r.json();
       if (seq !== aiChartSeq) return;
       if (!Array.isArray(j.candles) || !j.candles.length) throw new Error(j.error || 'no candles');
-      ch.setData(j.candles, {});
+      aiPane.candles = j.candles;
+      aiPane.version++;
+      ch.setDrawings(cloneDrawings(sync.drawings ? (syncDrawStore || []) : (drawStore[sym] || [])));
+      ch.type = $('#ai-chart-type')?.value || ch.type || 'candles';
+      ch.showGrid = $('#ai-chart-grid')?.checked !== false;
+      ch.showLastLine = $('#ai-chart-last')?.checked !== false;
+      ch.showVolume = !!aiPane.enabled.volume;
+      recomputePane(aiPane);
       ch.offset = 0; ch.spacing = 9;
       ch.resize(); ch.dirty = true;
       const last = j.candles[j.candles.length - 1];
@@ -4903,12 +4984,171 @@
     }
   }
   $('#ai-chart-tf')?.addEventListener('change', () => { if (aiChartSym) aiOpenChart(aiChartSym, $('#ai-chart-tf').value); });
+  $('#ai-chart-type')?.addEventListener('change', (e) => { if (aiChart) { aiChart.type = e.target.value; aiChart.dirty = true; } });
+  $('#ai-chart-grid')?.addEventListener('change', (e) => { if (aiChart) { aiChart.showGrid = e.target.checked; aiChart.dirty = true; } });
+  $('#ai-chart-last')?.addEventListener('change', (e) => { if (aiChart) { aiChart.showLastLine = e.target.checked; aiChart.dirty = true; } });
+  $('#ai-chart-tools')?.addEventListener('click', (e) => {
+    const clr = e.target.closest('#ai-chart-clear-draw');
+    if (clr) {
+      if (aiChart && aiPane) { aiChart.setDrawings([]); applyDrawings(aiChartSym, [], aiPane); }
+      return;
+    }
+    const b = e.target.closest('[data-ai-tool]');
+    if (b) setAiTool(b.dataset.aiTool);
+  });
+  $('#ai-chart-inds')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ai-ind]');
+    if (!b || !aiPane) return;
+    const k = b.dataset.aiInd;
+    aiPane.enabled[k] = !aiPane.enabled[k];
+    if (k === 'volume' && aiChart) aiChart.showVolume = !!aiPane.enabled.volume;
+    syncAiIndChips();
+    aiPane.version++;
+    recomputePane(aiPane);
+  });
+
   let aiAutoTimer = null;
   const aiAutoCb = $('#ai-auto');
   if (aiAutoCb) aiAutoCb.addEventListener('change', () => {
     if (aiAutoCb.checked) {
       if (!aiAutoTimer) aiAutoTimer = setInterval(() => { if (isMarketOpenIST()) runAiScan(); }, 5 * 60 * 1000);
     } else if (aiAutoTimer) { clearInterval(aiAutoTimer); aiAutoTimer = null; }
+  });
+  /* ---- AI Chat: small local model in the browser (WebLLM/WebGPU) with a
+     data-grounded built-in fallback. Opened from the home topbar and from
+     inside the AI Screener; context follows whichever chart is in front. ---- */
+  let chatEngine = null, chatLoading = false, chatBusy = false;
+  const chatHistory = [];
+  function chatStatus(msg) { const el = $('#ai-chat-status'); if (el) el.textContent = msg; }
+  function chatAdd(role, text) {
+    const host = $('#ai-chat-messages'); if (!host) return null;
+    const div = document.createElement('div');
+    div.className = 'ai-msg ' + role;
+    div.textContent = text;
+    host.appendChild(div);
+    host.scrollTop = host.scrollHeight;
+    return div;
+  }
+  function openAiChat() {
+    const p = $('#ai-chat'); if (!p) return;
+    p.hidden = false;
+    if (!chatHistory.length) chatAdd('system', 'Ask me about the chart in front of you, a stock price, RSI/EMA/MACD, or the screener conditions. Load the small local model for open-ended chat.');
+    setTimeout(() => $('#ai-chat-input')?.focus(), 30);
+  }
+  function closeAiChat() { const p = $('#ai-chat'); if (p) p.hidden = true; }
+  $('#ai-chat-btn')?.addEventListener('click', openAiChat);
+  $('#ai-chat-open2')?.addEventListener('click', openAiChat);
+  $('#ai-chat-close')?.addEventListener('click', closeAiChat);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#ai-chat')?.hidden) closeAiChat(); });
+  function chatLastVal(arr) {
+    if (!Array.isArray(arr)) return null;
+    for (let i = arr.length - 1; i >= 0; i--) if (Number.isFinite(arr[i])) return arr[i];
+    return null;
+  }
+  function chatContextData() {
+    const inScreener = !$('#ai-scan-modal')?.hidden;
+    const ap = activePane();
+    const sym = inScreener && aiChartSym ? aiChartSym : ap?.symbol;
+    const p = sym && watchlist.prices ? watchlist.prices.get(sym) : null;
+    const ref = p ? (p.prevClose ?? p.prev) : null;
+    const chg = p && p.price != null && ref ? ((p.price - ref) / ref) * 100 : null;
+    const ser = inScreener && aiChart ? aiChart.series : state.lastSeries;
+    return {
+      sym, tf: inScreener ? aiChartTf : ap?.tf,
+      price: p?.price ?? null, chg,
+      rsi: chatLastVal(ser?.rsi),
+      emaFast: chatLastVal(ser?.emaFast), emaSlow: chatLastVal(ser?.emaSlow),
+      macdHist: chatLastVal(ser?.macd?.hist),
+      conds: ($('#ai-cond-input')?.value || '').trim(),
+      watchCount: watchlist.symbols?.length || 0,
+    };
+  }
+  function chatRuleAnswer(qText) {
+    const q = String(qText || '').toLowerCase();
+    const ctx = chatContextData();
+    const priceTxt = ctx.price != null ? AM.fmtPrice(ctx.price) : '—';
+    const chgTxt = ctx.chg != null ? ((ctx.chg >= 0 ? '+' : '') + ctx.chg.toFixed(2) + '%') : '—';
+    const who = ctx.sym || 'the active chart';
+    if (/\b(price|ltp|cost|rate|value)\b/.test(q)) return `${who} (${ctx.tf || ''}) last price ${priceTxt} INR, day change ${chgTxt}. (Live quote data; delayed unless Dhan is configured in config.js.)`;
+    if (q.includes('rsi')) return ctx.rsi != null
+      ? `RSI(14) on ${who} is about ${ctx.rsi.toFixed(1)} — ${ctx.rsi > 70 ? 'overbought territory (above 70).' : ctx.rsi < 30 ? 'oversold territory (below 30).' : 'in the neutral 30–70 band.'}`
+      : `RSI is not computed for ${who} right now. Enable RSI in Indicators (home chart) or the RSI chip (screener chart), then ask again.`;
+    if (q.includes('ema') || q.includes('trend') || q.includes('moving average')) {
+      if (ctx.emaFast != null && ctx.emaSlow != null) return `On ${who}, EMA20 is ${AM.fmtPrice(ctx.emaFast)} and EMA50 is ${AM.fmtPrice(ctx.emaSlow)} — EMA20 is ${ctx.emaFast >= ctx.emaSlow ? 'above' : 'below'} EMA50, so the short-term trend is ${ctx.emaFast >= ctx.emaSlow ? 'up' : 'down'}.`;
+      return `EMA20/50 is not computed for ${who} right now. Enable EMA in Indicators and ask again.`;
+    }
+    if (q.includes('macd')) return ctx.macdHist != null
+      ? `MACD histogram on ${who} is ${ctx.macdHist.toFixed(2)} (${ctx.macdHist >= 0 ? 'bullish momentum' : 'bearish momentum'}).`
+      : 'MACD is not computed for this chart right now. Enable MACD in Indicators and ask again.';
+    if (q.includes('screener') || q.includes('condition') || q.includes('scan')) return ctx.conds
+      ? `Your screener conditions:\n${ctx.conds}\n\nA stock matches when every line holds. Indicator clauses (sma, rsi, macd, supertrend, daily/weekly OHLCV) run on real daily history when you press Scan now; custom Chartink ^…^ formulas are skipped.`
+      : 'In the AI Screener, type one Chartink-style clause per line, e.g. ( {cash} ( daily close > daily sma ( close,20 ) and daily rsi ( 14 ) > 55 ) ), choose All NSE stocks or My watchlists, then Scan now.';
+    if (/\b(buy|sell|should i)\b/.test(q)) return `I can't tell you to buy or sell — this is market data, not financial advice.\n\n${who}: ${priceTxt} INR (${chgTxt}).${ctx.rsi != null ? ` RSI ~${ctx.rsi.toFixed(1)}.` : ''} Check the trend, your risk per trade, and your own plan first.`;
+    if (/\b(hello|hi|hey)\b/.test(q)) return `Hello! Ask me about ${who}'s price or trend, its RSI/EMA/MACD values, or how the screener conditions work. Load the small local model above for open-ended chat.`;
+    return `${who} (${ctx.tf || ''}): last ${priceTxt} INR, day change ${chgTxt}.${ctx.rsi != null ? ` RSI ~${ctx.rsi.toFixed(1)}.` : ''} Your watchlist has ${ctx.watchCount} symbols. Tip: load the small local model (button above) for free-form questions, or ask me for the price, RSI, EMA trend, MACD, or screener help.`;
+  }
+  function chatSystemPrompt() {
+    const ctx = chatContextData();
+    return 'You are a concise trading-chart assistant inside the MarketViewer app. '
+      + `Current chart: ${ctx.sym || 'none'} on ${ctx.tf || '-'} timeframe. Last price ${ctx.price != null ? AM.fmtPrice(ctx.price) + ' INR' : 'unknown'}, day change ${ctx.chg != null ? ctx.chg.toFixed(2) + '%' : 'unknown'}`
+      + `${ctx.rsi != null ? `, RSI ~${ctx.rsi.toFixed(1)}` : ''}${ctx.emaFast != null && ctx.emaSlow != null ? `, EMA20 ${AM.fmtPrice(ctx.emaFast)} vs EMA50 ${AM.fmtPrice(ctx.emaSlow)}` : ''}. `
+      + `${ctx.conds ? `Screener conditions: ${ctx.conds}. ` : ''}Watchlist size: ${ctx.watchCount}. `
+      + 'Answer helpfully and briefly in plain text. Never claim to place trades. Add that this is not financial advice when asked for buy/sell calls.';
+  }
+  async function chatLoadModel() {
+    if (chatEngine || chatLoading) return;
+    const modelId = $('#ai-chat-model')?.value || 'Qwen2.5-0.5B-Instruct-q4f16_1-MLC';
+    chatLoading = true;
+    chatStatus('Loading local model…');
+    try {
+      if (!window.WebGPU || !(await window.WebGPU.requestAdapter().catch(() => null))) {
+        // WebLLM needs WebGPU; still try the engine creation below and let it report.
+      }
+      const webllm = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.78/+esm');
+      chatEngine = await webllm.CreateMLCEngine(modelId, {
+        initProgressCallback: (p) => chatStatus(p.text || 'Loading local model…'),
+      });
+      chatStatus('Local model ready: ' + modelId.split('-q4')[0]);
+      chatAdd('system', 'Local model loaded (' + modelId + '). It runs entirely in this browser.');
+    } catch (e) {
+      chatEngine = null;
+      chatStatus('Local model unavailable — using built-in answers');
+      chatAdd('system', 'Could not load the local model (' + String(e?.message || e) + '). I will answer from live app data with built-in rules.');
+    } finally {
+      chatLoading = false;
+    }
+  }
+  $('#ai-chat-load')?.addEventListener('click', () => { chatLoadModel(); });
+  $('#ai-chat-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const inp = $('#ai-chat-input');
+    const text = (inp?.value || '').trim();
+    if (!text || chatBusy) return;
+    inp.value = '';
+    chatAdd('user', text);
+    chatHistory.push({ role: 'user', content: text });
+    chatBusy = true;
+    const thinking = chatAdd('assistant', '…');
+    try {
+      let answer = null;
+      if (chatEngine) {
+        const messages = [{ role: 'system', content: chatSystemPrompt() }, ...chatHistory.slice(-6)];
+        const out = await chatEngine.chat.completions.create({ messages, temperature: 0.4, max_tokens: 400 });
+        answer = out?.choices?.[0]?.message?.content?.trim() || null;
+      }
+      if (!answer) answer = chatRuleAnswer(text);
+      chatHistory.push({ role: 'assistant', content: answer });
+      if (thinking) thinking.textContent = answer;
+    } catch (err) {
+      const answer = chatRuleAnswer(text);
+      chatHistory.push({ role: 'assistant', content: answer });
+      if (thinking) thinking.textContent = answer;
+      chatStatus('Model error — answered from live data instead');
+    } finally {
+      chatBusy = false;
+      const host = $('#ai-chat-messages'); if (host) host.scrollTop = host.scrollHeight;
+      inp.focus();
+    }
   });
   buildThemeGrid();
   applyThemeToChrome();

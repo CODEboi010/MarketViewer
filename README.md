@@ -258,10 +258,26 @@ exchange-grade real time without authenticated Dhan credentials.
 - "Scan now" runs the scan; "Auto every 5 min" re-scans every 5 minutes
   while the market is open (IST)
 - Matches are listed on the right with their live price and change; clicking one
-  opens its chart inside the screener (with a timeframe selector), so you can
-  flip through filtered stocks without leaving the screen or changing the main
-  layout behind it. The embedded chart repaints through the app's main render
-  loop, so switching stocks or timeframes updates immediately
+  opens its chart inside the screener, so you can flip through filtered stocks
+  without leaving the screen or changing the main layout behind it. The
+  embedded chart repaints through the app's main render loop and has near-parity
+  with the home chart: all 18 timeframes (seconds disabled), chart types
+  (candles/bars/line/area/Renko/…), built-in indicator chips (EMA, VWAP,
+  Supertrend, BB, RSI, MACD, SMA 200, Volume), grid/last-line toggles, and
+  drawing tools (select/trend/hline/vline/rectangle/fib/brush/text) that share
+  the same per-symbol drawing store and settings popup as the home chart
+
+### AI Chat
+
+- **💬 AI Chat** buttons on the home topbar and inside the AI Screener open the
+  same chat drawer, with context from the chart in front of you (symbol,
+  timeframe, live price/day change, RSI/EMA/MACD values, screener conditions)
+- **Load local model** downloads a small model (Qwen2.5 0.5B by default, or
+  TinyLlama 1.1B) via WebLLM and runs it entirely in your browser (WebGPU);
+  nothing is sent to a server. First load downloads the model once and caches it
+- Until a model is loaded (or if WebGPU/CDN is unavailable), answers fall back
+  to built-in rules over live app data: prices, RSI/EMA trend, MACD, screener
+  help, and buy/sell disclaimers
 
 ### Indicators
 

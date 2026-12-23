@@ -811,14 +811,15 @@ window.AM = window.AM || {};
       /* crosshair */
       if (this.hover && this.hoverIdx >= start && this.hoverIdx < end) {
         const x = this.xOf(this.hoverIdx, start);
-        // Solid pure white on dark palettes, pure black on light ones, snapped
-        // to half-pixel coordinates so a 1px line lands on one pixel
-        // row/column instead of splitting across two and fading out.
-        ctx.strokeStyle = PAL.light ? '#000000' : '#ffffff';
-        ctx.setLineDash([]); ctx.lineWidth = 1;
+        // Soft dotted lines: pure white on dark palettes, pure black on light
+        // ones at reduced opacity, snapped to half-pixel coordinates so the
+        // dots land on single pixel rows/columns instead of fading out.
+        ctx.strokeStyle = PAL.light ? 'rgba(0,0,0,0.65)' : 'rgba(255,255,255,0.65)';
+        ctx.setLineDash([2, 4]); ctx.lineWidth = 1;
         const sx = Math.round(x - 0.5) + 0.5, sy = Math.round(this.hover.y - 0.5) + 0.5;
         ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, H - TIME_H); ctx.stroke();
         if (this.hover.y < H - TIME_H) { ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(plotW, sy); ctx.stroke(); }
+        ctx.setLineDash([]);
         const p = this._priceAtY(this.hover.y);
         if (this.hover.y >= priceTop && this.hover.y <= priceTop + priceH) {
           ctx.fillStyle = PAL.hoverBg; ctx.fillRect(plotW, this.hover.y - 9, this.axisW, 18);

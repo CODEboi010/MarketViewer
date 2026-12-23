@@ -350,10 +350,10 @@ bar under the cursor exactly in place (the ticks sub-chart floors only where
 it indexes its array). Every series that indexes by bar must do the same:
 `_line()` floors/ceils its bounds — a fractional start there made each sample
 read `undefined`, so EMA/RSI and the other line indicators vanished whenever
-the window start was not a whole number. The crosshair is drawn as a solid
-pure-white line on dark palettes and pure black on light ones, snapped to
-half-pixel coordinates so each 1px line lands on a single pixel row/column
-instead of splitting across two and fading out. When the viewport is entirely
+the window start was not a whole number. The crosshair is drawn as dotted
+lines (2/4 dash) in pure white at 65% opacity on dark palettes and pure black
+at 65% on light ones, snapped to half-pixel coordinates so each dot lands on a
+single pixel row/column instead of splitting across two and fading out. When the viewport is entirely
 past the data, `draw()` keeps the last price scale (so the axis stays stable),
 paints an empty grid, and skips series drawing instead of failing on missing
 bars. The time axis extrapolates timestamps past the data edges with the
@@ -715,17 +715,35 @@ too. Symbols with no history are counted and reported.
 `renderAiResults()` / `runAiScan()` fill the status line and list each match
 as a `.ai-match` row with its live price and change. Clicking a row opens that
 stock in the embedded screener chart (`#ai-chart-canvas`, a second
-`AM.FastChart` fed by `/api/candles` with its own 5m/15m/1H/1D selector)
-instead of touching the main layout, and the filtered list stays on the right.
-The main `loop()` also draws `aiChart` when it is dirty while the workspace is
-open; `setData()` only marks the chart dirty, so without that step the canvas
-stayed blank.
+`AM.FastChart` fed by `/api/candles`) instead of touching the main layout, and
+the filtered list stays on the right. The screener chart has near-parity with
+the home chart: a pseudo-pane (`aiPane`, `isScreener`) is run through the same
+`recomputePane()` pipeline, so it shares all 18 timeframes, chart types,
+built-in indicator toggles (chips in the chart toolbar), grid/last-line
+toggles, and drawings — drawing callbacks go through `applyDrawings()` into
+the shared per-symbol store, and `showDrawingEditor()` reparents the editor
+popup into the modal for screener drawings. The main `loop()` also draws
+`aiChart` when it is dirty while the workspace is open; `setData()` only marks
+the chart dirty, so without that step the canvas stayed blank.
 The workspace is a three-column grid (conditions · chart · matches) on wide
 screens, a two-row grid under 1150px, and a single stacked column on phones. Lines that do not parse are reported as
 "Unrecognized"; custom Chartink formulas (`^…^`) cannot be evaluated, so
 that comparison is false and the formula is listed in the status note
 ("Skipped: …") while the rest of the scan still runs. **Scan now** runs a scan; **Auto every 5
 min** repeats it every five minutes while the market is open in IST.
+
+### 13.3 AI Chat (small local model)
+
+The **💬 AI Chat** buttons (home topbar and inside the screener) open one
+shared drawer (`#ai-chat`). **Load local model** dynamically imports WebLLM
+from jsDelivr and creates an engine in the browser (WebGPU) for Qwen2.5 0.5B
+(default) or TinyLlama 1.1B; the download happens once and is cached by the
+browser. Chat context (`chatContextData()`) follows the chart in front: the
+screener chart (symbol, timeframe, screener conditions) while the workspace is
+open, otherwise the active home pane, plus live price/day-change and the last
+RSI/EMA/MACD values from the computed series. If no engine is loaded (or it
+errors), `chatRuleAnswer()` answers from that same live data with built-in
+rules and says so in the status line.
 
 ## 14. Other persisted data
 
