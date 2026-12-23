@@ -312,21 +312,18 @@ window.AM = window.AM || {};
       const idxF = this._idxFloatAtX(x);
       const idx = Math.round(idxF);
       const n = seq.length;
-      // Anchors on real bars use the bar's exact timestamp. Clicks in the
-      // whitespace after the last candle (or before the first) use virtual
-      // future/past bar slots with timestamps extrapolated the same way as the
-      // time axis, so drawings can be placed beyond the data edge.
-      const t = idx < 0 ? seq[0].t + idx * this._stepSec
-        : idx >= n ? seq[n - 1].t + (idx - (n - 1)) * this._stepSec
-        : seq[idx].t;
       let p = this._priceAtY(y);
       if (this.magnet && idx >= 0 && idx < n) {   // snap to nearest OHLC of that bar
         const c = seq[idx];
         let best = c.c, bd = Infinity;
         for (const v of [c.o, c.h, c.l, c.c]) { const dd = Math.abs(v - p); if (dd < bd) { bd = dd; best = v; } }
-        p = best;
+        return { t: seq[idx].t, p: best };
       }
-      return { t, p };
+      // Free placement: continuous time at the fractional bar slot (the exact
+      // inverse of _floatIdxForTime), so drags follow the cursor smoothly
+      // instead of snapping from bar to bar. Virtual slots beyond the data
+      // extrapolate with the average bar step, as before.
+      return { t: this.timeAtFloat(idxF), p };
     }
     _getPoints(d) {
       if (d.kind === 'path') return d.points || [];

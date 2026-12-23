@@ -535,5 +535,11 @@ TradingView widget toggle, console-verified at each step.
 - **Last-used state:** conditions and universe persist on every edit (`am-fast-screener-state-v1`) and are restored when the app loads, so reopening the screener shows your last setup.
 - **Verified live (Chrome, localhost:5173):** saved "My EMA Test" (`daily close > daily sma ( close,20 )`, watchlist universe) — stored correctly with toast; clearing the editor and clicking the saved name restored conditions + universe and started a scan; re-saving the same name updated the conditions; deleting emptied the list; after a reload the last-used conditions/universe were restored.
 - **Docs:** README (AI Screener) and HOWITWORKS §13.2 updated.
+## Iter 71 - Smooth drawing drags: continuous anchor times instead of bar snapping
+
+- **Bug (from the user's screen recording):** while moving a trend line, the line jumped in whole-bar steps instead of following the cursor. `_anchorFromXY()` rounded the cursor's fractional bar index to the nearest bar timestamp, so endpoint drags quantized to bar times and body drags computed their offset from two quantized anchors.
+- **Fix:** `_anchorFromXY()` now returns the continuous timestamp at the fractional bar slot via `timeAtFloat()` (the exact inverse of `_floatIdxForTime()`), so drags track the cursor pixel-for-pixel at any zoom. Virtual slots beyond the data still extrapolate with the average bar step. Bar/OHLC snapping now happens only when Magnet is on, which is what that toggle is for.
+- **Verified live (Chrome, localhost:5173):** dragging an endpoint in 2px steps advanced its time by ~67s per step (fractional bars; previously 300s bar jumps, 9 of 10 samples off bar timestamps); body-drag midpoint tracked the cursor exactly (+3/+2px per step); with Magnet on, the endpoint still snaps exactly to a bar's OHLC. No console errors.
+- **Docs:** HOWITWORKS §11 updated.
 
 <!-- NEXT -->

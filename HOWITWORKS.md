@@ -532,10 +532,13 @@ Anchors use time and price rather than screen coordinates. This allows a
 drawing to remain attached when the user changes zoom, pane size, or
 timeframe.
 
-Anchors on real bars store the bar's exact timestamp. Clicks in the whitespace
-after the last candle (or before the first) snap to virtual bar slots whose
+Anchors store continuous (fractional-bar) timestamps: `_anchorFromXY()` maps
+the cursor through `timeAtFloat()`, the exact inverse of `_floatIdxForTime()`,
+so endpoint and body drags follow the cursor smoothly instead of jumping bar
+to bar (bar/OHLC snapping happens only with Magnet on). Clicks in the whitespace
+after the last candle (or before the first) use virtual bar slots whose
 timestamps are extrapolated from the nearest data edge with the average bar step
-(`_stepSec`) — the same formula `_timeAxis` uses — so drawings can be placed in
+(`_stepSec`) — the same formula the time axis uses — so drawings can be placed in
 future or past empty space. `_floatIdxForTime()` is the inverse mapping: exact
 bar timestamps resolve through the active series map, virtual timestamps beyond
 the data edge extend from the last/first bar, and timestamps that fall between
