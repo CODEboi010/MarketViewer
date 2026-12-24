@@ -557,4 +557,11 @@ Reviewed the user's full AI Screener recording (scan → match browsing → draw
 - **Verified live (Chrome, localhost:5173):** scanned-then-saved scr1 (10 matches, 10 quotes) and scr2 (2 matches); loading scr1 showed its 10 rows from cache and scr2 its 2 (NIFTY, BANKNIFTY), each with its own cached timestamp; re-scanning scr2 replaced only its cache while scr1 stayed at 10.
 - **Docs:** README (AI Screener) and HOWITWORKS §13.2 updated.
 
+## Iter 74 - Free hosting guide (DEPLOY.md)
+
+- **Change:** new `DEPLOY.md` — a copy-paste deployment guide for running MarketViewer on a public HTTPS URL at **$0/year**: Oracle Cloud Always Free VM (AMD micro, Ubuntu, SSH-only ingress) running `node server.mjs` as a systemd service, behind a Cloudflare Tunnel (Option A: free random `*.trycloudflare.com` URL, no domain; Option B: named tunnel + domain ~$10/yr with `config.yml` + `cloudflared service install`).
+- **Contents:** step-by-step Oracle/Node/clone/.env setup with local curl smoke tests, both tunnel options with systemd units (`marketviewer.service`, `mv-tunnel.service`), update/log/backup routines, security notes (no inbound ports, `.env` on server only, app has no login → Cloudflare Access or secret URL), honest data caveats (NSE WAF blocks datacenter IPs, Dhan unaffected), a table of the actual free-tier billing traps, and an alternatives table (home PC + quick tunnel, ARM A1, GCP e2-micro, why static hosts can't run this app).
+- **Docs:** README gains a "Hosting it for free" subsection linking DEPLOY.md and a row in the Project files table.
+- **Docs:** README + DEPLOY.md only; no code changes, no server restart needed.
+
 <!-- NEXT -->

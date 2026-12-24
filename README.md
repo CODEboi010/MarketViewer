@@ -82,6 +82,15 @@ Then restart `node server.mjs`. With valid credentials, MarketViewer uses
 Dhan's authenticated market feed for quotes and intraday candles. Without
 credentials, it uses the delayed provider chain described below.
 
+### Hosting it for free (public URL)
+
+You can put MarketViewer on a public HTTPS URL for **$0/year** — an Oracle
+Cloud Always Free VM running `node server.mjs` behind a Cloudflare Tunnel
+(no open inbound ports, no card charges). A custom domain is optional
+(~$10/year); without one you get a random `*.trycloudflare.com` URL.
+Step-by-step copy-paste commands, systemd services, security notes and the
+actual free-tier traps are in [DEPLOY.md](DEPLOY.md).
+
 ## Data policy
 
 MarketViewer does not generate demo candles, seeded prices, random ticks, or
@@ -557,6 +566,7 @@ demand. It is separate from the local canvas engine:
 | `indian-stock-api/` | Vendored standalone ISM adapter |
 | `vendor/` | PineTS browser runtime and license |
 | `HOWITWORKS.md` | Detailed architecture and runtime explanation |
+| `DEPLOY.md` | Free public-hosting guide (Oracle Cloud Always Free + Cloudflare Tunnel) |
 | `OPTIMIZE-MARKETVIEWER.md` | Performance notes and optimization history |
 | `log/LOG.md` | Iteration and verification diary |
 | `ABOUT.md` | Creator story, acknowledgements, services, and AI disclosure |
