@@ -106,7 +106,9 @@ GET /api/candles?symbol=RELIANCE&tf=5m
 
 4. Return the candles, source label, price, previous close, and as-of time.
 
-The browser applies a maximum candle count from `config.js`, currently 1,000.
+The browser applies a maximum candle count from `config.js`, currently 15,000
+(enough for every interval's provider maximum — 2m over 60 days is ~5,700
+bars, 60m over 2 years ~3,400, 10y daily ~2,470).
 If the server request fails, `data.js` attempts a direct Yahoo request when
 the browser environment allows it. If that also fails, the promise rejects and
 the UI displays `Live data unavailable` with Retry.
@@ -123,23 +125,31 @@ bars):
 | UI timeframe | Yahoo interval | Range | Built by |
 |---|---:|---:|---|
 | `1m` | `1m` | `7d` | provider |
-| `2m` | `2m` | `5d` | provider |
+| `2m` | `2m` | `days:59` | provider |
 | `3m` | `1m` | `7d` | aggregate 180 s |
-| `5m` | `5m` | `5d` | provider |
-| `10m` | `5m` | `1mo` | aggregate 600 s |
-| `15m` | `15m` | `1mo` | provider |
-| `30m` | `30m` | `1mo` | provider |
-| `45m` | `15m` | `1mo` | aggregate 2700 s |
-| `1H` | `60m` | `1mo` | provider |
-| `2H` | `60m` | `6mo` | aggregate 7200 s |
-| `3H` | `60m` | `6mo` | aggregate 10800 s |
-| `4H` | `60m` | `6mo` | aggregate 14400 s |
-| `1D` | `1d` | `1y` | provider |
-| `1W` | `1wk` | `5y` | provider |
+| `5m` | `5m` | `days:59` | provider |
+| `10m` | `5m` | `days:59` | aggregate 600 s |
+| `15m` | `15m` | `days:59` | provider |
+| `30m` | `30m` | `days:59` | provider |
+| `45m` | `15m` | `days:59` | aggregate 2700 s |
+| `1H` | `60m` | `2y` | provider |
+| `2H` | `60m` | `2y` | aggregate 7200 s |
+| `3H` | `60m` | `2y` | aggregate 10800 s |
+| `4H` | `60m` | `2y` | aggregate 14400 s |
+| `1D` | `1d` | `10y` | provider |
+| `1W` | `1wk` | `10y` | provider |
 | `1M` | `1mo` | `max` | provider |
 | `3M` | `1mo` | `max` | aggregate 3 months |
 | `6M` | `1mo` | `max` | aggregate 6 months |
 | `12M` | `1mo` | `max` | aggregate 12 months |
+
+Every range is the provider's maximum for that interval. Yahoo rejects a
+range longer than an interval's lookback (sub-hour intervals cap at 60 days,
+`1m` at 7 days), so those timeframes request an exact window with
+`period1`/`period2` — written as `days:N` in the table and converted by
+`yahooRangeParam` in both `server.mjs` and `data.js`. The result is 10 years
+of daily bars (~2,470), ~520 weekly bars, 2 years of hourly, and 60 days of
+5m/15m/30m (7 days for `1m`).
 
 The same aggregation exists twice: `server.mjs` (`aggIntraday`,
 `aggByMonths`, `aggWeeks`, `realCandles`) for the API path, and `data.js`
@@ -147,6 +157,18 @@ The same aggregation exists twice: `server.mjs` (`aggIntraday`,
 real provider candles only, so an aggregation can never invent sub-minute
 bars; `1s`–`45s` are listed in the menu but disabled ("live ticks needed")
 until a real-time tick feed exists.
+
+Every Yahoo candle request also asks for `events=div,split`, so dividends
+and splits come back in the same response as the candles (`events` on
+`/api/candles`, threaded through `AM.getCandles` to `chart.setEvents`). The
+renderer draws them as small circles at the bottom of the price pane —
+blue **D** for a dividend, orange **S** for a split — stacked in two lanes
+when two events share a bar. Hovering a circle shows a tooltip with the
+amount (for example `Dividend ₹6.00`) or the split ratio and the date, and
+the cursor becomes a pointer over it. Events outside the visible window or
+outside a replay slice are skipped. When Dhan serves the candles (it has no
+corporate-action feed), the marker events are fetched from Yahoo
+separately; `realCandles` still returns them on that path.
 
 In the UI these intervals sit behind one compact top-bar dropdown button
 showing the active interval (for example `5m ▾`). Clicking it opens a

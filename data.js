@@ -24,22 +24,25 @@ window.AM = window.AM || {};
   /* app timeframe -> Yahoo interval/range (direct fallback; mirrors server.mjs).
      Yahoo only has native 1m,2m,5m,15m,30m,60m,1d,1wk,1mo candles, so the
      remaining TradingView intervals are aggregated from real provider bars
-     (intraday buckets anchored to the NSE open 09:15 IST, calendar months). */
+     (intraday buckets anchored to the NSE open 09:15 IST, calendar months).
+     Ranges are each interval's provider maximum — 'days:N' requests an
+     exact N-day window via period1/period2 because Yahoo rejects ranges
+     beyond an interval's lookback (sub-hour caps at 60 days, 1m at 7). */
   const TF_MAP = {
     '1m':  { interval: '1m',  range: '7d'  },
-    '2m':  { interval: '2m',  range: '5d'  },
+    '2m':  { interval: '2m',  range: 'days:59'  },
     '3m':  { interval: '1m',  range: '7d',  step: 180  },
-    '5m':  { interval: '5m',  range: '5d'  },
-    '10m': { interval: '5m',  range: '1mo', step: 600  },
-    '15m': { interval: '15m', range: '1mo' },
-    '30m': { interval: '30m', range: '1mo' },
-    '45m': { interval: '15m', range: '1mo', step: 2700 },
-    '1H':  { interval: '60m', range: '1mo' },
-    '2H':  { interval: '60m', range: '6mo', step: 7200 },
-    '3H':  { interval: '60m', range: '6mo', step: 10800 },
-    '4H':  { interval: '60m', range: '6mo', step: 14400 },
-    '1D':  { interval: '1d',  range: '1y'  },
-    '1W':  { interval: '1wk', range: '5y'  },
+    '5m':  { interval: '5m',  range: 'days:59'  },
+    '10m': { interval: '5m',  range: 'days:59', step: 600  },
+    '15m': { interval: '15m', range: 'days:59' },
+    '30m': { interval: '30m', range: 'days:59' },
+    '45m': { interval: '15m', range: 'days:59', step: 2700 },
+    '1H':  { interval: '60m', range: '2y' },
+    '2H':  { interval: '60m', range: '2y', step: 7200 },
+    '3H':  { interval: '60m', range: '2y', step: 10800 },
+    '4H':  { interval: '60m', range: '2y', step: 14400 },
+    '1D':  { interval: '1d',  range: '10y'  },
+    '1W':  { interval: '1wk', range: '10y'  },
     '1M':  { interval: '1mo', range: 'max' },
     '3M':  { interval: '1mo', range: 'max', months: 3  },
     '6M':  { interval: '1mo', range: 'max', months: 6  },
@@ -112,6 +115,18 @@ window.AM = window.AM || {};
     return CFG.symbolMap[s] || (s.includes('.') ? s : s + '.NS');
   }
 
+  function yahooRangeParam(range) {
+    const s = String(range || '');
+    if (s.startsWith('days:')) {
+      const days = Number(s.slice(5));
+      if (Number.isFinite(days) && days > 0) {
+        const p2 = Math.floor(Date.now() / 1000);
+        return `period1=${p2 - Math.round(days * 86400)}&period2=${p2}`;
+      }
+    }
+    return `range=${encodeURIComponent(s || '5d')}`;
+  }
+
   function parseYahoo(json) {
     const r = json?.chart?.result?.[0];
     if (!r) throw new Error('no data');
@@ -122,8 +137,20 @@ window.AM = window.AM || {};
       candles.push({ t: r.timestamp[i], o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume[i] || 0 });
     }
     if (!candles.length) throw new Error('empty series');
+    /* Corporate-action events (dividend/split marker circles) — Yahoo returns
+       them alongside the candles when events=div,split is requested. */
+    const ev = r.events || {};
+    const dividends = Object.values(ev.dividends || {})
+      .map((d) => ({ t: d.date, amount: Number(d.amount) }))
+      .filter((d) => Number.isFinite(d.t) && Number.isFinite(d.amount))
+      .sort((a, b) => a.t - b.t);
+    const splits = Object.values(ev.splits || {})
+      .map((s) => ({ t: s.date, ratio: s.splitRatio || ((s.numerator ?? 1) + ':' + (s.denominator ?? 1)) }))
+      .filter((s) => Number.isFinite(s.t))
+      .sort((a, b) => a.t - b.t);
     return {
       candles: candles.slice(-CFG.maxCandles), source: 'Yahoo feed',
+      events: { dividends, splits, currency: r.meta.currency || 'INR' },
       price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime,
     };
   }
@@ -135,6 +162,7 @@ window.AM = window.AM || {};
     if (!res.ok || !Array.isArray(j.candles) || !j.candles.length) throw new Error(j.error || ('candles HTTP ' + res.status));
     return {
       candles: j.candles.slice(-CFG.maxCandles), source: j.source || 'Yahoo feed',
+      events: j.events || null,
       price: j.price ?? j.candles[j.candles.length - 1].c, prevClose: j.prevClose, asOf: j.asOf,
     };
   }
@@ -143,7 +171,7 @@ window.AM = window.AM || {};
     const m = TF_MAP[tf];
     if (!m) throw new Error('unsupported timeframe: ' + tf);
     const ticker = yahooTicker(symbol);
-    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${m.interval}&range=${m.range}&includePrePost=false`, { signal });
+    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${m.interval}&${yahooRangeParam(m.range)}&includePrePost=false&events=div%2Csplit`, { signal });
     if (!res.ok) throw new Error('Yahoo HTTP ' + res.status);
     const r = parseYahoo(await res.json());
     const candles = aggCandlesClient(r.candles, m);

@@ -15,7 +15,7 @@ window.AM_CONFIG = {
   quotePollMs: 3000,                  // real quote polling for visible watchlist rows + chart panes
   fullQuotePollMs: 15000,             // refresh the WHOLE watchlist (up to 1000 symbols) from the real quote chain
   cacheTtlMs: 30_000,                 // candle cache lifetime (kills refetch storms)
-  maxCandles: 1000,                   // cap fetched bars — more bars = slower math
+  maxCandles: 15000,                  // cap fetched bars — covers each interval's provider maximum (2m@60d ≈ 13.5k, 60m@2y ≈ 3.5k, 10y daily ≈ 2.5k)
   showPerfHud: true,                  // FPS / render-ms overlay (bottom-left)
 
   // Indicator defaults (periods)

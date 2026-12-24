@@ -126,6 +126,13 @@ exchange-grade real time without authenticated Dhan credentials.
   outside click). Every non-second interval is built from real provider
   candles (aggregation server-side and in the direct-Yahoo fallback), so no
   synthetic sub-minute data is ever used.
+- History depth: 10 years of daily and weekly bars (~2,470 daily candles),
+  2 years of hourly, and each intraday interval's full provider window
+  (60 days of 2m/5m/10m/15m/30m/45m, 7 days of 1m/3m)
+- Dividend and split markers: small circles on the bottom of the price pane
+  (blue **D** for dividend, orange **S** for split, TradingView-style) with
+  hover tooltips showing the amount, for example `Dividend ₹6.00`, or the
+  split ratio and the date
 - Regular, logarithmic, and percent price scales
 - Automatic or manual price scaling
 - Grid, last-price line, volume pane, legend, timezone, and theme settings
@@ -580,7 +587,7 @@ Edit `config.js` for:
 - Default symbol and timeframe
 - Quote polling intervals
 - Candle cache lifetime
-- Maximum candle count
+- Maximum candle count (`maxCandles`, 15,000 — one per interval's provider maximum)
 - Performance HUD visibility
 - Default indicator periods
 - Symbol aliases and index mappings
@@ -598,7 +605,7 @@ editing source files.
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/provider` | Reports active Dhan, ISM, quote, and candle providers |
-| `GET /api/candles?symbol=RELIANCE&tf=5m` | Returns real candles and metadata (`&range=2y` overrides the provider range) |
+| `GET /api/candles?symbol=RELIANCE&tf=5m` | Returns real candles, corporate-action events (`events.dividends` / `events.splits` for the chart marker circles), and metadata (`&range=2y` overrides the provider range) |
 | `GET /api/universe` | NSE equity master list (official `EQUITY_L.csv`, cached for a day) |
 | `GET /api/candles/dhan?symbol=RELIANCE&tf=5m` | Direct Dhan candle request |
 | `GET /api/quotes?symbols=RELIANCE,TCS` | Batch real quotes |

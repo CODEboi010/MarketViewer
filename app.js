@@ -1060,6 +1060,7 @@
       const r = await AM.getCandles(p.symbol, tf, p.aborter.signal);
       if (mySeq !== p.seq) return;
       p.candles = r.candles;
+      p.chart.setEvents?.(r.events || null);   // dividend/split marker circles
       // Long intervals commonly contain far fewer candles than intraday
       // charts. Fit them into the available plot instead of inheriting a
       // zoomed-in 1m/5m spacing from the previous symbol or timeframe.
@@ -5152,6 +5153,7 @@
       if (seq !== aiChartSeq) return;
       if (!Array.isArray(j.candles) || !j.candles.length) throw new Error(j.error || 'no candles');
       aiPane.candles = j.candles;
+      ch.setEvents?.(j.events || null);   // dividend/split marker circles
       aiPane.version++;
       ch.setDrawings(cloneDrawings(sync.drawings ? (syncDrawStore || []) : (drawStore[sym] || [])));
       ch.type = $('#ai-chart-type')?.value || ch.type || 'candles';

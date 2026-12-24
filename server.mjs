@@ -59,18 +59,26 @@ async function fetchJson(url, opts = {}, timeoutMs = 15000) {
 }
 
 /* ================= Yahoo (delayed, no account) ================= */
-async function yahooCandles(ticker, interval, range) {
-  const j = await fetchJson(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&range=${range}&includePrePost=false`,
-    { headers: { 'User-Agent': UA, Accept: 'application/json' } });
-  const r = j.chart?.result?.[0];
-  if (!r) throw new Error('yahoo: no result');
-  const q = r.indicators.quote[0];
-  const candles = [];
-  for (let i = 0; i < (r.timestamp || []).length; i++) {
-    if (q.close[i] == null) continue;
-    candles.push({ t: r.timestamp[i], o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume[i] || 0 });
+/* Single Yahoo chart implementation (query1/query2 failover lives in
+   yahooCandlesAny). Supports:
+     - range strings ('10y', '7d', …) or 'days:N' for intraday caps that are
+       NOT valid range tokens (Yahoo errors if range exceeds the interval's
+       lookback, so 5m/15m/30m request an exact N-day window via period1/2)
+     - events=div,split — dividends + splits returned alongside the candles
+       (the chart's event-marker circles). */
+function yahooRangeParam(range) {
+  const s = String(range || '');
+  if (s.startsWith('days:')) {
+    const days = Number(s.slice(5));
+    if (Number.isFinite(days) && days > 0) {
+      const p2 = Math.floor(Date.now() / 1000);
+      return `period1=${p2 - Math.round(days * 86400)}&period2=${p2}`;
+    }
   }
-  return { candles, price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime };
+  return `range=${encodeURIComponent(s || '5d')}`;
+}
+async function yahooCandles(ticker, interval, range) {
+  return yahooCandlesHost('query1.finance.yahoo.com', ticker, interval, range);
 }
 const SERVER_ALIAS = { BAJAJ_AUTO: 'BAJAJ-AUTO', M_M: 'M&M', L_T: 'LT' };
 function yahooTicker(sym) {
@@ -86,20 +94,22 @@ function yahooTicker(sym) {
    03:45 UTC = 13500 s) and calendar intervals group by IST month/quarter/half/year.
    Nothing here is synthetic — each bar's OHLCV comes from provider bars. */
 const TF_YAHOO = {
+  /* 'days:N' = exact N-day window via period1/period2 (Yahoo rejects ranges
+     beyond an interval's lookback; sub-hour intervals cap at 60 days, 1m at 7). */
   '1m':  { interval: '1m',  range: '7d' },
-  '2m':  { interval: '2m',  range: '5d' },
+  '2m':  { interval: '2m',  range: 'days:59' },
   '3m':  { interval: '1m',  range: '7d',  step: 180 },
-  '5m':  { interval: '5m',  range: '5d' },
-  '10m': { interval: '5m',  range: '1mo', step: 600 },
-  '15m': { interval: '15m', range: '1mo' },
-  '30m': { interval: '30m', range: '1mo' },
-  '45m': { interval: '15m', range: '1mo', step: 2700 },
-  '1H':  { interval: '60m', range: '1mo' },
-  '2H':  { interval: '60m', range: '6mo', step: 7200 },
-  '3H':  { interval: '60m', range: '6mo', step: 10800 },
-  '4H':  { interval: '60m', range: '6mo', step: 14400 },
-  '1D':  { interval: '1d',  range: '1y' },
-  '1W':  { interval: '1wk', range: '5y' },
+  '5m':  { interval: '5m',  range: 'days:59' },
+  '10m': { interval: '5m',  range: 'days:59', step: 600 },
+  '15m': { interval: '15m', range: 'days:59' },
+  '30m': { interval: '30m', range: 'days:59' },
+  '45m': { interval: '15m', range: 'days:59', step: 2700 },
+  '1H':  { interval: '60m', range: '2y' },
+  '2H':  { interval: '60m', range: '2y', step: 7200 },
+  '3H':  { interval: '60m', range: '2y', step: 10800 },
+  '4H':  { interval: '60m', range: '2y', step: 14400 },
+  '1D':  { interval: '1d',  range: '10y' },
+  '1W':  { interval: '1wk', range: '10y' },
   '1M':  { interval: '1mo', range: 'max' },
   '3M':  { interval: '1mo', range: 'max', months: 3 },
   '6M':  { interval: '1mo', range: 'max', months: 6 },
@@ -160,7 +170,7 @@ async function yahooCandlesAny(ticker, interval, range) {
   throw lastErr || new Error('yahoo: unreachable');
 }
 async function yahooCandlesHost(host, ticker, interval, range) {
-  const j = await fetchJson(`https://${host}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&range=${range}&includePrePost=false`,
+  const j = await fetchJson(`https://${host}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&${yahooRangeParam(range)}&includePrePost=false&events=div%2Csplit`,
     { headers: { 'User-Agent': UA, Accept: 'application/json' } });
   const r = j.chart?.result?.[0];
   if (!r) throw new Error('yahoo: no result');
@@ -171,7 +181,18 @@ async function yahooCandlesHost(host, ticker, interval, range) {
     candles.push({ t: r.timestamp[i], o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume[i] || 0 });
   }
   if (!candles.length) throw new Error('yahoo: empty series');
-  return { candles, price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime, currency: r.meta.currency || 'INR' };
+  /* Corporate-action events for the chart's marker circles (Yahoo returns
+     them in the same response when events=div,split is requested). */
+  const ev = r.events || {};
+  const dividends = Object.values(ev.dividends || {})
+    .map((d) => ({ t: d.date, amount: Number(d.amount) }))
+    .filter((d) => Number.isFinite(d.t) && Number.isFinite(d.amount))
+    .sort((a, b) => a.t - b.t);
+  const splits = Object.values(ev.splits || {})
+    .map((s) => ({ t: s.date, ratio: s.splitRatio || ((s.numerator ?? 1) + ':' + (s.denominator ?? 1)) }))
+    .filter((s) => Number.isFinite(s.t))
+    .sort((a, b) => a.t - b.t);
+  return { candles, dividends, splits, price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime, currency: r.meta.currency || 'INR' };
 }
 async function realCandles(sym, tf, signal, rangeOverride) {
   const TF = TF_YAHOO[tf];
@@ -180,13 +201,23 @@ async function realCandles(sym, tf, signal, rangeOverride) {
   if (dhanConfigured) {
     try {
       const d = await dhanCandles(sym, tf);
-      if (d.candles?.length) return { ...d, price: d.candles[d.candles.length - 1].c, prevClose: d.candles[0].o };
+      if (d.candles?.length) {
+        /* Dhan has no corporate-action feed — pull the marker events from
+           Yahoo (10y daily covers every event the chart can show). */
+        let events = null;
+        try {
+          const y = await yahooCandlesAny(yahooTicker(sym), '1d', '10y');
+          events = { dividends: y.dividends, splits: y.splits, currency: y.currency };
+        } catch { /* markers are optional */ }
+        return { ...d, events, price: d.candles[d.candles.length - 1].c, prevClose: d.candles[0].o };
+      }
     } catch (e) { dhanErr = e; }
   }
   const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, rangeOverride || TF.range);
   const candles = aggregateCandles(y.candles, TF);
   return {
-    candles, price: y.price ?? candles[candles.length - 1].c, prevClose: y.prevClose ?? candles[0].o,
+    candles, events: { dividends: y.dividends || [], splits: y.splits || [], currency: y.currency },
+    price: y.price ?? candles[candles.length - 1].c, prevClose: y.prevClose ?? candles[0].o,
     asOf: y.asOf || candles[candles.length - 1].t, source: 'Yahoo feed', currency: y.currency,
   };
 }
@@ -360,7 +391,7 @@ async function dhanCandles(sym, tf) {
     return root.open.map((_, i) => ({ t: Number(root.timestamp?.[i]) || 0, o: root.open[i], h: root.high[i], l: root.low[i], c: root.close[i], v: root.volume?.[i] || 0 }));
   };
   if (tf === '1D' || tf === '1W' || tf === '1M' || tf in DHAN_CAL_MONTHS) {
-    const from = new Date(now - (tf === '1D' ? 400 : 3650) * 864e5);
+    const from = new Date(now - 3650 * 864e5);   // 10 years of daily history (Dhan serves what it has)
     data = await dhanPost('/charts/historical', { securityId: e.id, exchangeSegment: e.segment, instrument: 'EQUITY', expiryCode: 0, oi: false, fromDate: fmt(from), toDate: fmt(now) });
     candles = toArr(data) || [];
     if (tf === '1W') candles = aggWeeks(candles);
@@ -937,7 +968,7 @@ const server = http.createServer(async (req, res) => {
       const range = url.searchParams.get('range') || '';
       try {
         const r = await realCandles(sym, tf, undefined, range || undefined);
-        return json(res, 200, { symbol: sym, tf, source: r.source, price: r.price, prevClose: r.prevClose, asOf: r.asOf, candles: r.candles });
+        return json(res, 200, { symbol: sym, tf, source: r.source, price: r.price, prevClose: r.prevClose, asOf: r.asOf, events: r.events, candles: r.candles });
       } catch (e) {
         return json(res, 502, { error: `No live candles for ${sym} ${tf}: ${String(e.message || e)}` });
       }

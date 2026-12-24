@@ -129,6 +129,8 @@ window.AM = window.AM || {};
       this.onHover = opts.onHover || (() => {});
       this.candles = [];
       this.series = {};
+      this.events = null;       // {dividends, splits, currency} → marker circles
+      this._eventHits = null;   // marker screen positions from the last paint (hover)
       this.spacing = 9;          // px per bar
       this.offset = 0;           // bars scrolled back from the live edge
       this.hover = null;         // {x, y}
@@ -198,6 +200,13 @@ window.AM = window.AM || {};
       this._timeMap = new Map();
       for (let i = 0; i < this.candles.length; i++) this._timeMap.set(this.candles[i].t, i);
       this._stepSec = this.candles.length > 1 ? Math.abs(this.candles[1].t - this.candles[0].t) || 300 : 300;
+    }
+    /* Dividend/split events for the marker circles (kept out of setData —
+       replay slices candles without losing the event list). */
+    setEvents(ev) {
+      this.events = ev && ((ev.dividends && ev.dividends.length) || (ev.splits && ev.splits.length)) ? ev : null;
+      this._eventHits = null;
+      this.dirty = true;
     }
     setDrawings(arr) { this.drawings = Array.isArray(arr) ? arr : []; this._pendingPoints = []; this.dirty = true; }
     addDrawing(d) { this.drawings.push(d); this._emitDrawings(); this.dirty = true; }
@@ -805,6 +814,9 @@ window.AM = window.AM || {};
       ctx.moveTo(0, H - TIME_H + 0.5); ctx.lineTo(plotW, H - TIME_H + 0.5);
       ctx.stroke();
 
+      /* dividend / split marker circles (under the crosshair) */
+      if (!useTicks) this._paintEvents(ctx, PAL, start, end, plotW, priceTop, priceH);
+
       /* crosshair */
       if (this.hover && this.hoverIdx >= start && this.hoverIdx < end) {
         const x = this.xOf(this.hoverIdx, start);
@@ -824,6 +836,95 @@ window.AM = window.AM || {};
         }
       }
       return performance.now() - t0;
+    }
+
+    /* TradingView-style corporate-action circles pinned to the bottom of the
+       price pane: D = dividend (blue), S = split (orange). Hovering one shows
+       a tooltip with the amount/ratio and the date. Events outside the
+       visible window (or the replay slice) are skipped. */
+    _paintEvents(ctx, PAL, start, end, plotW, priceTop, priceH) {
+      const ev = this.events;
+      this._eventHits = null;
+      if (!ev || priceH < 34) return;
+      const list = [];
+      if (Array.isArray(ev.dividends)) for (const d of ev.dividends) list.push({ t: d.t, amount: d.amount, kind: 'dividend' });
+      if (Array.isArray(ev.splits)) for (const s of ev.splits) list.push({ t: s.t, ratio: s.ratio, kind: 'split' });
+      if (!list.length) return;
+      list.sort((a, b) => a.t - b.t);
+      const COLOR = { dividend: '#2962ff', split: '#ff9800' };
+      const LETTER = { dividend: 'D', split: 'S' };
+      const R = 6.5;
+      const baseY = priceTop + priceH - 11;
+      const cur = ev.currency === 'INR' ? '₹' : (ev.currency ? ev.currency + ' ' : '');
+      const fmtDate = (t) => {
+        try { return new Date(t * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); }
+        catch { return ''; }
+      };
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, priceTop, plotW, priceH); ctx.clip();
+      const hits = [];
+      let lastX = -1e9, lastLane = 0;
+      for (const e of list) {
+        const f = this._floatIdxForTime(e.t);
+        if (!(f >= start - 1 && f <= end)) continue;
+        const x = this._xOfFloat(f, start);
+        if (x < -R - 2 || x > plotW + R + 2) continue;
+        let y = baseY, lane = 0;
+        if (x - lastX < 2 * R + 4) {          // same-bar crowding: stack up to two
+          if (lastLane >= 1) continue;
+          lane = 1; y = baseY - 2 * R - 5;
+        }
+        lastX = x; lastLane = lane;
+        const c = COLOR[e.kind];
+        ctx.beginPath(); ctx.arc(x, y, R, 0, Math.PI * 2);
+        ctx.fillStyle = c; ctx.fill();
+        ctx.lineWidth = 1; ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.stroke();
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 8px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(LETTER[e.kind], x, y + 0.5);
+        hits.push({ x, y, e });
+      }
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+      this._eventHits = hits;
+      /* hover tooltip */
+      let hovered = null;
+      if (this.hover) {
+        for (const h of hits) {
+          if (Math.abs(this.hover.x - h.x) <= R + 4 && Math.abs(this.hover.y - h.y) <= R + 4) { hovered = h; break; }
+        }
+      }
+      if (hovered) {
+        const e = hovered.e;
+        const title = e.kind === 'dividend'
+          ? `Dividend ${cur}${Number.isFinite(e.amount) ? e.amount.toFixed(2) : ''}`
+          : `Split ${e.ratio || ''}`.trim();
+        const sub = fmtDate(e.t);
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        const w1 = ctx.measureText(title).width;
+        ctx.font = '10px system-ui, sans-serif';
+        const w = Math.max(w1, ctx.measureText(sub).width) + 22;
+        const h = 40;
+        const bx = Math.max(4, Math.min(plotW - w - 4, hovered.x - w / 2));
+        const by = Math.max(priceTop + 2, hovered.y - R - 7 - h);
+        ctx.fillStyle = PAL.hoverBg; ctx.fillRect(bx, by, w, h);
+        ctx.strokeStyle = PAL.axis; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, by + 0.5, w - 1, h - 1);
+        ctx.fillStyle = COLOR[e.kind];
+        ctx.beginPath(); ctx.arc(bx + 12, by + 14, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = PAL.hoverText;
+        ctx.font = 'bold 11px system-ui, sans-serif'; ctx.textAlign = 'left';
+        ctx.fillText(title, bx + 22, by + 18);
+        ctx.fillStyle = PAL.text; ctx.globalAlpha = 0.75;
+        ctx.font = '10px system-ui, sans-serif';
+        ctx.fillText(sub, bx + 12, by + 33);
+        ctx.globalAlpha = 1;
+      }
+      ctx.restore();
+    }
+    _eventHitAt(x, y) {
+      if (!this._eventHits) return false;
+      for (const h of this._eventHits) if (Math.abs(h.x - x) <= 8 && Math.abs(h.y - y) <= 8) return true;
+      return false;
     }
 
     /* User drawings + the in-progress preview. Takes the price scale as
@@ -1282,6 +1383,7 @@ window.AM = window.AM || {};
           cv.style.cursor = yy >= this.H - TIME_H ? 'ew-resize'
             : Math.abs(x - pw) <= 3 && yy < this.H - TIME_H ? 'ew-resize'
             : (x >= pw + 3 && yy < this._scale.priceTop + this._scale.priceH) ? 'ns-resize'
+            : this._eventHitAt(x, yy) ? 'pointer'
             : inVol ? 'ns-resize'
             : (this.panes().subs.length && Math.abs(yy - by) <= 6) ? 'ns-resize' : 'crosshair';
           }
