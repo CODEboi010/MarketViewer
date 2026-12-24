@@ -84,12 +84,13 @@ credentials, it uses the delayed provider chain described below.
 
 ### Hosting it for free (public URL)
 
-You can put MarketViewer on a public HTTPS URL for **$0/year** — an Oracle
-Cloud Always Free VM running `node server.mjs` behind a Cloudflare Tunnel
-(no open inbound ports, no card charges). A custom domain is optional
-(~$10/year); without one you get a random `*.trycloudflare.com` URL.
-Step-by-step copy-paste commands, systemd services, security notes and the
-actual free-tier traps are in [DEPLOY.md](DEPLOY.md).
+You can put MarketViewer on a public HTTPS URL for **$0/year**, with no card
+and no signup: run `node server.mjs` on your own PC behind a Cloudflare quick
+tunnel (`cloudflared tunnel --url http://localhost:5173` → a
+`*.trycloudflare.com` URL, auto-started at Windows logon). For a 24/7 server
+that works while your PC is off, [DEPLOY.md](DEPLOY.md) also covers Oracle
+Cloud Always Free + Cloudflare Tunnel, systemd services, security notes and
+the actual free-tier traps.
 
 ## Data policy
 
@@ -566,7 +567,7 @@ demand. It is separate from the local canvas engine:
 | `indian-stock-api/` | Vendored standalone ISM adapter |
 | `vendor/` | PineTS browser runtime and license |
 | `HOWITWORKS.md` | Detailed architecture and runtime explanation |
-| `DEPLOY.md` | Free public-hosting guide (Oracle Cloud Always Free + Cloudflare Tunnel) |
+| `DEPLOY.md` | Free public-hosting guide: PC + Cloudflare quick tunnel (no card), and Oracle Always Free + Tunnel |
 | `OPTIMIZE-MARKETVIEWER.md` | Performance notes and optimization history |
 | `log/LOG.md` | Iteration and verification diary |
 | `ABOUT.md` | Creator story, acknowledgements, services, and AI disclosure |

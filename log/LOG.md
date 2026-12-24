@@ -564,4 +564,15 @@ Reviewed the user's full AI Screener recording (scan → match browsing → draw
 - **Docs:** README gains a "Hosting it for free" subsection linking DEPLOY.md and a row in the Project files table.
 - **Docs:** README + DEPLOY.md only; no code changes, no server restart needed.
 
+## Iter 75 - Live free hosting on this PC (no card): cloudflared quick tunnel
+
+- **Context:** the user has no card, so every cloud VM signup (Oracle, GCP, Render…) is impossible — Oracle was walked up to the signup form and abandoned there. Switched to the no-signup path: host on this PC behind a Cloudflare **quick tunnel** (anonymous free tool, no account, no billing, no expiry).
+- **Setup on this machine (all outside the repo):**
+  - `C:\Users\Admin\.cloudflared\cloudflared.exe` (v2026.12.2, downloaded from Cloudflare's GitHub releases).
+  - `mv-server.ps1` / `mv-tunnel.ps1` — launch `node server.mjs` and the tunnel hidden; the tunnel script clears `tunnel.log` first so the log always holds the current URL.
+  - Two `.vbs` launchers in `shell:startup` (`MarketViewer-Server.vbs`, `MarketViewer-Tunnel.vbs`) auto-start both at logon. (`schtasks /SC ONLOGON` as a non-admin returns "Access is denied" — the Startup folder needs no elevation.)
+- **Verified live:** server listening on `127.0.0.1:5173` (PID 6340), tunnel up, public URL `https://acdbentity-doctors-overcome-role.trycloudflare.com` returned HTTP 200 with the MarketViewer page and `/api/provider` (`quotes: ism→nse→yahoo`) through the tunnel.
+- **Docs:** DEPLOY.md gains a "Fastest path: your own PC (no card, no signup)" section (commands, startup-launcher table, URL-rotation rule); README hosting blurb now leads with the no-card path; Project files row updated.
+- **Tradeoffs (documented):** PC must be on and logged in; quick-tunnel URL changes every restart (read it from `C:\Users\Admin\.cloudflared\tunnel.log`); Oracle section kept for 24/7 use with the card/PAYG notes.
+
 <!-- NEXT -->

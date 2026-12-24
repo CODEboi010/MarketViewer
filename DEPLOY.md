@@ -25,6 +25,59 @@ Cloudflare Tunnel in front of it.
 stable domain. The "hidden cost" traps to avoid are listed at the bottom —
 they all come from picking *paid* cloud resources, which this guide never does.
 
+## Fastest path: your own PC (no card, no signup, $0 forever)
+
+**Every cloud provider (Oracle included) requires a credit/debit card at
+signup — there is no way around it.** If you have no card, or you just want
+the site live in two minutes, host it on your own computer with a Cloudflare
+**quick tunnel**: no Oracle, no Cloudflare account, no signup, nothing to
+bill, ever.
+
+```powershell
+# 1. start the app (as always)
+node server.mjs
+
+# 2. download cloudflared — anonymous free tool, no account needed (Windows x64)
+mkdir $env:USERPROFILE\.cloudflared -Force
+curl -L -o $env:USERPROFILE\.cloudflared\cloudflared.exe `
+  https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe
+
+# 3. open a public HTTPS URL (prints https://xxxx.trycloudflare.com)
+& $env:USERPROFILE\.cloudflared\cloudflared.exe tunnel --url http://localhost:5173
+```
+
+Open the printed URL from any phone/laptop — full MarketViewer over HTTPS.
+On macOS/Linux the binary is `cloudflared-linux-amd64` /
+`cloudflared-macos-amd64` from the same releases page.
+
+**Make it survive reboots (Windows, no admin needed):** Task Scheduler
+logon tasks require elevation, so use the Startup folder instead — two tiny
+launchers already set up on this machine:
+
+| File | Purpose |
+|---|---|
+| `C:\Users\Admin\.cloudflared\mv-server.ps1` | starts `node server.mjs` hidden |
+| `C:\Users\Admin\.cloudflared\mv-tunnel.ps1` | starts the quick tunnel hidden, clears the old log first |
+| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\MarketViewer-Server.vbs` | runs the server launcher at logon |
+| `…\Startup\MarketViewer-Tunnel.vbs` | runs the tunnel launcher at logon |
+
+**Rules of this path:**
+
+- Your PC must be **on and logged in** for the site to be reachable.
+- Quick-tunnel URLs are random and **change on every restart** — the current
+  URL is always the last `https://….trycloudflare.com` line in
+  `C:\Users\Admin\.cloudflared\tunnel.log`.
+- $0 forever: no trial, no expiry, no card, no account — there is nothing to
+  bill. The only cost is your PC's electricity.
+
+## Oracle Cloud + Cloudflare Tunnel (24/7 without your PC)
+
+Use this when you want the site up even while your computer is off. Remember:
+Oracle signup **requires a card** (identity verification, never charged if
+you stay on Always Free shapes; after the 30-day trial do the one-click
+"Upgrade to Pay As You Go" so your Always Free VM isn't deleted — still
+$0/month within free limits).
+
 ## What you need
 
 - An Oracle Cloud account (free, needs a credit/debit card for verification)
