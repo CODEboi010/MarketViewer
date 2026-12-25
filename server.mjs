@@ -24,6 +24,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
@@ -194,9 +195,306 @@ async function yahooCandlesHost(host, ticker, interval, range) {
     .sort((a, b) => a.t - b.t);
   return { candles, dividends, splits, price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime, currency: r.meta.currency || 'INR' };
 }
+
+/* ============ jugaad-data: official NSE / niftyindices / AMFI via Python =====
+   jugaad_fetch.py (repo root; `pip install jugaad-data`) serves real daily data:
+     - equity 1D/1W            -> NSE official daily bars (EQ series, VWAP + delivery %)
+     - index (all EOD TFs)     -> niftyindices.com daily bars (history reaches 1999)
+     - MF-<code> symbols       -> AMFI mutual-fund NAV (NAV is one value per day)
+   Python is optional: every path falls back to Yahoo on ANY failure (no python,
+   timeout, empty result), so a chart always answers.
+   Cache layers:
+     1. cache/jugaad/*.json — span cache: bars for a [from..to] window, refreshed
+        by a ~10-day tail fetch at most every 120 s (keeps the last daily bar live);
+        a span is rebuilt only when a request needs OLDER data than cached.
+     2. jugaad-data's own pickle cache (fixed windows) — repeat Python runs ~free.
+   First load of a new symbol pays the provider (≈16 s for 10 y of NSE daily);
+   after that it is served from disk. */
+const JD_DIR = path.join(ROOT, 'cache', 'jugaad');
+const JD_SCRIPT = path.join(ROOT, 'jugaad_fetch.py');
+const JD_TAIL_S = 120;                 // live-tail freshness window (seconds)
+const JD_TAIL_DAYS = 10;
+const EOD_TFS = new Set(['1D', '1W', '1M', '3M', '6M', '12M']);
+const JD_SKIP = new Set(['BTC', 'ETH']);   // Yahoo-only symbols (never on NSE)
+let pyProbe = null;                    // Promise<'python'|'py'|null>, checked once
+function pythonBin() {
+  if (!pyProbe) {
+    pyProbe = (async () => {
+      for (const bin of ['python', 'py']) {
+        try {
+          const ok = await new Promise((res, rej) => {
+            const p = spawn(bin, ['--version'], { windowsHide: true });
+            let out = '';
+            p.on('error', rej);
+            p.stdout.on('data', (d) => { out += d; });
+            p.stderr.on('data', (d) => { out += d; });
+            p.on('close', (code) => res(code === 0 || /Python\s+\d/.test(out)));
+          });
+          if (ok) return bin;
+        } catch { /* try next */ }
+      }
+      return null;
+    })().catch(() => null);
+  }
+  return pyProbe;
+}
+function runJd(args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    pythonBin().then((bin) => {
+      if (!bin) return reject(new Error('python not available'));
+      let out = '', err = '', settled = false;
+      const done = (fn, v) => { if (!settled) { settled = true; fn(v); } };
+      const p = spawn(bin, ['-u', JD_SCRIPT, ...args], { windowsHide: true, cwd: ROOT });
+      const timer = setTimeout(() => { try { p.kill(); } catch { /* gone */ } done(reject, new Error(`jugaad timeout after ${timeoutMs} ms`)); }, timeoutMs);
+      p.stdout.on('data', (d) => { out += d; });
+      p.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+      p.on('error', (e) => { clearTimeout(timer); done(reject, e); });
+      p.on('close', (code) => {
+        clearTimeout(timer);
+        if (code !== 0) return done(reject, new Error((err || out || ('jugaad exit ' + code)).slice(0, 300)));
+        try {
+          const j = JSON.parse(out);
+          if (!j.ok) return done(reject, new Error(j.error || 'jugaad failed'));
+          done(resolve, j);
+        } catch (e) { done(reject, new Error('jugaad bad JSON: ' + String(e.message || e))); }
+      });
+    }).catch(reject);
+  });
+}
+const jdInflight = new Map();
+const isoDay = (s) => new Date(s * 1000).toISOString().slice(0, 10);
+async function saveJd(file, obj) {
+  try {
+    await fs.promises.mkdir(JD_DIR, { recursive: true });
+    await fs.promises.writeFile(file, JSON.stringify(obj));
+  } catch { /* cache is best-effort */ }
+}
+/* Span cache: build(fromS,toS) -> bars (t = epoch sec, ascending). Serves any
+   window inside the cached span, refreshing only the recent tail so the last
+   daily bar stays live; rebuilds (full) only when OLDER data is requested. */
+async function jdSpan(kind, id, fromS, toS, build) {
+  const safe = String(id).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60);
+  const file = path.join(JD_DIR, `${kind}-${safe}.json`);
+  const key = kind + ':' + safe;
+  if (jdInflight.has(key)) return jdInflight.get(key);
+  const job = (async () => {
+    let cached = null;
+    try { cached = JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch { /* miss */ }
+    let bars;
+    if (cached && cached.from <= fromS && Math.floor(Date.now() / 1000) - (cached.tailAt || 0) < JD_TAIL_S) {
+      bars = cached.bars;
+    } else if (cached && cached.from <= fromS) {
+      const tailFrom = Math.max(cached.from, (cached.to || fromS) - JD_TAIL_DAYS * 86400);
+      const tail = await build(tailFrom, toS);
+      const byT = new Map(cached.bars.map((b) => [b.t, b]));
+      for (const b of tail) byT.set(b.t, b);
+      bars = [...byT.values()].sort((a, b) => a.t - b.t);
+      await saveJd(file, { from: cached.from, to: toS, tailAt: Math.floor(Date.now() / 1000), bars });
+    } else {
+      bars = await build(fromS, toS);
+      await saveJd(file, { from: fromS, to: toS, tailAt: Math.floor(Date.now() / 1000), bars });
+    }
+    return bars.filter((b) => b.t >= fromS && b.t <= toS);
+  })().finally(() => jdInflight.delete(key));
+  jdInflight.set(key, job);
+  return job;
+}
+const jdStock = (sym) => (f, t) => runJd(['stock', sym, isoDay(f), isoDay(t + 86400)], 120_000).then((j) => j.bars);
+const jdIndex = (name) => (f, t) => runJd(['index', name, isoDay(f), isoDay(t + 86400)], 120_000).then((j) => j.bars);
+const jdNav = (code, amc) => (f, t) => runJd(['nav', String(code), String(amc), isoDay(f), isoDay(t + 86400)], 180_000).then((j) => j.bars);
+/* 'days:N' / 'Ny' / 'Nmo' / 'N' / 'max' -> {fromS,toS} window (seconds). */
+function rangeToWindow(range, defRange) {
+  const s = String(range || defRange || '10y');
+  let days = 3650;
+  if (s === 'max') days = 365 * 31;
+  else if (s.startsWith('days:')) days = Number(s.slice(5)) || 3650;
+  else {
+    const m = s.match(/^(\d+)(y|mo|d)$/);
+    if (m) days = m[2] === 'y' ? Number(m[1]) * 365 : m[2] === 'mo' ? Number(m[1]) * 30 : Number(m[1]);
+  }
+  const toS = Math.floor(Date.now() / 1000);
+  return { fromS: toS - Math.round(days * 86400), toS };
+}
+/* Daily bars -> ISO-week bars (IST), timestamp = first trading bar of the week. */
+function aggWeekly(cs) {
+  const out = []; let cur = null, key = null;
+  for (const c of cs) {
+    const d = new Date((c.t + IST_OFFSET_SEC) * 1000);
+    const day = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+    const dow = (new Date(day).getUTCDay() + 6) % 7;              // Mon=0 .. Sun=6
+    const thu = day + (3 - dow) * 86400000;                       // Thursday of that week
+    const isoYear = new Date(thu).getUTCFullYear();
+    const jan4 = Date.UTC(isoYear, 0, 4);
+    const k = isoYear * 100 + (1 + Math.round((thu - jan4) / (7 * 86400000)));
+    if (k !== key) { if (cur) out.push(cur); key = k; cur = { t: c.t, o: c.o, h: c.h, l: c.l, c: c.c, v: c.v || 0 }; }
+    else { if (c.h > cur.h) cur.h = c.h; if (c.l < cur.l) cur.l = c.l; cur.c = c.c; cur.v += c.v || 0; }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+/* End-of-day daily bars -> the requested TF. 1M..12M get MONTHLY base bars
+   (the client groups 3/6/12 further — grouping monthly bars is idempotent). */
+function eodToTf(bars, tf) {
+  if (tf === '1D') return bars;
+  if (tf === '1W') return aggWeekly(bars);
+  return aggByMonths(bars, 1);
+}
+/* Dividend/split markers ride along with the Yahoo daily request; cached 24 h
+   (they change rarely) because the NSE path doesn't otherwise touch Yahoo. */
+const jdEventsMem = new Map();
+async function jdYahooEvents(ticker) {
+  const hit = jdEventsMem.get(ticker);
+  if (hit && Date.now() - hit.at < 86400_000) return hit.ev;
+  let ev = null;
+  try {
+    const y = await yahooCandlesAny(ticker, '1d', '10y');
+    ev = { dividends: y.dividends || [], splits: y.splits || [], currency: y.currency };
+    jdEventsMem.set(ticker, { at: Date.now(), ev });
+  } catch { /* markers are optional */ }
+  return ev;
+}
+function jdResult(candles, source, events) {
+  const last = candles[candles.length - 1];
+  return {
+    candles, events, price: last.c,
+    prevClose: candles.length > 1 ? candles[candles.length - 2].c : last.o,
+    asOf: Math.floor(Date.now() / 1000), source, currency: 'INR',
+  };
+}
+async function jdStockCandles(sym, tf, rangeOverride) {
+  const nse = SERVER_ALIAS[sym] || sym;      // official NSE symbol (L_T -> LT, …)
+  const { fromS, toS } = rangeToWindow(rangeOverride, TF_YAHOO[tf].range);
+  const [bars0, events] = await Promise.all([
+    jdSpan('stk', nse, fromS, toS, jdStock(nse)),
+    jdYahooEvents(yahooTicker(sym)),
+  ]);
+  const bars = eodToTf(bars0, tf);
+  if (!bars.length) throw new Error('jugaad: empty series');
+  return jdResult(bars, 'NSE official (jugaad-data)', events);
+}
+async function jdIndexCandles(sym, tf, rangeOverride) {
+  const { fromS, toS } = rangeToWindow(rangeOverride, TF_YAHOO[tf].range);
+  const bars0 = await jdSpan('idx', sym, fromS, toS, jdIndex(INDEX_NAME[sym]));
+  const bars = eodToTf(bars0, tf);
+  if (!bars.length) throw new Error('jugaad: empty series');
+  return jdResult(bars, 'NSE indices (jugaad-data)', null);
+}
+/* ---- AMFI mutual funds: AMC map (shipped + live probe), scheme index, NAV ---- */
+let amcMap = null;
+async function getAmcMap() {
+  if (amcMap) return amcMap;
+  amcMap = {};
+  try { Object.assign(amcMap, JSON.parse(await fs.promises.readFile(path.join(ROOT, 'amfi-amc-map.json'), 'utf8'))); } catch { /* shipped map missing */ }
+  try { Object.assign(amcMap, JSON.parse(await fs.promises.readFile(path.join(JD_DIR, 'amcmap.json'), 'utf8'))); } catch { /* no live probe yet */ }
+  return amcMap;
+}
+async function amcCodeFor(amcName) {
+  const map = await getAmcMap();
+  if (map[amcName]) return map[amcName];
+  try {   // an AMC newer than the shipped map — probe AMFI once, cache to disk
+    const j = await runJd(['amcmap'], 180_000);
+    Object.assign(map, j.map);
+    await saveJd(path.join(JD_DIR, 'amcmap.json'), map);
+    if (map[amcName]) return map[amcName];
+  } catch { /* fall through */ }
+  return null;
+}
+let schemesMem = null;   // { istDate, rows } — one 7-day all-AMC report per IST day
+async function amfiSchemes() {
+  const istDate = new Date(Date.now() + 19800_000).toISOString().slice(0, 10);
+  if (schemesMem && schemesMem.istDate === istDate) return schemesMem.rows;
+  const file = path.join(JD_DIR, `schemes-${istDate}.json`);
+  try {
+    const rows = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    schemesMem = { istDate, rows };
+    return rows;
+  } catch { /* build below */ }
+  const now = Math.floor(Date.now() / 1000);
+  const j = await runJd(['schemes', isoDay(now - 7 * 86400), isoDay(now + 86400)], 90_000);
+  schemesMem = { istDate, rows: j.rows };
+  await saveJd(file, j.rows);
+  return j.rows;
+}
+async function mfScheme(code) {
+  const rows = await amfiSchemes();
+  let best = null;
+  for (const r of rows) if (r.code === code && (!best || r.date > best.date)) best = r;
+  return best;
+}
+const MF_TFS = new Set(['1D', '1W', '1M', '3M', '6M', '12M']);
+async function navCandles(sym, tf, rangeOverride) {
+  if (!MF_TFS.has(tf)) throw new Error('mutual-fund NAV is published once a day — use 1D, 1W or higher');
+  const code = sym.slice(3);
+  const rec = await mfScheme(code);
+  if (!rec) throw new Error('unknown AMFI scheme ' + code + ' — find it via symbol search');
+  const amc = await amcCodeFor(rec.amc);
+  if (!amc) throw new Error('AMFI AMC code not found for ' + rec.amc);
+  const { fromS, toS } = rangeToWindow(rangeOverride, '10y');
+  const bars0 = await jdSpan('nav', code + '-' + amc, fromS, toS, jdNav(code, amc));
+  const bars = eodToTf(bars0, tf);
+  if (!bars.length) throw new Error('jugaad: empty NAV series');
+  return jdResult(bars, 'AMFI NAV (jugaad-data)', null);
+}
+/* ---- AMFI symbol search (merged into /api/ism/search) and MF quotes ---- */
+async function amfiSearch(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (q.length < 2) return [];
+  try {
+    const rows = await amfiSchemes();
+    const byCode = new Map();
+    for (const r of rows) {
+      const cur = byCode.get(r.code);
+      if (!cur || r.date > cur.date) byCode.set(r.code, r);
+    }
+    const hits = [];
+    for (const r of byCode.values()) {
+      const name = (r.name || '').toLowerCase();
+      let score = -1;
+      if (r.code === q) score = 0;
+      else if (name.startsWith(q)) score = 1;
+      else if (name.includes(q)) score = 2;
+      if (score >= 0) hits.push({ score, len: name.length, r });
+    }
+    hits.sort((a, b) => a.score - b.score || a.len - b.len);
+    return hits.slice(0, 6).map(({ r }) => {
+      const plan = String(r.plan || '').replace(/\s+Plan$/, '');
+      const opt = String(r.option || '').replace(/\s+Option$/, '');
+      const detail = [plan, opt].filter(Boolean).join(' ');
+      return { symbol: 'MF-' + r.code, company_name: r.name + (detail ? ' · ' + detail : ''), exchange: 'MF', source: 'amfi' };
+    });
+  } catch { return []; }
+}
+async function mfQuotes(symbols) {
+  const out = {};
+  if (!symbols.length) return out;
+  let rows;
+  try { rows = await amfiSchemes(); } catch { return out; }
+  const byCode = new Map();
+  for (const r of rows) { const a = byCode.get(r.code); if (a) a.push(r); else byCode.set(r.code, [r]); }
+  for (const s of symbols) {
+    const list = byCode.get(s.slice(3));
+    if (!list || !list.length) continue;
+    list.sort((a, b) => (a.date < b.date ? -1 : 1));
+    const last = list[list.length - 1];
+    const prev = list[list.length - 2];
+    out[s] = {
+      price: last.nav,
+      prevClose: prev ? prev.nav : last.nav,
+      change: prev ? +(last.nav - prev.nav).toFixed(4) : null,
+      changePct: prev ? +(((last.nav - prev.nav) / prev.nav) * 100).toFixed(2) : null,
+      open: null, high: null, low: null, volume: null, marketCap: null, peRatio: null,
+      asOf: Math.floor(Date.parse(last.date + 'T00:00:00+05:30') / 1000),
+      companyName: last.name, source: 'AMFI NAV (jugaad-data)',
+    };
+  }
+  return out;
+}
+
 async function realCandles(sym, tf, signal, rangeOverride) {
   const TF = TF_YAHOO[tf];
   if (!TF) throw new Error('unsupported timeframe: ' + tf);
+  /* Mutual funds: AMFI NAV via the Python helper (neither Dhan nor Yahoo has it). */
+  if (/^MF-\d+$/.test(sym)) return navCandles(sym, tf, rangeOverride);
   let dhanErr = null;
   if (dhanConfigured) {
     try {
@@ -212,6 +510,16 @@ async function realCandles(sym, tf, signal, rangeOverride) {
         return { ...d, events, price: d.candles[d.candles.length - 1].c, prevClose: d.candles[0].o };
       }
     } catch (e) { dhanErr = e; }
+  }
+  /* Official end-of-day data via jugaad-data: NSE equities on 1D/1W, indices on
+     every non-intraday TF (niftyindices history reaches 1999). Yahoo on failure. */
+  const idxName = INDEX_NAME[sym];
+  // SENSEX is BSE's index and is not listed on niftyindices.com — don't pay a
+  // doomed ~4 s helper round-trip on every request; Yahoo serves it directly.
+  if (idxName && sym !== 'SENSEX' && EOD_TFS.has(tf)) {
+    try { return await jdIndexCandles(sym, tf, rangeOverride); } catch { /* yahoo below */ }
+  } else if (!idxName && !JD_SKIP.has(sym) && (tf === '1D' || tf === '1W')) {
+    try { return await jdStockCandles(sym, tf, rangeOverride); } catch { /* yahoo below */ }
   }
   const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, rangeOverride || TF.range);
   const candles = aggregateCandles(y.candles, TF);
@@ -623,14 +931,18 @@ async function resolveSymbolName(name) {
   return best;
 }
 async function ismSearch(query) {
+  const mfP = amfiSearch(query);          // AMFI schemes via the Python helper ([] when it fails)
+  let results = null;
   if (await ismStandaloneUp()) {
     try {
       const j = await ismFetchJson('/search?q=' + encodeURIComponent(query));
-      const results = (j.results || []).map((r) => ({ symbol: r.symbol, company_name: r.company_name, source: 'ism-original' })).filter((r) => r.symbol);
-      if (results.length) return results.slice(0, 15);
+      const hits = (j.results || []).map((r) => ({ symbol: r.symbol, company_name: r.company_name, source: 'ism-original' })).filter((r) => r.symbol);
+      if (hits.length) results = hits.slice(0, 15);
     } catch { /* fall back to port */ }
   }
-  return ismSearchPorted(query);
+  if (!results) results = await ismSearchPorted(query);
+  const mf = await mfP.catch(() => []);
+  return [...results, ...mf].slice(0, 20);
 }
 async function ismQuotes(symbols) {
   if (await ismStandaloneUp()) {
@@ -913,15 +1225,20 @@ async function handleQuotes(res, url) {
   const raw = (url.searchParams.get('symbols') || '').split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
   const symbols = [...new Set(raw)].slice(0, 1200);
   if (!symbols.length) return json(res, 400, { error: 'no symbols' });
+  // MF-<code> symbols quote from the AMFI scheme index (NAV); everything else
+  // runs the Dhan → ISM → NSE → Yahoo chain below.
+  const mfSyms = symbols.filter((s) => s.startsWith('MF-'));
+  const rest = symbols.filter((s) => !s.startsWith('MF-'));
   // 1) Dhan — real-time, if configured. Missing symbols fall through individually.
   if (dhanConfigured) {
     try {
-      const quotes = await dhanQuotes(symbols);
-      const missing = symbols.filter((s) => !quotes[s]);
+      const quotes = await dhanQuotes(rest);
+      const missing = rest.filter((s) => !quotes[s]);
       await mapLimit(missing, 6, async (s) => { try { quotes[s] = await nseQuote(s); } catch { /* yahoo below */ } });
-      await mapLimit(symbols.filter((s) => !quotes[s]), 6, async (s) => {
+      await mapLimit(rest.filter((s) => !quotes[s]), 6, async (s) => {
         try { const y = await yahooCandlesAny(yahooTicker(s), '1d', '1d'); const last = y.candles[y.candles.length - 1]; if (last) quotes[s] = { price: y.price ?? last.c, prevClose: y.prevClose ?? last.o, open: last.o, high: last.h, low: last.l, volume: last.v, asOf: y.asOf, source: 'Yahoo (delayed)' }; } catch { /* skip */ }
       });
+      Object.assign(quotes, await mfQuotes(mfSyms));
       return json(res, 200, { provider: 'dhan', at: Date.now(), ms: Date.now() - t0, quotes, missing: symbols.filter((s) => !quotes[s]) });
     } catch (e) { /* fall through to ISM/NSE/Yahoo */ }
   }
@@ -929,24 +1246,25 @@ async function handleQuotes(res, url) {
   // 2) ISM batch: one /stock/list call per 300 symbols (standalone original) +
   //    Yahoo v7 batch for indices & stragglers (delayed ~15 min, exchange rule).
   try {
-    const ism = await ismQuotes(symbols.filter((s) => !quotes[s]));
+    const ism = await ismQuotes(rest.filter((s) => !quotes[s]));
     for (const [s, q] of Object.entries(ism)) { quotes[s] = q; ismOk = true; }
   } catch { /* fall through */ }
   // 3) TradingView scanner: keyless NSE/BSE quotes in one batch.
   try {
-    const tv = await tvQuotes(symbols.filter((s) => !quotes[s]).slice(0, 1000));
+    const tv = await tvQuotes(rest.filter((s) => !quotes[s]).slice(0, 1000));
     for (const [s, q] of Object.entries(tv)) { quotes[s] = q; tvOk = true; }
   } catch { /* fall through */ }
   // 4) NSE website per remaining symbol (best effort - NSE's WAF often blocks
   //    server-side requests; the breaker stops retrying every poll).
   if (Date.now() >= nseDownUntil) {
-    const afterIsm = symbols.filter((s) => !quotes[s]);
+    const afterIsm = rest.filter((s) => !quotes[s]);
     await mapLimit(afterIsm, 6, async (s) => { try { quotes[s] = await nseQuote(s); nseOk = true; } catch { /* next */ } });
   }
   // 5) Yahoo chart per remaining symbol (delayed but reliable), 6-way parallel.
-  await mapLimit(symbols.filter((s) => !quotes[s]), 6, async (s) => {
+  await mapLimit(rest.filter((s) => !quotes[s]), 6, async (s) => {
     try { const y = await yahooCandlesAny(yahooTicker(s), '1d', '1d'); const last = y.candles[y.candles.length - 1]; if (last) quotes[s] = { price: y.price ?? last.c, prevClose: y.prevClose ?? last.o, open: last.o, high: last.h, low: last.l, volume: last.v, asOf: y.asOf, source: 'Yahoo (delayed)' }; } catch { /* skip */ }
   });
+  Object.assign(quotes, await mfQuotes(mfSyms));
   json(res, 200, { provider: ismOk ? 'ism' : tvOk ? 'tradingview' : nseOk ? 'nse' : 'yahoo', at: Date.now(), ms: Date.now() - t0, quotes, missing: symbols.filter((s) => !quotes[s]) });
 }
 
@@ -982,7 +1300,13 @@ const server = http.createServer(async (req, res) => {
       }
     }
     if (url.pathname === '/api/provider') {
-      return json(res, 200, { dhanConfigured, ism: true, ismStandalone: await ismStandaloneUp(), ismBase: ISM_BASE, quotes: dhanConfigured ? 'dhan' : 'ism→nse→yahoo', candles: dhanConfigured ? 'dhan→yahoo' : 'yahoo (real, no demo fallback)' });
+      const py = await pythonBin().catch(() => null);
+      return json(res, 200, {
+        dhanConfigured, ism: true, ismStandalone: await ismStandaloneUp(), ismBase: ISM_BASE,
+        python: py, jugaad: Boolean(py),
+        quotes: dhanConfigured ? 'dhan' : 'ism→nse→yahoo (+AMFI NAV for MF- symbols)',
+        candles: (dhanConfigured ? 'dhan→' : '') + 'jugaad(NSE/niftyindices/AMFI EOD)→yahoo (real, no demo fallback)',
+      });
     }
     if (url.pathname === '/api/ism/search') {
       const q = url.searchParams.get('q') || '';
@@ -1050,4 +1374,9 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, () => console.log(`MarketViewer -> http://localhost:${PORT}  (Dhan real-time: ${dhanConfigured ? 'ON' : 'off — add .env for no-delay quotes'})`));
+server.listen(PORT, () => {
+  console.log(`MarketViewer -> http://localhost:${PORT}  (Dhan real-time: ${dhanConfigured ? 'ON' : 'off — add .env for no-delay quotes'})`);
+  // Warm the optional Python probe in the background so the first chart request
+  // doesn't pay for it. Missing python just means Yahoo serves everything.
+  pythonBin().then((bin) => console.log(`jugaad-data helper: ${bin ? 'python via ' + bin : 'NOT AVAILABLE (pip install jugaad-data) — Yahoo fallback only'}`)).catch(() => {});
+});

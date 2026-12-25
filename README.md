@@ -25,6 +25,10 @@ about your improvements.
 - Windows, macOS, or Linux
 - Node.js 18+; Node.js 20+ is recommended
 - Internet access for market data
+- Optional but recommended: Python 3 with `pip install jugaad-data` — serves
+  official NSE daily bars, niftyindices index history (to 1999) and AMFI
+  mutual-fund NAVs. Without Python, Yahoo serves the same charts (SENSEX and
+  all intraday timeframes always come from Yahoo).
 
 ### Start MarketViewer
 
@@ -101,6 +105,12 @@ The source badge identifies the active source and whether the data is live or
 delayed:
 
 - **Dhan (real-time):** authenticated broker data when configured.
+- **NSE official / niftyindices / AMFI (jugaad-data):** official end-of-day data
+  via the Python helper (`jugaad_fetch.py`, public-domain `jugaad-data`, no API
+  key): NSE equity daily bars (EQ series, with VWAP and delivery %) on `1D`/`1W`,
+  index bars on every non-intraday timeframe with history back to listing, and
+  `MF-<code>` mutual-fund NAV charts/quotes from AMFI. First load of a symbol
+  pays the provider (~16 s for 10 years); results are cached under `cache/jugaad/`.
 - **ISM original (delayed):** the standalone Indian-Stock-Market-API adapter.
 - **ISM/Yahoo (delayed):** the built-in ISM-compatible Yahoo implementation.
 - **NSE website:** best-effort NSE quote fallback (no API key; NSE's WAF often blocks server-side requests).
@@ -433,6 +443,9 @@ Drawings support:
   view". Synced state lives in `am-fast-wl-sync-v1`
 - TradingView-style symbols such as `NSE:RELIANCE`
 - Yahoo symbols such as `RELIANCE.NS`
+- Mutual-fund symbols `MF-<code>` (e.g. `MF-149366`) — the symbol-search
+  **Funds** filter finds them by scheme name; charts and quotes show AMFI NAV
+  (published once a day, so intraday timeframes are rejected)
 - Plain symbols such as `RELIANCE`
 - Export as `marketviewer-watchlist.txt`
 - Real quote polling only; rows remain `—` until a real quote arrives
@@ -571,6 +584,8 @@ demand. It is separate from the local canvas engine:
 | `pine.js` | PineTS loader and Pine script execution adapter |
 | `config.js` | Defaults, timeframes, symbols, polling, cache, and indicator defaults |
 | `server.mjs` | Static server and real-data API proxy |
+| `jugaad_fetch.py` | Python helper (JSON CLI) for official NSE / niftyindices / AMFI data via `jugaad-data` |
+| `amfi-amc-map.json` | Shipped AMFI AMC name → code map (probed live, refreshed on miss) |
 | `indian-stock-api/` | Vendored standalone ISM adapter |
 | `vendor/` | PineTS browser runtime and license |
 | `HOWITWORKS.md` | Detailed architecture and runtime explanation |
@@ -604,7 +619,7 @@ editing source files.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/provider` | Reports active Dhan, ISM, quote, and candle providers |
+| `GET /api/provider` | Reports active Dhan, ISM, Python/jugaad, quote, and candle providers |
 | `GET /api/candles?symbol=RELIANCE&tf=5m` | Returns real candles, corporate-action events (`events.dividends` / `events.splits` for the chart marker circles), and metadata (`&range=2y` overrides the provider range) |
 | `GET /api/universe` | NSE equity master list (official `EQUITY_L.csv`, cached for a day) |
 | `GET /api/candles/dhan?symbol=RELIANCE&tf=5m` | Direct Dhan candle request |

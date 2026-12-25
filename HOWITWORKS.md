@@ -170,6 +170,35 @@ outside a replay slice are skipped. When Dhan serves the candles (it has no
 corporate-action feed), the marker events are fetched from Yahoo
 separately; `realCandles` still returns them on that path.
 
+### Official end-of-day data (jugaad-data)
+
+When Python is available, `server.mjs` also spawns `jugaad_fetch.py`
+(`pip install jugaad-data`, public-domain, no API key) for real official
+end-of-day bars — every path falls back to Yahoo on any failure, so a chart
+always answers:
+
+- **Equities `1D`/`1W`:** NSE's official daily bars (EQ series only; each bar
+  also carries `vwap` and delivery %). The server aggregates to ISO weeks for
+  `1W`.
+- **Indices (all non-intraday TFs):** niftyindices.com daily bars — full
+  history back to listing (NIFTY 50 reaches 1999). `1M`–`12M` are served as
+  monthly bars and grouped client-side. SENSEX is not listed there and goes
+  straight to Yahoo; intraday index bars stay Yahoo too.
+- **Mutual funds `MF-<code>`:** AMFI NAV bars (one value per day; intraday
+  timeframes return an explicit error). AMFI caps a request at ~90 days, so
+  the helper downloads fixed 90-day windows anchored at 2000-01-01 (stable
+  cache keys), 4-way threaded, and filters to the one scheme code. Symbol
+  search and quotes use a daily-cached 7-day all-AMC scheme index; the
+  numeric AMC code for a scheme's AMC comes from `amfi-amc-map.json`
+  (probed live once, then cached under `cache/jugaad/amcmap.json`).
+
+Caching is layered: a per-symbol span cache in `cache/jugaad/*.json` serves
+any window inside the cached span, refreshing only a ~10-day tail at most
+every 120 s so the last daily bar stays live (a first load of 10 years of NSE
+daily takes ~16 s; later loads are milliseconds). Dividend/split markers on
+the NSE path ride along from a parallel Yahoo daily request, cached in
+memory for 24 h. `/api/provider` reports `python`/`jugaad` availability.
+
 In the UI these intervals sit behind one compact top-bar dropdown button
 showing the active interval (for example `5m ▾`). Clicking it opens a
 TradingView-style interval menu (`#tf-menu`) grouped into Seconds (disabled),
@@ -232,6 +261,11 @@ poll after a failure. No API key or account is involved.
 The server limits fan-out concurrency so a large watchlist does not create an
 unbounded request storm. The client polls visible chart/watchlist symbols
 frequently and refreshes the complete watchlist less often.
+
+`MF-<code>` symbols are split out before this chain: their quotes come from
+the AMFI scheme index (latest NAV as price, previous NAV as prevClose,
+`source: 'AMFI NAV (jugaad-data)'`); the same index adds mutual-fund results
+(`exchange: 'MF'`) to symbol search, shown under the **Funds** filter.
 
 Rows do not receive a value until the provider returns a real quote. Quote
 history is kept per row for the small sparkline, with a maximum of 48 points.

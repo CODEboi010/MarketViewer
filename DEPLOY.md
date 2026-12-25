@@ -129,6 +129,20 @@ sudo apt-get install -y nodejs git
 node -v    # v20.x
 ```
 
+### Optional: official NSE/AMFI data (Python + jugaad-data)
+
+The app works without Python (Yahoo fallback), but for official NSE daily
+bars, full index history and AMFI mutual-fund NAVs install the one Python
+dependency (no API key):
+
+```bash
+sudo apt-get install -y python3 python3-pip   # Windows: python.org installer
+pip3 install --user jugaad-data               # or: pip install jugaad-data
+```
+
+On Windows just make sure `python` (or the `py` launcher) is on PATH.
+`GET /api/provider` reports `python`/`jugaad: true` when the helper is live.
+
 ---
 
 ## Step 3 — Put the app on the VM

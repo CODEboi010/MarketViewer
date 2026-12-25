@@ -2018,9 +2018,9 @@
       const sym = escHtml(x.symbol);
       const ex = String(x.exchange || 'NSE').toUpperCase();
       const name = escHtml(x.company_name || x.name || '');
-      const tag = ex === 'INDEX' ? 'Index' : 'Stock';
+      const tag = ex === 'INDEX' ? 'Index' : ex === 'MF' ? 'Fund' : 'Stock';
       const hue = searchHue(x.symbol);
-      const exLabel = ex === 'INDEX' ? 'NSE' : ex;
+      const exLabel = ex === 'INDEX' ? 'NSE' : ex === 'MF' ? 'AMFI' : ex;
       const initials = escHtml(String(x.symbol).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?');
       return `<button class="search-result" data-symbol="${sym}">
         <span class="sr-logo" style="--sr-hue:${hue}">${initials}</span>
