@@ -1390,18 +1390,29 @@
     if (!state.replay.on) return;
     state.replay.on = false; stopReplayPlay();
     replayBar.hidden = true;
-    $('#replay-toggle').textContent = 'Replay';
+    document.body.classList.remove('replaying');
+  }
+  function enterReplay(startIdx) {
+    const p = activePane(); if (!p || !p.candles.length) return false;
+    stopReplayPlay();
+    state.replay.on = true;
+    replayBar.hidden = false;
+    replaySlider.max = p.candles.length; replaySlider.min = 10;
+    document.body.classList.add('replaying');
+    const n = Math.max(10, Math.min(p.candles.length, Math.round(startIdx ?? p.candles.length)));
+    setReplayIdx(n);
+    return true;
+  }
+  function leaveReplay() {
+    const p = activePane();
+    exitReplay();
+    if (p) { p.version++; recomputePane(p); paintLegend(p.candles[p.candles.length - 1]); }
   }
   function toggleReplay() {
     const p = activePane(); if (!p) return;
-    if (state.replay.on) { exitReplay(); p.version++; recomputePane(p); paintLegend(p.candles[p.candles.length - 1]); return; }
+    if (state.replay.on) { leaveReplay(); return; }
     if (!p.candles.length) return;
-    state.replay.on = true;
-    state.replay.idx = p.candles.length;
-    replayBar.hidden = false;
-    replaySlider.max = p.candles.length; replaySlider.min = 10;
-    $('#replay-toggle').textContent = '● Replaying';
-    replayPaint();
+    enterReplay(p.candles.length);
   }
 
   /* ---------------- quotes & live tick stream ---------------- */
@@ -1647,7 +1658,7 @@
       host.appendChild(card);
     }
   }
-  function openNews() { const m = $('#news-modal'); if (!m) return; m.hidden = false; loadNews(activePane()?.symbol); }
+  function openNews(sym) { const m = $('#news-modal'); if (!m) return; m.hidden = false; loadNews(sym || activePane()?.symbol); }
   function closeNews() { const m = $('#news-modal'); if (m) m.hidden = true; }
   async function loadNews(sym, force = false) {
     const host = $('#news-body'), status = $('#news-sub');
@@ -2176,7 +2187,6 @@
     if (p) loadSymbol(p.symbol, '1D');
   });
   $('#news-refresh')?.addEventListener('click', () => loadNews(activePane()?.symbol, true));
-  $('#news-top')?.addEventListener('click', openNews);
   $('#news-close')?.addEventListener('click', closeNews);
   $('#news-modal')?.addEventListener('click', (e) => { if (e.target === $('#news-modal')) closeNews(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#news-modal')?.hidden) closeNews(); });
@@ -2187,7 +2197,6 @@
   $('#fund-close')?.addEventListener('click', closeFundamentals);
   $('#fund-modal')?.addEventListener('click', (e) => { if (e.target === $('#fund-modal')) closeFundamentals(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#fund-modal')?.hidden) closeFundamentals(); });
-  $('#portfolio-top')?.addEventListener('click', openPortfolio);
   $('#pf-close')?.addEventListener('click', closePortfolio);
   $('#pf-modal')?.addEventListener('click', (e) => { if (e.target === $('#pf-modal')) closePortfolio(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#pf-modal')?.hidden) closePortfolio(); });
@@ -2197,7 +2206,6 @@
     portfolio = { startingCash: PF_START, trades: [] };
     savePortfolio(); renderPortfolio(); showToast('Paper portfolio reset');
   });
-  $('#calendar-top')?.addEventListener('click', openCalendar);
   $('#cal-close')?.addEventListener('click', closeCalendar);
   $('#cal-modal')?.addEventListener('click', (e) => { if (e.target === $('#cal-modal')) closeCalendar(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#cal-modal')?.hidden) closeCalendar(); });
@@ -2504,34 +2512,154 @@
     loadPane(p, p.symbol, tf);
     if (sync.timeframe) syncTimeframeToAll(tf);
   });
-  /* "Extra ▾" topbar dropdown (News, Portfolio, Calendar, Alerts, Replay, Pine Editor) */
-  {
-    const extraBtn = $('#extra-btn'), extraMenu = $('#extra-menu');
-    if (extraBtn && extraMenu) {
-      extraBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const open = extraMenu.hidden;
-        if (open) {
-          extraMenu.hidden = false;
-          extraMenu.style.right = '';
-          // The topbar strip scrolls horizontally on phones, so the wrap (and
-          // a menu anchored `right: 0`) can sit past the viewport edge: clamp.
-          const r = extraMenu.getBoundingClientRect();
-          const over = r.right - (window.innerWidth - 8);
-          if (over > 0) extraMenu.style.right = over + 'px';
-        } else {
-          extraMenu.hidden = true;
-        }
-        extraBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      });
-      document.addEventListener('pointerdown', (e) => {
-        if (extraMenu && !extraMenu.hidden && !(e.target.closest && e.target.closest('#extra-wrap'))) {
-          extraMenu.hidden = true;
-          extraBtn.setAttribute('aria-expanded', 'false');
-        }
-      });
-    }
+  /* ---- top-bar Menu button: News, Portfolio, Calendar, Alerts, Replay, Pine Editor ----
+     One button opens the menu; every option opens its own full-page area. */
+  const extraBtn = $('#extra-menu-btn'), extraMenu = $('#extra-menu');
+  function placeExtraMenu() {
+    if (!extraBtn || !extraMenu || extraMenu.hidden) return;
+    const r = extraBtn.getBoundingClientRect();
+    const mw = extraMenu.offsetWidth, mh = extraMenu.offsetHeight;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    // Fixed coordinates: escapes the mobile strip's horizontal scroll clipping
+    // and is clamped so the menu never sits past a viewport edge.
+    extraMenu.style.position = 'fixed';
+    extraMenu.style.right = 'auto';
+    extraMenu.style.left = Math.max(8, Math.min(vw - mw - 8, r.right - mw)) + 'px';
+    let top = r.bottom + 6;
+    if (top + mh > vh - 8) top = Math.max(8, r.top - mh - 6);
+    extraMenu.style.top = top + 'px';
   }
+  function closeExtraMenu() {
+    if (!extraMenu || extraMenu.hidden) return;
+    extraMenu.hidden = true;
+    extraBtn?.setAttribute('aria-expanded', 'false');
+  }
+  function openExtraMenu() {
+    if (!extraMenu) return;
+    extraMenu.hidden = false;
+    placeExtraMenu();
+    extraBtn?.setAttribute('aria-expanded', 'true');
+  }
+  extraBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (extraMenu && extraMenu.hidden) openExtraMenu(); else closeExtraMenu();
+  });
+  extraMenu?.addEventListener('click', (e) => {
+    const opt = e.target.closest('[data-action]');
+    if (!opt) return;
+    closeExtraMenu();
+    openFeaturePage(opt.dataset.action);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (extraMenu && !extraMenu.hidden && !(e.target.closest && e.target.closest('#extra-menu-btn, #extra-menu'))) closeExtraMenu();
+  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && extraMenu && !extraMenu.hidden) { closeExtraMenu(); extraBtn?.focus(); } });
+  window.addEventListener('resize', closeExtraMenu);
+
+  function openFeaturePage(action) {
+    if (action === 'news') openNews();
+    else if (action === 'portfolio') openPortfolio();
+    else if (action === 'calendar') openCalendar();
+    else if (action === 'alerts') openAlertsPage();
+    else if (action === 'replay') openReplayPage();
+    else if (action === 'pine') openPinePage();
+  }
+
+  /* ---- Alerts page: re-hosts the existing Alerts section (same DOM, same listeners) ---- */
+  const alertsSection = $('#alerts-section');
+  const alertsHome = document.createComment('alerts-section-home');
+  if (alertsSection?.parentNode) alertsSection.parentNode.insertBefore(alertsHome, alertsSection);
+  function openAlertsPage() {
+    const page = $('#alerts-page'), body = $('#alerts-page-body');
+    if (!page || !body || !alertsSection) return;
+    if (alertsSection.parentNode !== body) body.appendChild(alertsSection);
+    page.hidden = false;
+    const sub = $('#alerts-page-sub');
+    if (sub) sub.textContent = `Alerts for ${activePane()?.symbol || 'the active chart'} — price, % change, RSI, EMA and SMA conditions, checked live in this browser and saved locally.`;
+    renderAlerts();
+  }
+  function closeAlertsPage() {
+    const page = $('#alerts-page');
+    if (page) page.hidden = true;
+    if (alertsSection && alertsHome.parentNode) alertsHome.parentNode.insertBefore(alertsSection, alertsHome.nextSibling);
+  }
+  $('#alerts-page-close')?.addEventListener('click', closeAlertsPage);
+
+  /* ---- Replay page: pick start bar + speed, then replay on the active chart ---- */
+  function replayPageStartLabel() {
+    const p = activePane(), slider = $('#replay-page-start'), out = $('#replay-page-start-val');
+    if (!slider || !out) return;
+    const n = +slider.value || 0;
+    out.textContent = p?.candles?.length ? `bar ${n} / ${p.candles.length}` : '—';
+  }
+  function paintReplayPage() {
+    const p = activePane();
+    const slider = $('#replay-page-start'), sym = $('#replay-page-sym'), bars = $('#replay-page-bars');
+    const status = $('#replay-page-status'), startBtn = $('#replay-page-start-btn'), stopBtn = $('#replay-page-stop-btn');
+    const len = p?.candles?.length || 0;
+    if (sym) sym.textContent = p ? `${p.symbol} · ${p.tf}` : 'No active chart';
+    if (bars) bars.textContent = len ? `${len} bars` : 'No bars loaded yet';
+    if (slider) {
+      const lo = len ? Math.min(10, len) : 10;
+      slider.min = String(lo);
+      slider.max = String(Math.max(lo, len));
+      const cur = state.replay.on && len ? state.replay.idx : Math.round(len * 0.6);
+      const want = len ? Math.max(lo, Math.min(len, cur)) : lo;
+      slider.value = String(want);
+      slider.disabled = len < 11;
+    }
+    if (status) status.textContent = !len ? 'Load a chart first' : state.replay.on ? `Replaying · bar ${state.replay.idx} / ${len}${state.replay.playing ? ' (playing)' : ''}` : 'Not replaying';
+    if (startBtn) {
+      startBtn.disabled = len < 11;
+      startBtn.textContent = state.replay.on ? '↺ Restart replay' : '▶ Start replay';
+    }
+    if (stopBtn) stopBtn.hidden = !state.replay.on;
+    const sp = $('#replay-page-speed');
+    if (sp) sp.value = String(state.replay.speed || 1);
+    replayPageStartLabel();
+  }
+  function openReplayPage() {
+    const page = $('#replay-page'); if (!page) return;
+    page.hidden = false;
+    paintReplayPage();
+  }
+  function closeReplayPage() { const page = $('#replay-page'); if (page) page.hidden = true; }
+  $('#replay-page-close')?.addEventListener('click', closeReplayPage);
+  $('#replay-page-start')?.addEventListener('input', replayPageStartLabel);
+  $('#replay-page-speed')?.addEventListener('change', (e) => {
+    const sp = parseFloat(e.target.value) || 1;
+    state.replay.speed = sp;
+    const barSpeed = $('#replay-speed'); if (barSpeed) barSpeed.value = String(sp);
+    if (state.replay.playing) startReplayTimer();
+  });
+  $('#replay-page-start-btn')?.addEventListener('click', () => {
+    const p = activePane();
+    if (!p || !p.candles?.length) { showToast('Load a chart first'); return; }
+    const slider = $('#replay-page-start');
+    const idx = Math.max(10, Math.min(p.candles.length, Math.round(+slider?.value || p.candles.length)));
+    const sp = parseFloat($('#replay-page-speed')?.value) || 1;
+    state.replay.speed = sp;
+    const barSpeed = $('#replay-speed'); if (barSpeed) barSpeed.value = String(sp);
+    closeReplayPage();
+    if (enterReplay(idx)) showToast(`Replay started at bar ${state.replay.idx}/${p.candles.length} — use the Replay bar under the chart`);
+  });
+  $('#replay-page-stop-btn')?.addEventListener('click', () => { closeReplayPage(); leaveReplay(); showToast('Replay ended — full chart restored'); });
+
+  /* ---- Pine Editor page ---- */
+  function openPinePage() {
+    const panel = $('#pine-panel'); if (!panel) return;
+    panel.hidden = false;
+    const code = $('#pine-code'); if (code) code.focus();
+  }
+  function closePinePage() { const panel = $('#pine-panel'); if (panel) panel.hidden = true; }
+  $('#pine-close')?.addEventListener('click', closePinePage);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!$('#alerts-page')?.hidden) closeAlertsPage();
+    else if (!$('#replay-page')?.hidden) closeReplayPage();
+    else if (!$('#pine-panel')?.hidden) closePinePage();
+  });
   $('#engine-group').addEventListener('click', (e) => {
     const b = e.target.closest('[data-engine]'); if (!b) return;
     setEngine(b.dataset.engine);
@@ -3057,13 +3185,7 @@ function applyPaneGap(gap) {
     if (e.key === 'Escape') { closeDrawingEditor(); setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#sync-panel').hidden = true; $('#sync-btn')?.setAttribute('aria-expanded', 'false'); $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#layouts-btn')?.classList.remove('on'); $('#draw-palette').hidden = true; const fdbEd = $('#fdb-editor'); if (fdbEd) fdbEd.hidden = true; $('#fdb-edit')?.setAttribute('aria-expanded', 'false'); }
   });
 
-  /* ---- Pine editor wiring ---- */
-  $('#pine-toggle').addEventListener('click', () => {
-    const panel = $('#pine-panel');
-    panel.hidden = !panel.hidden;
-    if (!panel.hidden) $('#pine-code').focus();
-  });
-  $('#pine-close').addEventListener('click', () => { $('#pine-panel').hidden = true; });
+  /* ---- Pine editor wiring (panel open/close lives with the Menu button code) ---- */
   $('#pine-run').addEventListener('click', runPineFromEditor);
   $('#pine-clear').addEventListener('click', () => {
     state.pineScripts = []; state.pineCache.clear();
@@ -3133,8 +3255,7 @@ function applyPaneGap(gap) {
     renderAlerts();
   });
 
-  $('#replay-toggle').addEventListener('click', toggleReplay);
-  $('#replay-exit').addEventListener('click', () => { const p = activePane(); exitReplay(); if (p) { p.version++; recomputePane(p); paintLegend(p.candles[p.candles.length - 1]); } });
+  $('#replay-exit').addEventListener('click', leaveReplay);
   $('#replay-slider').addEventListener('input', () => { stopReplayPlay(); setReplayIdx(+replaySlider.value); });
   $('#replay-step').addEventListener('click', () => { stopReplayPlay(); setReplayIdx(state.replay.idx + 1); });
   $('#replay-back').addEventListener('click', () => { stopReplayPlay(); setReplayIdx(state.replay.idx - 10); });
@@ -4003,13 +4124,6 @@ function applyPaneGap(gap) {
   /* ---- topbar panels, chart settings, ranges, clock ---- */
   $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; closeTopPanels('#ind-panel'); });
   $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; closeTopPanels('#settings-panel'); });
-  $('#alert-top').addEventListener('click', () => {
-    $('#settings-panel').hidden = false; closeTopPanels('#settings-panel');
-    const sec = $('#alert-cond')?.closest('.set-section');
-    if (sec) sec.scrollIntoView({ block: 'nearest' });
-    if (!isMobileLayout()) { const inp = $('#alert-price'); inp.focus(); inp.select(); }
-    showToast('Alerts for ' + (activePane()?.symbol || '—') + ': add, remove, history');
-  });
   const ACCENT_DEFAULT = '#2962ff';
   function hexToRgb(hex) {
     const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
@@ -4582,6 +4696,7 @@ function applyPaneGap(gap) {
 
   /* ---- historical candles for indicator clauses ---- */
   const AI_HIST_TTL = 15 * 60 * 1000;
+  const AI_HIST_MAX = 3600;        // whole NSE universe (~2630) + watchlist extras
   const aiHistCache = new Map();   // sym -> { at, daily, weekly }
   function aiWeekKey(t) {
     const dt = new Date(t * 1000);
@@ -4614,17 +4729,96 @@ function applyPaneGap(gap) {
     if (!daily.length) throw new Error('empty history');
     const entry = { at: Date.now(), daily, weekly: aiWeeklyFromDaily(daily) };
     aiHistCache.set(key, entry);
-    if (aiHistCache.size > 900) aiHistCache.delete(aiHistCache.keys().next().value);
+    if (aiHistCache.size > AI_HIST_MAX) aiHistCache.delete(aiHistCache.keys().next().value);
     return entry;
+  }
+  /* Batched history for the scanners (AI Screener + Breakout Scanner): one
+     /api/scan-bars request loads up to 30 symbols; the server fetches their real
+     daily bars in parallel (Yahoo 1d, 15 min memory cache) instead of spawning a
+     ~15 s jugaad-data Python process per uncached symbol via /api/candles.
+     Loaded entries land in aiHistCache, so repeat scans and switching between
+     the Screener and Breakout tabs are instant for AI_HIST_TTL. */
+  const AI_SCAN_BATCH = 30, AI_SCAN_BATCH_WORKERS = 4;
+  function aiScanRowToHist(row) {
+    const daily = row.c.map((a) => (a.length > 6 && a[6] != null
+      ? { t: a[0], o: a[1], h: a[2], l: a[3], c: a[4], v: a[5], del: a[6] }
+      : { t: a[0], o: a[1], h: a[2], l: a[3], c: a[4], v: a[5] }));
+    // row.p = the provider's latest traded price (meta.regularMarketPrice). It
+    // can be one session newer than the last daily bar, so carry it on the
+    // history entry for aiCtx's latest-close overlay.
+    return { at: Date.now(), daily, weekly: aiWeeklyFromDaily(daily), price: row.p != null && Number.isFinite(+row.p) ? +row.p : null };
+  }
+  async function aiFetchScanBars(syms, range) {
+    const r = await fetch('/api/scan-bars?range=' + encodeURIComponent(range) + '&symbols=' + syms.map(encodeURIComponent).join(','));
+    if (!r.ok) throw new Error('scan-bars ' + r.status);
+    const j = await r.json();
+    if (!j || typeof j.results !== 'object' || j.results === null) throw new Error('scan-bars bad payload');
+    return j.results;
+  }
+  /* Loads history for syms in batches, calling onEntry(sym, entry) for every
+     symbol (cache hits included) and onProgress(done, total, failed) per batch.
+     alive() is polled so Stop (seq bump) cancels further batches. Falls back to
+     per-symbol aiFetchHistory if /api/scan-bars is unavailable. */
+  async function aiPrefetchHistories(syms, range, alive, onEntry, onProgress) {
+    let idx = 0, done = 0, failed = 0;
+    const total = syms.length;
+    const fresh = (s) => { const h = aiHistCache.get(s + ':' + range); return h && Date.now() - h.at < AI_HIST_TTL ? h : null; };
+    const store = (s, h) => {
+      if (h) {
+        aiHistCache.set(s + ':' + range, h);
+        if (aiHistCache.size > AI_HIST_MAX) aiHistCache.delete(aiHistCache.keys().next().value);
+        onEntry(s, h);
+      } else failed++;
+      done++;
+    };
+    const tick = () => { if (onProgress) onProgress(done, total, failed); };
+    const worker = async () => {
+      while (alive()) {
+        const batch = [];
+        while (idx < total && batch.length < AI_SCAN_BATCH) {
+          const s = syms[idx++];
+          const hit = fresh(s);
+          if (hit) store(s, hit); else batch.push(s);
+        }
+        if (batch.length) {
+          let results = null;
+          try { results = await aiFetchScanBars(batch, range); }
+          catch {
+            for (const s of batch) {
+              if (!alive()) return;
+              let h = null;
+              try { h = await aiFetchHistory(s, range); } catch { /* counted as failed */ }
+              store(s, h); tick();
+            }
+            continue;
+          }
+          if (!alive()) return;
+          for (const s of batch) {
+            const row = results[s];
+            store(s, row && Array.isArray(row.c) && row.c.length ? aiScanRowToHist(row) : null);
+          }
+        }
+        if (!alive()) return;
+        tick();
+        if (idx >= total) break;
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(AI_SCAN_BATCH_WORKERS, Math.max(1, total)) }, worker));
+    if (alive()) tick();
+    return { done, failed };
   }
   function aiCtx(sym, hist) {
     const daily = hist.daily.slice();
     const weekly = hist.weekly.slice();
     daily.__tf = 'daily'; weekly.__tf = 'weekly';
-    const live = watchlist.prices ? watchlist.prices.get(sym) : null;
-    if (live && live.price != null) {
-      if (daily.length) daily[daily.length - 1] = { ...daily[daily.length - 1], c: live.price };
-      if (weekly.length) weekly[weekly.length - 1] = { ...weekly[weekly.length - 1], c: live.price };
+    // Prefer the latest price that arrived with the batched history itself
+    // (/api/scan-bars row.p) so scan results never depend on whether the
+    // browser's quote poll has finished; single-symbol /api/candles histories
+    // (fallback path / cached entries) still use the live watchlist quote.
+    const livePrice = hist.price != null && Number.isFinite(hist.price) ? hist.price : (watchlist.prices?.get(sym)?.price ?? null);
+    if (livePrice != null) {
+      if (daily.length) daily[daily.length - 1] = { ...daily[daily.length - 1], c: livePrice };
+      if (weekly.length) weekly[weekly.length - 1] = { ...weekly[weekly.length - 1], c: livePrice };
     }
     return { sym, series: { daily, weekly } };
   }
@@ -5118,39 +5312,39 @@ function applyPaneGap(gap) {
     const seq = ++boSeq;
     const host = $('#ai-scan-results'); if (host) host.textContent = '';
     const stopBtn = $('#ai-bo-stop'); if (stopBtn) stopBtn.hidden = false;
-    boStatus('Fetching up to 5 years of daily history… 0/' + syms.length);
+    boStatus('Fetching 2 years of daily history… 0/' + syms.length);
+    const t0 = performance.now();
     const results = [];
-    let done = 0, idx = 0, failed = 0, skipped = 0;
-    const worker = async () => {
-      while (idx < syms.length && seq === boSeq) {
-        const sym = syms[idx++];
-        try {
-          const h = await aiFetchHistory(sym, '5y');
-          const ctx = aiCtx(sym, h);
-          const r = scanBreakout(sym, ctx.series.daily, ctx.series.weekly);
-          if (!r || r.skip) { skipped++; }
-          else {
-            let patOk = patSel === 'any';
-            if (patSel === 'pattern_only') patOk = r.patterns.some((p) => p.bullish && p.confirmed);
-            else if (patSel !== 'any') patOk = r.patterns.some((p) => p.id === patSel);
-            if (r.score >= minScore && patOk && (!weeklyRequired || r.weeklyConfirm)) results.push(r);
-          }
-        } catch { failed++; }
-        done++;
-        if (seq === boSeq && (done % 10 === 0 || done === syms.length)) {
-          boStatus('Scanning… ' + done + '/' + syms.length + ' · ' + results.length + ' breakout' + (results.length === 1 ? '' : 's') + ' so far');
-        }
-        if (seq === boSeq && results.length && done % 5 === 0) {
-          boPaint(results.slice().sort((a, b) => b.score - a.score), syms.length, '');
-        }
+    let failed = 0, skipped = 0, evalFailed = 0, lastPaint = 0;
+    const onEntry = (sym, h) => {
+      try {
+        const ctx = aiCtx(sym, h);
+        const r = scanBreakout(sym, ctx.series.daily, ctx.series.weekly);
+        if (!r || r.skip) { skipped++; return; }
+        let patOk = patSel === 'any';
+        if (patSel === 'pattern_only') patOk = r.patterns.some((p) => p.bullish && p.confirmed);
+        else if (patSel !== 'any') patOk = r.patterns.some((p) => p.id === patSel);
+        if (r.score >= minScore && patOk && (!weeklyRequired || r.weeklyConfirm)) results.push(r);
+      } catch { evalFailed++; }
+    };
+    const onProgress = (done, total, failedN) => {
+      if (seq !== boSeq) return;
+      boStatus('Scanning… ' + done + '/' + total + ' · ' + results.length + ' breakout' + (results.length === 1 ? '' : 's') + ' so far');
+      const now = performance.now();
+      if (results.length && now - lastPaint > 450) {
+        lastPaint = now;
+        boPaint(results.slice().sort((a, b) => b.score - a.score), total, '');
       }
     };
-    await Promise.all(Array.from({ length: Math.min(6, syms.length) }, worker));
+    // 2 years of daily bars (~495): enough for the 260-bar minimum, SMA200,
+    // 52-week highs and 20+ weeks of weekly confirmation.
+    const res = await aiPrefetchHistories(syms, '2y', () => seq === boSeq, onEntry, onProgress);
     if (stopBtn) stopBtn.hidden = true;
     if (seq !== boSeq) return;
     results.sort((a, b) => b.score - a.score || b.relVol - a.relVol);
     const noteBits = [];
     if (skipped) noteBits.push(skipped + ' skipped (under 260 daily bars).');
+    failed = res.failed + evalFailed;
     if (failed) noteBits.push(failed + ' could not be loaded.');
     boPaint(results, syms.length, noteBits.length ? ' ' + noteBits.join(' ') : '');
     let added = 0;
@@ -5162,7 +5356,8 @@ function applyPaneGap(gap) {
       }
       if (added) { saveAlerts(alerts); renderAlerts(); }
     }
-    boStatus('Done: scanned ' + syms.length + ' symbols (5y daily + weekly confirmation' + (weeklyRequired ? ' required' : ' optional') + '), ' + results.length + ' breakout' + (results.length === 1 ? '' : 's') + ' at score ≥ ' + minScore + (added ? '. Created ' + added + ' price alert(s) at entry.' : '.') + (noteBits.length ? ' ' + noteBits.join(' ') : ''));
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    boStatus('Done in ' + secs + ' s: scanned ' + syms.length + ' symbols (2y daily + weekly confirmation' + (weeklyRequired ? ' required' : ' optional') + '), ' + results.length + ' breakout' + (results.length === 1 ? '' : 's') + ' at score ≥ ' + minScore + (added ? '. Created ' + added + ' price alert(s) at entry.' : '.') + (noteBits.length ? ' ' + noteBits.join(' ') : ''));
     if (results.length) showToast('🤖 Breakout scan: ' + results.length + ' match' + (results.length === 1 ? '' : 'es') + ' — top: ' + results[0].sym + ' (' + results[0].score + '/100)');
   }
 
@@ -5231,13 +5426,8 @@ function applyPaneGap(gap) {
     } catch { /* fall back to watchlists */ }
     return { syms: aiWatchlistUnion(), label: 'watchlist (NSE list unavailable)' };
   }
-  function aiPaint(result, total, note, histQuotes) {
-    const host = $('#ai-scan-results'); if (!host) return;
+  function aiPaintRows(host, result, histQuotes) {
     host.textContent = '';
-    const count = $('#ai-scan-count');
-    if (count) count.textContent = result.length + ' of ' + total + ' stocks';
-    if (!result.length) { aiStatus('No stock matches all conditions.' + note); return; }
-    aiStatus('Scanned ' + total + ' symbol' + (total === 1 ? '' : 's') + '.' + note);
     for (const sym of result) {
       const { price, chg } = aiQuoteBits(sym, histQuotes);
       const row = document.createElement('button');
@@ -5251,6 +5441,15 @@ function applyPaneGap(gap) {
       else { ch.textContent = (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%'; ch.classList.add(chg >= 0 ? 'ai-up' : 'ai-down'); }
       host.appendChild(row);
     }
+  }
+  function aiPaint(result, total, note, histQuotes) {
+    const host = $('#ai-scan-results'); if (!host) return;
+    host.textContent = '';
+    const count = $('#ai-scan-count');
+    if (count) count.textContent = result.length + ' of ' + total + ' stocks';
+    if (!result.length) { aiStatus('No stock matches all conditions.' + note); return; }
+    aiStatus('Scanned ' + total + ' symbol' + (total === 1 ? '' : 's') + '.' + note);
+    aiPaintRows(host, result, histQuotes);
   }
   let aiScanSeq = 0;
   function aiCapList(list) { return list.slice(0, 4).join(', ') + (list.length > 4 ? ', …' : ''); }
@@ -5313,33 +5512,39 @@ function applyPaneGap(gap) {
     const count = $('#ai-scan-count'); if (count) count.textContent = '';
     const stopBtn = $('#ai-scan-stop'); if (stopBtn) stopBtn.hidden = false;
     aiStatus('Fetching daily history… 0/' + syms.length + ' (' + range + ')');
+    const t0 = performance.now();
     const matched = new Set();
     const histQuotes = new Map();
-    let done = 0, idx = 0, failed = 0;
-    const worker = async () => {
-      while (idx < syms.length && seq === aiScanSeq) {
-        const k = syms[idx++];
-        try {
-          const h = await aiFetchHistory(k, range);
-          const ctx = aiCtx(k, h);
-          const daily = ctx.series.daily;
-          const lc = daily[daily.length - 1]?.c, pc = daily[daily.length - 2]?.c;
-          if (lc != null) histQuotes.set(k, { price: lc, chg: pc ? ((lc - pc) / pc) * 100 : null });
-          if (p.conds.every((c) => aiEval(k, c.expr, ctx))) matched.add(k);
-        } catch { failed++; }
-        done++;
-        if (seq === aiScanSeq && (done % 10 === 0 || done === syms.length)) {
-          aiStatus('Fetching daily history… ' + done + '/' + syms.length + ' · ' + matched.size + ' match' + (matched.size === 1 ? '' : 'es'));
-        }
+    const onEntry = (k, h) => {
+      try {
+        const ctx = aiCtx(k, h);
+        const daily = ctx.series.daily;
+        const lc = daily[daily.length - 1]?.c, pc = daily[daily.length - 2]?.c;
+        if (lc != null) histQuotes.set(k, { price: lc, chg: pc ? ((lc - pc) / pc) * 100 : null });
+        if (p.conds.every((c) => aiEval(k, c.expr, ctx))) matched.add(k);
+      } catch { /* unusable history for this symbol — skipped */ }
+    };
+    let lastPaint = 0, painted = -1;
+    const onProgress = (done, total, failed) => {
+      if (seq !== aiScanSeq) return;
+      aiStatus('Scanning daily history… ' + done + '/' + total + ' · ' + matched.size + ' match' + (matched.size === 1 ? '' : 'es'));
+      // Stream matches into the Matches column while the rest of the universe loads.
+      const now = performance.now();
+      if (matched.size && matched.size !== painted && now - lastPaint > 350) {
+        lastPaint = now; painted = matched.size;
+        if (host) aiPaintRows(host, [...matched], histQuotes);
+        if (count) count.textContent = matched.size + ' of ' + total + ' stocks so far';
       }
     };
-    await Promise.all(Array.from({ length: Math.min(6, syms.length) }, worker));
+    const res = await aiPrefetchHistories(syms, range, () => seq === aiScanSeq, onEntry, onProgress);
     if (stopBtn) stopBtn.hidden = true;
     if (seq !== aiScanSeq) return;
+    const failed = res.failed;
     if (!matched.size && failed === syms.length) { aiStatus('Could not load daily history for any symbol. Check the server and try again.'); return; }
     const failNote = failed ? ' ' + failed + ' symbol' + (failed === 1 ? '' : 's') + ' could not be loaded.' : '';
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
     const resultSyms = syms.filter((s) => matched.has(s));
-    aiPaint(resultSyms, syms.length, note + skipNote + failNote, histQuotes);
+    aiPaint(resultSyms, syms.length, note + skipNote + failNote + ' Done in ' + secs + ' s.', histQuotes);
     storeAiMatchesForActive(resultSyms, syms.length, histQuotes);
   }
 
@@ -5403,16 +5608,9 @@ function applyPaneGap(gap) {
     }
     const b = e.target.closest('[data-ai-extra]'); if (!b) return;
     const act = b.dataset.aiExtra;
-    if (act === 'news') {
-      const m = $('#news-modal');
-      if (m) { m.hidden = false; loadNews(aiChartSym || activePane()?.symbol); }
-    } else if (act === 'portfolio') $('#portfolio-top')?.click();
-    else if (act === 'calendar') $('#calendar-top')?.click();
-    else if (act === 'alerts' || act === 'replay' || act === 'pine') {
-      const sel = { alerts: '#alert-top', replay: '#replay-toggle', pine: '#pine-toggle' }[act];
-      closeAiScan();
-      setTimeout(() => document.querySelector(sel)?.click(), 40);
-    }
+    closeAiScan();
+    if (act === 'news') openNews(aiChartSym || undefined);
+    else openFeaturePage(act);
   });
   $('#ai-bo-run')?.addEventListener('click', () => { runBreakoutScan(); });
   $('#ai-bo-stop')?.addEventListener('click', () => { boSeq++; const b = $('#ai-bo-stop'); if (b) b.hidden = true; boStatus('Scan stopped.'); });

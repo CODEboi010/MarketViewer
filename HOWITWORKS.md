@@ -19,6 +19,7 @@ Browser
 server.mjs :5173
   ├─ static files
   ├─ /api/candles
+  ├─ /api/scan-bars
   ├─ /api/quotes
   ├─ /api/ism/search
   ├─ /api/ism/stock
@@ -781,18 +782,28 @@ needing history. `runAiScan()` first picks the scan universe: `aiUniverse()` rea
 official NSE `EQUITY_L.csv` master, EQ/BE series, cached a day on the server)
 once and falling back to the union of all watchlists if it is unavailable;
 `aiTargetSymbols()` then applies `{cash}`/`{SYMBOL}` segments. History scans
-fetch daily candles for each symbol from `/api/candles?…&tf=1D&range=…` with
-6 parallel workers and evaluate each symbol as soon as it arrives (so only
-the matching symbols are kept). The range is 1y, or 2y when a clause asks for
-a lookback over 180 bars (`aiHistoryRange`). Histories are cached for 15
-minutes (`aiHistCache`, keyed by symbol + range, capped at 900), weekly bars
-are grouped from the daily ones (`aiWeeklyFromDaily`), and indicators are
-computed locally on the daily/weekly series (`aiAtomAt` → `aiSmaFn`,
-`aiRsi`, `aiMacd`, `aiSupertrend`, `aiMaxMin`, `aiAtr`). The last
-daily/weekly close is patched with the live quote before evaluation. Progress
-is shown in the status line ("Fetching daily history… 120/2624 · 5 matches"),
-**Stop** cancels the scan (`aiScanSeq`), and typing a new condition cancels it
-too. Symbols with no history are counted and reported.
+fetch daily bars in batches from `GET /api/scan-bars?symbols=…&range=…` via
+`aiPrefetchHistories()` (`AI_SCAN_BATCH = 30` symbols per request,
+`AI_SCAN_BATCH_WORKERS = 4` concurrent requests, symbols deduped) and evaluate
+each symbol as soon as its batch arrives (so only the matching symbols are
+kept). The range is 1y, or 2y when a clause asks for a lookback over 180 bars
+(`aiHistoryRange`). Each compact row `[t,o,h,l,c,v,del|null]` becomes the same
+`{at, daily, weekly, price}` history entry `aiFetchHistory()` builds
+(`aiScanRowToHist()`), cached for 15 minutes (`aiHistCache`, keyed by symbol +
+range, `AI_HIST_MAX = 3600`), weekly bars are grouped from the daily ones
+(`aiWeeklyFromDaily`), and indicators are computed locally on the
+daily/weekly series (`aiAtomAt` → `aiSmaFn`, `aiRsi`, `aiMacd`,
+`aiSupertrend`, `aiMaxMin`, `aiAtr`). `aiCtx()` patches the last daily/weekly
+close with `hist.price` (the row's `p`, the latest traded price returned with
+the history) before falling back to the live watchlist quote, so scan results
+never depend on whether a quote poll has finished. Progress is shown in the
+status line ("Scanning daily history… 240/2630 · 47 matches"), matches stream
+into the Matches column while the rest of the universe loads (`aiPaintRows()`,
+throttled ~350 ms), the final status paints with "Done in N s", **Stop**
+cancels the scan (`aiScanSeq`), and typing a new condition cancels it too. If
+a `/api/scan-bars` batch fails, that batch falls back to per-symbol
+`aiFetchHistory()` (`/api/candles`). Symbols with no history are counted and
+reported.
 
 `renderAiResults()` / `runAiScan()` fill the status line and list each match
 as a `.ai-match` row with its price and day change — from the live watchlist
@@ -819,9 +830,14 @@ min** repeats it every five minutes while the market is open in IST.
 **Tabs, Extra Options, and the Breakout Scanner.** The side panel carries
 three tabs (`data-ai-tab` → `#ai-tab-screener|breakout|extra`, `setAiTab()`).
 **Breakout Scanner** (`scanBreakout()`, a port of a supplied Python
-`scan_stock` extended with patterns and weekly confirmation) fetches up to
-5 years of daily bars per symbol (`aiFetchHistory(sym, '5y')`, 6 workers,
-progressive rows), scores each stock out of 100 — SMA20>50>200 alignment 12,
+`scan_stock` extended with patterns and weekly confirmation) fetches 2 years
+of daily bars for the whole universe in one batched pass
+(`aiPrefetchHistories(syms, '2y', …, onEntry, onProgress)` → `/api/scan-bars`,
+30 symbols per request × 4 concurrent, ~495 bars per symbol — enough for the
+260-bar minimum, SMA200, the 52-week high and 20+ weeks of weekly
+confirmation). Matches stream into the Matches column while scanning
+(`boPaint()`, throttled ~450 ms; the status line shows `done/total` and
+elapsed "Done in N s"), and it scores each stock out of 100 — SMA20>50>200 alignment 12,
 Supertrend(10,3) bullish 8, close above the exact previous completed IST
 week high 10 (`boPrevHighs()` groups bars by IST ISO week/month and excludes
 the still-running period only when its key is today's), monthly-high breakout
@@ -846,9 +862,71 @@ engine toggle switches the home chart, `#ai-source-badge` shows the screener
 chart's source/price/status (`paintAiBadge()`, fed by `aiChartInfo` in
 `aiOpenChart`), and `#ai-layout-gap` drives the shared `applyPaneGap()` used
 by the home `#layout-gap` slider (both sliders and both value labels stay in
-sync). The home top bar shows the same six feature buttons directly (the old
-"Extra ▾" dropdown was replaced), plus `#source-badge` (now a real element;
-`paintBadge()` fills it) and `#layout-gap`.
+sync). The home top bar puts the same six features behind one **⋮ Menu**
+button (see below), plus `#source-badge` (now a real element; `paintBadge()`
+fills it) and `#layout-gap`.
+
+**Server batch loader (`/api/scan-bars`).**
+`GET /api/scan-bars?symbols=A,B,C&range=1y|2y|5y` returns real daily bars for
+up to `SCAN_MAX_SYMS = 80` validated symbols (`/^[A-Z0-9&_.-]{1,32}$/`) per
+request: `{range, count, results: {SYM: {c, p, pc, src}}, errors: {SYM: msg}}`,
+where `c` is `[t,o,h,l,c,v,del|null]` rounded to 2 dp (timestamps in ms, `del`
+only on NSE-official fallback rows), `p` is the provider's latest traded price
+(`meta.regularMarketPrice`) and `pc` the previous daily close
+(`candles[length-2].c`). Each symbol is fetched with
+`yahooCandlesAny(yahooTicker(sym), '1d', range)` (query1 → query2 failover)
+through a global semaphore of `SCAN_CONC = 16` requests and cached in memory
+for 15 minutes (`SCAN_TTL_MS`, failures 2 min, `scanMem` up to 8,000 entries,
+in-flight requests deduped). If Yahoo fails for a symbol, `scanDiskFallback()`
+serves it from the existing official NSE disk cache
+(`cache/jugaad/stk-*.json`) when that file covers the window. This is what
+makes a 2,630-symbol scan take seconds instead of spawning one ~15 s
+`jugaad-data` Python process per uncached symbol; NSE's site/jugaad path is
+never called for bulk scans. Measured: 30-symbol 2y batch ~0.4 s cold /
+~36 ms warm; full 2,630-symbol 2y universe 20.6 s cold over 88 batches with 0
+failures and 0.8 s warm on the server. In the browser, a warm-cache Breakout
+scan finishes in ~3–9 s, a cold one in ~7–22 s; an AI Screener history scan
+~5–24 s cold and ~0.3–0.9 s warm.
+
+**Top-bar Menu and full-page features.** `#extra-menu-btn` (first control in
+`#tb-strip` after the mobile Watchlist drawer button) toggles `#extra-menu`
+(`.topbar-menu.extra-menu`, `role="menu"`): News, Portfolio, Calendar, Alerts,
+Replay, Pine Editor (`[data-action]`). `placeExtraMenu()` positions the menu
+`position: fixed` from the button rect and clamps it inside the viewport
+(left ≥ 8 px; flips above the button when it would overflow the bottom), so
+the mobile strip's horizontal scroll cannot clip it; outside `pointerdown`,
+`Escape`, `resize`, and choosing an item close it. Every option opens a
+full-screen page (`.feature-page { position: fixed; inset: 0; z-index: 300;
+width: 100vw; height: 100dvh; display: flex; flex-direction: column }`) via
+`openFeaturePage(action)`:
+
+- `news` / `portfolio` / `calendar` call `openNews()` / `openPortfolio()` /
+  `openCalendar()`; their existing modals (`#news-modal`, `#pf-modal`,
+  `#cal-modal`) carry the `feature-page` class and sit at z-index 210 (so they
+  also open above the AI Screener from Extra Options). The card becomes a
+  full-viewport flex column with a fixed header/toolbar and a scrollable body
+  whose content is centered up to 1100 px.
+- `alerts` (`openAlertsPage()` / `#alerts-page`, z-index 300) moves the real
+  `#alerts-section` into `#alerts-page-body` (a comment placeholder stays in
+  Settings and the section is moved back on close), so the same DOM, listeners,
+  add form, list, and History tabs are used; the subtitle names the active
+  symbol and `renderAlerts()` refreshes it.
+- `replay` (`openReplayPage()` / `#replay-page`, z-index 300) shows the active
+  pane symbol + timeframe, loaded bar count, a start-bar slider (min 10 or bar
+  count), playback speed (0.5×–8×), and Start / Exit replay. Start calls
+  `enterReplay(idx)` with the chosen bar and speed (syncing `#replay-speed`),
+  closes the page and starts replay on the active chart; Exit calls
+  `leaveReplay()` and reports that the full chart is restored. While replay is
+  active the menu button shows a red dot (`body.replaying #extra-menu-btn::after`).
+- `pine` (`openPinePage()` / `#pine-panel.feature-page.pine-page`, z-index 300)
+  turns the existing Pine Editor panel into a full page (templates, saved
+  script chips, Run); `#pine-close` or `Escape` closes it.
+
+Dark-mode rules (`body.ui-dark #extra-menu-btn`, `.extra-menu`,
+`.feature-page`, `.modal.feature-page`) keep the button, menu, and pages
+readable in dark themes. On phones `.feature-page-head` keeps the title and
+close button on one line (`.feature-page-heading { flex: 1 1 auto }`, close
+button `flex: none`) except the Pine header, which wraps.
 
 Named screeners can be saved under **My screeners** (`am-fast-screeners-v1`:
 name → `{conds, universe, auto, savedAt, matches, matchQuotes, matchTotal,
@@ -1074,6 +1152,12 @@ query with `matchMedia` (`isMobileLayout()`).
 - The topbar action buttons live in `#tb-strip`. On desktop the strip is
   `display: contents`, so its children behave like direct topbar items. On
   mobile it becomes a single horizontally scrollable row.
+- The **⋮ Menu** button (`#extra-menu-btn`) is the first item in `#tb-strip`
+  on mobile (before the rest of the action strip), so the six feature pages
+  are reachable without horizontal scrolling; `placeExtraMenu()` positions its
+  menu `position: fixed` clamped to the viewport, and full-page `.feature-page`
+  areas cover `100dvh` with `.feature-page-head` keeping the title and close
+  button on one row (Pine wraps).
 - The watchlist drawer is a body class (`wl-open`) plus a backdrop; the
   `#wl-drawer-btn`/`#wl-drawer-close` buttons toggle it via `setWlDrawer()`. A
   `MutationObserver` closes the drawer whenever a topbar panel opens.

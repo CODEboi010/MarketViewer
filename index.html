@@ -90,20 +90,24 @@
   </div>
   <div class="tb-strip" id="tb-strip">
   <button id="wl-drawer-btn" type="button" class="mobile-only" title="Open watchlist" aria-controls="side-panel" aria-expanded="false">☰ Watchlist</button>
+  <div class="tb-group extra-wrap" id="extra-wrap">
+    <button id="extra-menu-btn" type="button" title="Menu — News, Portfolio, Calendar, Alerts, Replay, Pine Editor" aria-haspopup="menu" aria-expanded="false" aria-controls="extra-menu">⋮ Menu</button>
+    <div id="extra-menu" class="topbar-menu extra-menu" role="menu" aria-label="Features" hidden>
+      <div class="extra-menu-title">Features</div>
+      <button type="button" role="menuitem" data-action="news"><span class="em-ico" aria-hidden="true">📰</span> News</button>
+      <button type="button" role="menuitem" data-action="portfolio"><span class="em-ico" aria-hidden="true">💼</span> Portfolio</button>
+      <button type="button" role="menuitem" data-action="calendar"><span class="em-ico" aria-hidden="true">📅</span> Calendar</button>
+      <button type="button" role="menuitem" data-action="alerts"><span class="em-ico" aria-hidden="true">🔔</span> Alerts</button>
+      <button type="button" role="menuitem" data-action="replay"><span class="em-ico" aria-hidden="true">↺</span> Replay</button>
+      <button type="button" role="menuitem" data-action="pine"><span class="em-ico" aria-hidden="true">⌨</span> Pine Editor</button>
+    </div>
+  </div>
   <div class="tb-group">
     <button id="ind-toggle" type="button" title="Indicators">◫ Indicators ▾</button>
     <button id="ai-scan-btn" type="button" title="AI Screener — add conditions and scan all stocks">🤖 AI Screener</button>
     <button id="ai-chat-btn" type="button" title="AI Chat — ask about the chart or a stock (small local model)">💬 AI Chat</button>
     <button id="undo-btn" type="button" title="Undo drawing (Ctrl+Z)">↩</button>
     <button id="redo-btn" type="button" title="Redo drawing (Ctrl+Y)">↪</button>
-  </div>
-  <div class="tb-group extra-direct" role="group" aria-label="News, portfolio, calendar, alerts, replay and Pine editor">
-    <button id="news-top" type="button" title="Market news for the active symbol">📰 News</button>
-    <button id="portfolio-top" type="button" title="Open paper-trading portfolio">💼 Portfolio</button>
-    <button id="calendar-top" type="button" title="Open economic calendar">📅 Calendar</button>
-    <button id="alert-top" type="button" title="Open the alerts manager">🔔 Alerts</button>
-    <button id="replay-toggle" type="button" title="Bar replay">↺ Replay</button>
-    <button id="pine-toggle" type="button" title="Open the Pine Script editor (runs real Pine via PineTS)">⌨ Pine Editor</button>
   </div>
   <div id="ind-panel" class="ind-panel" hidden>
     <div class="set-title">Indicators</div>
@@ -290,7 +294,7 @@
       <p class="hint">Keeps the STOCKS and MF STOCKS watchlists in step with the portfolio spreadsheet. The sheet must be shared as “Anyone with the link can view”.</p>
     </section>
 
-    <section class="set-section">
+    <section class="set-section" id="alerts-section">
       <div class="set-cat">Alerts <span id="alerts-count" class="hint"></span></div>
       <div class="alert-add-row">
         <select id="alert-cond" aria-label="Alert condition" title="Choose an alert condition">
@@ -474,28 +478,6 @@
       <span id="replay-label" class="replay-label">—</span>
       <button id="replay-exit" type="button">Exit replay</button>
     </div>
-    <div id="pine-panel" class="pine-panel" hidden>
-      <div class="pine-head">
-        <span class="tb-label">Pine Editor</span>
-        <span class="hint">Paste any TradingView Pine Script® indicator (v5/v6) — runs locally via PineTS on the active chart's candles. overlay=true plots on price, overlay=false gets its own pane.</span>
-        <span class="pine-actions">
-          <button id="pine-run" type="button">▶ Run / Add</button>
-          <button id="pine-clear" type="button">Remove all</button>
-          <button id="pine-close" type="button">Close</button>
-        </span>
-      </div>
-      <div id="pine-chips" class="pine-chips"></div>
-      <textarea id="pine-code" spellcheck="false" rows="9" aria-label="Pine Script code">//@version=6
-indicator("EMA Cross + RSI", overlay=true)
-
-fast = ta.ema(close, 9)
-slow = ta.ema(close, 21)
-plot(fast, "Fast EMA", color.blue)
-plot(slow, "Slow EMA", color.red)
-
-// Try overlay=false scripts too (e.g. RSI / MACD) — they get their own pane.</textarea>
-      <div id="pine-status" class="pine-status">No scripts run yet. Paste Pine code above and press Run / Add.</div>
-    </div>
   </main>
   <div id="splitter-v" class="splitter-v" title="Drag to resize watchlist" role="separator" aria-label="Resize watchlist"></div>
   <aside class="side" id="side-panel">
@@ -540,6 +522,77 @@ plot(slow, "Slow EMA", color.red)
 
 <div id="wl-backdrop" class="wl-backdrop" hidden></div>
 
+<!-- Full-page feature areas opened from the top-bar Menu button -->
+<div id="alerts-page" class="feature-page" hidden role="dialog" aria-modal="true" aria-labelledby="alerts-page-title">
+  <div class="feature-page-head">
+    <div class="feature-page-heading">
+      <div id="alerts-page-title" class="modal-title">🔔 Alerts</div>
+      <div id="alerts-page-sub" class="modal-sub">Price, % change, RSI, EMA and SMA alerts for the active chart's symbol — checked live in this browser and saved locally.</div>
+    </div>
+    <button id="alerts-page-close" class="modal-close" type="button" aria-label="Close alerts">×</button>
+  </div>
+  <div id="alerts-page-body" class="feature-page-body"></div>
+</div>
+
+<div id="replay-page" class="feature-page" hidden role="dialog" aria-modal="true" aria-labelledby="replay-page-title">
+  <div class="feature-page-head">
+    <div class="feature-page-heading">
+      <div id="replay-page-title" class="modal-title">↺ Bar Replay</div>
+      <div class="modal-sub">Replay the active chart's real loaded candles bar by bar — future bars stay hidden until replay reaches them.</div>
+    </div>
+    <button id="replay-page-close" class="modal-close" type="button" aria-label="Close bar replay">×</button>
+  </div>
+  <div class="feature-page-body replay-page-body">
+    <section class="replay-card">
+      <div class="replay-card-head">Replay setup</div>
+      <div class="replay-row"><span class="replay-k">Active chart</span><span class="replay-v" id="replay-page-sym">—</span></div>
+      <div class="replay-row"><span class="replay-k">Bars loaded</span><span class="replay-v" id="replay-page-bars">—</span></div>
+      <div class="replay-row"><span class="replay-k">Status</span><span class="replay-v" id="replay-page-status">Not replaying</span></div>
+      <label class="replay-field" for="replay-page-start"><span class="replay-k">Start at bar</span>
+        <input id="replay-page-start" type="range" min="10" max="100" step="1" value="60">
+        <span id="replay-page-start-val" class="replay-v">—</span>
+      </label>
+      <label class="replay-field" for="replay-page-speed"><span class="replay-k">Playback speed</span>
+        <select id="replay-page-speed" aria-label="Replay playback speed">
+          <option value="0.5">0.5× slow</option><option value="1" selected>1× normal</option><option value="2">2× fast</option><option value="4">4× very fast</option>
+        </select>
+      </label>
+      <div class="replay-page-actions">
+        <button id="replay-page-start-btn" type="button" class="replay-primary">▶ Start replay</button>
+        <button id="replay-page-stop-btn" type="button" hidden>⏹ Exit replay</button>
+      </div>
+    </section>
+    <p class="hint replay-note">Replay plays on the active chart only. While replaying, use the Replay bar under the chart toolbar to play / pause, step forward, jump back 10 bars, scrub with the slider or change speed. Live quote updates are paused for the replaying chart. Zoom out or scroll left first to load more history for a longer replay.</p>
+  </div>
+</div>
+
+<div id="pine-panel" class="feature-page pine-page" hidden role="dialog" aria-modal="true" aria-labelledby="pine-page-title">
+  <div class="pine-head feature-page-head">
+    <div class="feature-page-heading">
+      <div id="pine-page-title" class="modal-title">⌨ Pine Editor</div>
+      <div class="modal-sub">Paste any TradingView Pine Script® indicator (v5/v6) — runs locally via PineTS on the active chart's candles. overlay=true plots on price, overlay=false gets its own pane.</div>
+    </div>
+    <span class="pine-actions">
+      <button id="pine-run" type="button">▶ Run / Add</button>
+      <button id="pine-clear" type="button">Remove all</button>
+      <button id="pine-close" type="button" title="Close Pine Editor" aria-label="Close Pine Editor">✕ Close</button>
+    </span>
+  </div>
+  <div class="pine-page-body">
+    <div id="pine-chips" class="pine-chips"></div>
+    <textarea id="pine-code" spellcheck="false" aria-label="Pine Script code">//@version=6
+indicator("EMA Cross + RSI", overlay=true)
+
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+plot(fast, "Fast EMA", color.blue)
+plot(slow, "Slow EMA", color.red)
+
+// Try overlay=false scripts too (e.g. RSI / MACD) — they get their own pane.</textarea>
+    <div id="pine-status" class="pine-status">No scripts run yet. Paste Pine code above and press Run / Add.</div>
+  </div>
+</div>
+
 <div id="fund-modal" class="modal" hidden>
   <div class="modal-card fundamentals-card" role="dialog" aria-modal="true" aria-labelledby="fund-title">
     <div class="modal-head">
@@ -553,7 +606,7 @@ plot(slow, "Slow EMA", color.red)
   </div>
 </div>
 
-<div id="pf-modal" class="modal" hidden>
+<div id="pf-modal" class="modal feature-page" hidden>
   <div class="modal-card portfolio-card" role="dialog" aria-modal="true" aria-labelledby="pf-title">
     <div class="modal-head">
       <div>
@@ -574,7 +627,7 @@ plot(slow, "Slow EMA", color.red)
   </div>
 </div>
 
-<div id="cal-modal" class="modal" hidden>
+<div id="cal-modal" class="modal feature-page" hidden>
   <div class="modal-card calendar-card" role="dialog" aria-modal="true" aria-labelledby="cal-title">
     <div class="modal-head">
       <div>
@@ -594,7 +647,7 @@ plot(slow, "Slow EMA", color.red)
   </div>
 </div>
 
-<div id="news-modal" class="modal" hidden>
+<div id="news-modal" class="modal feature-page" hidden>
   <div class="modal-card news-card" role="dialog" aria-modal="true" aria-labelledby="news-title">
     <div class="modal-head">
       <div>
@@ -654,11 +707,11 @@ plot(slow, "Slow EMA", color.red)
         <div id="ai-scan-status" class="hint"></div>
         </div>
         <div id="ai-tab-breakout" class="ai-tab-page" hidden>
-          <p class="hint">Scans <b>daily</b> candles (up to 5 years of real history) for breakouts, then confirms on the <b>weekly</b> chart before flagging an alert. Score is out of 100: SMA alignment 12 · Supertrend 8 · weekly-high breakout 10 · monthly-high breakout 10 · 52-week breakout 12 · relative volume 10 + delivery confirmation 5 · RSI momentum 8 · ADX trend 8 · OBV accumulation 5 · confirmed pattern 12. Previous weekly/monthly highs are the exact highs of the last completed IST week/month. Entry = close, stop-loss = close − 1.5×ATR, targets = entry + 2R / +3R. First run fetches 5y history per symbol (~10 s each; results appear as they are found, and later runs reuse the cache). <b>No screener guarantees a successful breakout</b> — watch for false breakouts and low liquidity.</p>
+          <p class="hint">Scans <b>daily</b> candles (2 years of real history) for breakouts, then confirms on the <b>weekly</b> chart before flagging an alert. Score is out of 100: SMA alignment 12 · Supertrend 8 · weekly-high breakout 10 · monthly-high breakout 10 · 52-week breakout 12 · relative volume 10 (+5 delivery confirmation when NSE official bars are available) · RSI momentum 8 · ADX trend 8 · OBV accumulation 5 · confirmed pattern 12. Previous weekly/monthly highs are the exact highs of the last completed IST week/month. Entry = close, stop-loss = close − 1.5×ATR, targets = entry + 2R / +3R. History loads in batches, so all NSE stocks (~2600) scan in about 20 seconds on a cold cache and instantly within 15 minutes — results stream in as they are found. <b>No screener guarantees a successful breakout</b> — watch for false breakouts and low liquidity.</p>
           <label class="ai-bo-row"><span>Universe</span>
             <select id="ai-bo-universe" aria-label="Breakout scan universe">
               <option value="watchlist" selected>My watchlists</option>
-              <option value="all">All NSE stocks (slow first run)</option>
+              <option value="all">All NSE stocks (~2600)</option>
             </select>
           </label>
           <label class="ai-bo-row"><span>Minimum score</span>

@@ -219,6 +219,10 @@ exchange-grade real time without authenticated Dhan credentials.
   horizontally scrollable chart toolbar
 - The watchlist becomes a slide-up drawer opened from **☰ Watchlist** (tap a
   row, the backdrop, ✕, or press `Escape` to close)
+- The **⋮ Menu** button sits first in the action strip (right after the
+  Watchlist button), so News / Portfolio / Calendar / Alerts / Replay / Pine
+  Editor are reachable without scrolling; each opens a full-screen page whose
+  header keeps the title and close button on one line
 - Indicators, Settings, Layouts, Templates, and Export panels open as bottom
   sheets; tapping outside or pressing `Escape` dismisses them
 - Modals go full-screen on phones, tables scroll inside their own containers,
@@ -257,6 +261,25 @@ exchange-grade real time without authenticated Dhan credentials.
   (minimum 1); position and tool choices persist in
   `am-fast-drawbar-v1`
 - `window.MARKETVIEWER.setDrawBarTools([...])` / `drawBar()` for tests
+
+### Top-bar Menu (full-page features)
+
+- One **⋮ Menu** button (`#extra-menu-btn`) in the top bar opens a compact
+  menu with six features: **News, Portfolio, Calendar, Alerts, Replay, Pine
+  Editor**
+- Every option opens its own full-screen page over the app — not a small
+  dropdown panel — closed with its × / Close button or `Escape`
+- **News / Portfolio / Calendar** reuse their full-screen modals; **Alerts**
+  opens a full page hosting the real alerts manager (add/remove alerts, Active
+  and History tabs, clear, notifications); **Replay** opens a full page to pick
+  the start bar and playback speed, then enters replay on the active chart
+  (Exit restores the full chart); **Pine Editor** opens the editor as a full
+  page (templates, saved scripts, Run)
+- The menu is positioned from the button and clamped inside the viewport, so it
+  is never clipped by the mobile top-bar strip, and it is styled for light and
+  dark themes
+- On phones the Menu button sits first in the action strip, right after the
+  Watchlist drawer button, so it is reachable without scrolling
 
 ### AI Screener
 
@@ -304,9 +327,10 @@ exchange-grade real time without authenticated Dhan credentials.
   drawing tools (select/trend/hline/vline/rectangle/fib/brush/text) that share
   the same per-symbol drawing store and settings popup as the home chart
 - The workspace side panel is tabbed: **Screener** (conditions above),
-  **Breakout Scanner**, and **Extra Options**. The home top bar likewise shows
-  News / Portfolio / Calendar / Alerts / Replay / Pine Editor directly (no
-  hidden dropdown), the chart-engine toggle (My chart / TradingView), a live
+  **Breakout Scanner**, and **Extra Options**. On the home top bar the six
+  features (News / Portfolio / Calendar / Alerts / Replay / Pine Editor) live
+  behind one **⋮ Menu** button, each opening a full-page area; the top bar also
+  carries the chart-engine toggle (My chart / TradingView), a live
   price/source pill (`#source-badge`), and a **Gap** slider for pane spacing —
   the same controls mirrored in **Extra Options**
 - **Breakout Scanner** implements a daily-candle breakout score out of 100
@@ -314,7 +338,8 @@ exchange-grade real time without authenticated Dhan credentials.
   against the exact highs of the last completed IST week/month, 52-week
   breakout, relative volume with delivery-volume confirmation from NSE
   delivery %, RSI momentum, ADX trend strength, OBV accumulation, and a
-  confirmed pattern) over up to 5 years of history, then requires weekly
+  confirmed pattern) over 2 years of daily bars (~495 per stock — enough for
+  the 260-bar minimum, SMA200 and the 52-week high), then requires weekly
   confirmation (weekly close above SMA20 with bullish weekly Supertrend)
   before a stock counts as an alert. Recognized patterns: Cup & Handle,
   Double Bottom, Double Top, Ascending/Descending Triangle, and Flag & Pole
@@ -322,8 +347,14 @@ exchange-grade real time without authenticated Dhan credentials.
   Rows show score, pattern, RSI/ADX, relative and delivery volume, and the
   trade plan — entry (close), stop-loss (close − 1.5×ATR), targets (+2R/+3R).
   Qualifying breakouts (score ≥ 75, weekly-confirmed) create price alerts at
-  entry. No screener guarantees a successful breakout; false breakouts and
-  low liquidity are the user's to judge
+  entry. Daily history for all ~2,600 NSE stocks is fetched in batches
+  (`/api/scan-bars`, 30 symbols per request, 4 requests in parallel, 15-minute
+  cache), so a cold all-market scan takes about 20 s and a warm one a few
+  seconds; matches stream into the list while scanning and the status line
+  reports elapsed time. The AI Screener history scan uses the same batch loader
+  (cached daily bars evaluate again in under a second). No screener guarantees
+  a successful breakout; false breakouts and low liquidity are the user's to
+  judge
 
 ### AI Chat
 
@@ -377,13 +408,14 @@ all panes.
 - Alerts are checked against live quotes and loaded pane candles
 - Sound buzzer, toast, optional browser notifications, and a trigger history
 - Indicator alerts use the timeframe active when the alert was created
-- The **🔔 Alerts** topbar button opens the alerts manager in Settings: add an
-  alert, remove one, clear all active alerts, switch between Active and
-  History, clear history, and enable browser notifications
+- **⋮ Menu → Alerts** opens a full-page alerts manager (the same one also
+  available in Settings → Alerts): add an alert, remove one, clear all active
+  alerts, switch between Active and History, clear history, and enable browser
+  notifications
 
 ### Economic calendar
 
-- **📅 Calendar** button opens a real India + US economic calendar
+- **⋮ Menu → Calendar** opens a full-page real India + US economic calendar
 - Events grouped by day with times converted to IST
 - Importance dots (low / medium / high) with high-impact rows highlighted
 - Actual, forecast, and previous values with units and reporting period
@@ -486,7 +518,7 @@ Drawings support:
 
 ### Market news
 
-- Real headline panel for the active symbol, opened from the **📰 News** topbar button
+- Real headline panel for the active symbol, opened full-page from **⋮ Menu → News**
 - Google News RSS search with Yahoo Finance search fallback
 - Publisher and publication time
 - Refresh button and five-minute client cache
@@ -519,13 +551,16 @@ an Enable notifications button and Clear history action.
 
 ### Replay
 
+- **⋮ Menu → Replay** opens a full page showing the active chart, its loaded
+  bars, a start-bar slider, playback speed, and Start / Exit buttons
 - Bar-by-bar replay with slider
 - Play, pause, step forward, step backward, speed selection, and exit
 - Replay affects the active pane without changing stored candles
 
 ### Pine Editor
 
-The Pine Editor runs open-source Pine v5/v6 indicator code locally through the
+**⋮ Menu → Pine Editor** opens the editor as a full-page area. The Pine Editor
+runs open-source Pine v5/v6 indicator code locally through the
 vendored PineTS browser runtime:
 
 - `overlay=true` plots on the price pane
@@ -654,6 +689,7 @@ editing source files.
 | `GET /api/provider` | Reports active Dhan, ISM, Python/jugaad, quote, and candle providers |
 | `GET /api/candles?symbol=RELIANCE&tf=5m` | Returns real candles, corporate-action events (`events.dividends` / `events.splits` for the chart marker circles), and metadata (`&range=2y` overrides the provider range) |
 | `GET /api/universe` | NSE equity master list (official `EQUITY_L.csv`, cached for a day) |
+| `GET /api/scan-bars?symbols=RELIANCE,TCS&range=2y` | Batched daily bars for the AI Screener / Breakout Scanner (real Yahoo `1d` bars, max 80 symbols per request, 16-way server concurrency, 15-minute memory cache, falls back to the NSE official disk cache; `range` = `1y` / `2y` / `5y`) |
 | `GET /api/candles/dhan?symbol=RELIANCE&tf=5m` | Direct Dhan candle request |
 | `GET /api/quotes?symbols=RELIANCE,TCS` | Batch real quotes |
 | `GET/PUT/DELETE /api/drawings` | Permanent per-symbol drawing dictionary (`PUT {symbol, drawings}`; empty array/`DELETE` removes the symbol) |

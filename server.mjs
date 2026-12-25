@@ -607,6 +607,97 @@ async function realCandles(sym, tf, signal, rangeOverride) {
   };
 }
 
+/* ================= Bulk scan bars (AI Screener / Breakout Scanner) ==========
+   GET /api/scan-bars?symbols=A,B,C&range=2y  ->  compact daily bars per symbol.
+   Real 1d OHLCV comes from Yahoo (query1 -> query2 failover), fetched in
+   parallel under a global concurrency cap and cached in memory for 15 min.
+   That lets a full NSE scan (~2600 symbols) finish in seconds instead of
+   spawning one ~15 s jugaad-data Python process per uncached symbol. NSE's
+   site is never touched here; if Yahoo fails for a symbol, its existing
+   on-disk NSE official cache (cache/jugaad/stk-*.json) is used when it covers
+   the requested window. Each bar is [t, o, h, l, c, v, del|null]; del is only
+   present on NSE-official disk-fallback rows. */
+const SCAN_RANGES = new Set(['1y', '2y', '5y']);
+const SCAN_TTL_MS = 15 * 60 * 1000;
+const SCAN_ERR_TTL_MS = 2 * 60 * 1000;
+const SCAN_CONC = 16;
+const SCAN_MAX_SYMS = 80;
+const scanMem = new Map();        // `${sym}:${range}` -> { at, candles?, price?, prevClose?, source?, error? }
+const scanInflight = new Map();
+let scanActive = 0;
+const scanQueue = [];
+function scanSlot() {
+  if (scanActive < SCAN_CONC) { scanActive++; return Promise.resolve(); }
+  return new Promise((resolve) => scanQueue.push(resolve));
+}
+function scanRelease() {
+  const next = scanQueue.shift();
+  if (next) next(); else scanActive--;
+}
+const scanRound = (v) => (v == null || !Number.isFinite(Number(v)) ? null : Math.round(Number(v) * 100) / 100);
+async function scanDiskFallback(sym, range) {
+  if (INDEX_NAME[sym] || JD_SKIP.has(sym) || /^MF-\d+$/.test(sym)) return null;
+  const nse = SERVER_ALIAS[sym] || sym;
+  const safe = String(nse).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 60);
+  let cached;
+  try { cached = JSON.parse(await fs.promises.readFile(path.join(JD_DIR, `stk-${safe}.json`), 'utf8')); } catch { return null; }
+  const { fromS, toS } = rangeToWindow(range, '1y');
+  if (!cached || !(cached.from <= fromS) || !Array.isArray(cached.bars)) return null;
+  const bars = cached.bars.filter((b) => b.t >= fromS && b.t <= toS);
+  if (bars.length < 30) return null;
+  const candles = bars.map((b) => [b.t, scanRound(b.o), scanRound(b.h), scanRound(b.l), scanRound(b.c), Math.round(b.v || 0), b.del == null ? null : scanRound(b.del)]);
+  return {
+    at: Date.now(), candles, price: candles[candles.length - 1][4],
+    prevClose: candles.length > 1 ? candles[candles.length - 2][4] : null, source: 'NSE official (disk cache)',
+  };
+}
+async function scanBarsOne(sym, range) {
+  const key = sym + ':' + range;
+  const hit = scanMem.get(key);
+  if (hit && Date.now() - hit.at < (hit.error ? SCAN_ERR_TTL_MS : SCAN_TTL_MS)) return hit;
+  if (scanInflight.has(key)) return scanInflight.get(key);
+  const job = (async () => {
+    await scanSlot();
+    let entry;
+    try {
+      const y = await yahooCandlesAny(yahooTicker(sym), '1d', range);
+      const candles = y.candles.map((b) => [b.t, scanRound(b.o), scanRound(b.h), scanRound(b.l), scanRound(b.c), Math.round(b.v || 0), null]);
+      entry = {
+        at: Date.now(), candles,
+        price: scanRound(y.price ?? candles[candles.length - 1][4]),
+        prevClose: candles.length > 1 ? candles[candles.length - 2][4] : null,
+        source: 'Yahoo daily',
+      };
+    } catch (e) {
+      entry = (await scanDiskFallback(sym, range).catch(() => null)) || { at: Date.now(), error: String((e && e.message) || e) };
+    } finally {
+      scanRelease();
+    }
+    entry.at = Date.now();
+    scanInflight.delete(key);
+    scanMem.set(key, entry);
+    if (scanMem.size > 8000) scanMem.delete(scanMem.keys().next().value);
+    return entry;
+  })();
+  scanInflight.set(key, job);
+  return job;
+}
+async function handleScanBars(res, url) {
+  const range = String(url.searchParams.get('range') || '1y').toLowerCase();
+  if (!SCAN_RANGES.has(range)) return json(res, 400, { error: 'range must be 1y, 2y or 5y' });
+  const raw = String(url.searchParams.get('symbols') || '').toUpperCase().split(',').map((s) => s.trim()).filter(Boolean);
+  const syms = [...new Set(raw)].filter((s) => /^[A-Z0-9&_.-]{1,32}$/.test(s)).slice(0, SCAN_MAX_SYMS);
+  if (!syms.length) return json(res, 400, { error: 'symbols is required (comma-separated, max ' + SCAN_MAX_SYMS + ')' });
+  const entries = await Promise.all(syms.map((s) => scanBarsOne(s, range)));
+  const results = {}, errors = {};
+  syms.forEach((s, i) => {
+    const e = entries[i];
+    if (e && Array.isArray(e.candles) && e.candles.length) results[s] = { c: e.candles, p: e.price, pc: e.prevClose, src: e.source };
+    else errors[s] = (e && e.error) || 'no data';
+  });
+  return json(res, 200, { range, count: Object.keys(results).length, results, errors });
+}
+
 /* ================= NSE website (best-effort, cookie session) ================= */
 // nseindia.com now redirects API traffic to nseindia.in, and the .in host
 // answers while the .com host resets many programmatic requests. Try .in
@@ -1357,6 +1448,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(upstream.status, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=30' });
       return res.end(await upstream.text());
     }
+    if (url.pathname === '/api/scan-bars') return handleScanBars(res, url);
     if (url.pathname === '/api/candles') {
       const sym = (url.searchParams.get('symbol') || 'RELIANCE').toUpperCase().replace(/\.(NS|BO)$/, '');
       const tf = url.searchParams.get('tf') || '5m';
