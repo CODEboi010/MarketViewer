@@ -162,14 +162,33 @@
   /* ---------------- drawings & alerts storage ---------------- */
   const SYNC_DRAW_KEY = 'am-fast-sync-drawings-v1';
   function loadAllDrawings() { try { return JSON.parse(localStorage.getItem(LS.drawings)) || {}; } catch { return {}; } }
+  /* Permanent server store (drawings-store.json via /api/drawings): the
+     per-symbol dictionary lives on the server forever — until the symbol's
+     drawings are deleted (empty array deletes the key). localStorage stays
+     as the offline cache/fallback. Pushes are debounced per symbol. */
+  const drawPushTimers = new Map();
+  function pushDrawingsToServer(sym, arr) {
+    clearTimeout(drawPushTimers.get(sym));
+    drawPushTimers.set(sym, setTimeout(() => {
+      fetch('/api/drawings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: sym, drawings: arr || [] }) }).catch(() => { /* localStorage still has it */ });
+    }, 250));
+  }
+  let syncPushTimer = null;
+  function pushSyncDrawingsToServer(arr) {
+    clearTimeout(syncPushTimer);
+    syncPushTimer = setTimeout(() => {
+      fetch('/api/drawings/sync', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ drawings: arr || [] }) }).catch(() => { /* localStorage still has it */ });
+    }, 250);
+  }
   function saveDrawings(sym, arr) {
     const all = loadAllDrawings(); all[sym] = arr;
     try { localStorage.setItem(LS.drawings, JSON.stringify(all)); } catch { /* ignore */ }
+    pushDrawingsToServer(sym, arr);
   }
   function loadSyncDrawStore() {
     try { const a = JSON.parse(localStorage.getItem(SYNC_DRAW_KEY)); return Array.isArray(a) ? a : null; } catch { return null; }
   }
-  function saveSyncDrawStore(arr) { try { localStorage.setItem(SYNC_DRAW_KEY, JSON.stringify(arr || [])); } catch { /* ignore */ } }
+  function saveSyncDrawStore(arr) { try { localStorage.setItem(SYNC_DRAW_KEY, JSON.stringify(arr || [])); } catch { /* ignore */ } pushSyncDrawingsToServer(arr || []); }
   function loadDrawingsForPane(p) {
     if (!p?.chart) return;
     if (sync.drawings) {
@@ -193,6 +212,36 @@
   if (!Array.isArray(syncDrawStore)) syncDrawStore = [];
   let syncDrawUndo = [], syncDrawRedo = [];
   function cloneDrawings(a) { return JSON.parse(JSON.stringify(a || [])); }
+  /* Hydrate from the permanent server store: server entries (dictionary keyed
+     by symbol) overwrite the local cache; symbols that exist only locally are
+     migrated up. Visible panes are then refreshed from the merged store. */
+  (async () => {
+    try {
+      const r = await fetch('/api/drawings');
+      if (!r.ok) return;
+      const j = await r.json();
+      const server = (j.drawings && typeof j.drawings === 'object') ? j.drawings : {};
+      for (const [sym, arr] of Object.entries(server)) {
+        if (Array.isArray(arr)) drawStore[sym] = cloneDrawings(arr);
+      }
+      try { localStorage.setItem(LS.drawings, JSON.stringify(drawStore)); } catch { /* ignore */ }
+      for (const sym of Object.keys(drawStore)) {
+        if (!Object.prototype.hasOwnProperty.call(server, sym) && drawStore[sym]?.length) pushDrawingsToServer(sym, drawStore[sym]);
+      }
+      if (Array.isArray(j.sync) && j.sync.length) {
+        syncDrawStore = cloneDrawings(j.sync);
+        syncDrawLoaded = true;
+        try { localStorage.setItem(SYNC_DRAW_KEY, JSON.stringify(syncDrawStore)); } catch { /* ignore */ }
+      } else if (syncDrawStore.length) {
+        pushSyncDrawingsToServer(syncDrawStore);
+      }
+      for (const p of panes) {
+        if (!p.chart) continue;
+        loadDrawingsForPane(p);
+        p.chart.dirty = true;
+      }
+    } catch { /* server unreachable: the localStorage copy stays in charge */ }
+  })();
   /* Live mirror while an anchor is being dragged. The stored/undo snapshot is
      only committed by applyDrawings when the drag ends, so the whole drag is a
      single undo step (and a cancelled drag never persists). */
@@ -249,6 +298,7 @@
     }
     syncDrawUndo = []; syncDrawRedo = [];
     syncDrawStore = []; syncDrawLoaded = false;
+    pushSyncDrawingsToServer([]);
     try { localStorage.removeItem(SYNC_DRAW_KEY); } catch { /* ignore */ }
   }
   let editedDrawing = null, editedDrawingPane = null;
@@ -2965,11 +3015,22 @@ function applyPaneGap(gap) {
   $('#undo-btn').addEventListener('click', undoDrawings);
   $('#redo-btn').addEventListener('click', redoDrawings);
   document.addEventListener('keydown', (e) => {
-    const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '');
+    const inField = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') || !!document.activeElement?.isContentEditable;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !inField) { e.preventDefault(); e.shiftKey ? redoDrawings() : undoDrawings(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !inField) { e.preventDefault(); redoDrawings(); return; }
+    /* Delete / Backspace removes the selected drawing: the one in the open
+       drawing editor, else the chart's last-clicked selection. Typing in a
+       field (incl. the drawing-text input) never triggers this. */
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !inField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (editedDrawing && editedDrawingPane?.chart?.drawings?.includes(editedDrawing)) {
+        e.preventDefault(); deleteEditedDrawing(); showToast('Drawing deleted — Ctrl+Z to undo'); return;
+      }
+      const p = (!$('#ai-scan-modal')?.hidden && aiChart) ? aiPane : activePane();
+      if (p?.chart?.deleteSelectedDrawing?.()) { e.preventDefault(); closeDrawingEditor(); showToast('Drawing deleted — Ctrl+Z to undo'); }
+      return;
+    }
     if (e.key === '/' && !inField) { e.preventDefault(); $('#symbol-input').focus(); $('#symbol-input').select(); return; }
-    if (e.key === 'Escape') { setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#sync-panel').hidden = true; $('#sync-btn')?.setAttribute('aria-expanded', 'false'); $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#layouts-btn')?.classList.remove('on'); $('#draw-palette').hidden = true; const fdbEd = $('#fdb-editor'); if (fdbEd) fdbEd.hidden = true; $('#fdb-edit')?.setAttribute('aria-expanded', 'false'); }
+    if (e.key === 'Escape') { closeDrawingEditor(); setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#sync-panel').hidden = true; $('#sync-btn')?.setAttribute('aria-expanded', 'false'); $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#layouts-btn')?.classList.remove('on'); $('#draw-palette').hidden = true; const fdbEd = $('#fdb-editor'); if (fdbEd) fdbEd.hidden = true; $('#fdb-edit')?.setAttribute('aria-expanded', 'false'); }
   });
 
   /* ---- Pine editor wiring ---- */

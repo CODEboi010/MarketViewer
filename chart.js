@@ -145,6 +145,7 @@ window.AM = window.AM || {};
       this.onDrawingChange = opts.onDrawingChange || (() => {});
       this._pendingPoints = [];     // clicks collected for the active multi-click tool
       this._dragDraw = null;        // active endpoint/body drag
+      this._selDraw = null;         // last clicked drawing (Delete/Backspace target)
       this._brushPoints = null;     // freehand path being drawn
       this.magnet = false;          // snap anchors to nearest OHLC
       this.hideDrawings = false;
@@ -208,8 +209,20 @@ window.AM = window.AM || {};
       this._eventHits = null;
       this.dirty = true;
     }
-    setDrawings(arr) { this.drawings = Array.isArray(arr) ? arr : []; this._pendingPoints = []; this.dirty = true; }
+    setDrawings(arr) { this.drawings = Array.isArray(arr) ? arr : []; this._pendingPoints = []; this._selDraw = null; this.dirty = true; }
     addDrawing(d) { this.drawings.push(d); this._emitDrawings(); this.dirty = true; }
+    /* Remove the currently selected drawing (set by clicking it with the
+       select tool). Returns true when something was deleted. */
+    deleteSelectedDrawing() {
+      if (!this._selDraw) return false;
+      const idx = this.drawings.indexOf(this._selDraw);
+      if (idx < 0) { this._selDraw = null; return false; }
+      this.drawings.splice(idx, 1);
+      this._selDraw = null;
+      this._emitDrawings();
+      this.dirty = true;
+      return true;
+    }
     _emitDrawings() { this.onDrawingChange(this.drawings.map((d) => JSON.parse(JSON.stringify(d)))); }
     markDirty() { this.dirty = true; }
 
@@ -1220,7 +1233,7 @@ window.AM = window.AM || {};
           const mode = this.drawingMode;
           if (e.altKey && mode === 'select') {
             const hit = this._hitDrawing(x, y, start, this._yFn);
-            if (hit) { this.drawings.splice(hit.di, 1); this._emitDrawings(); this.dirty = true; return; }
+            if (hit) { if (this.drawings[hit.di] === this._selDraw) this._selDraw = null; this.drawings.splice(hit.di, 1); this._emitDrawings(); this.dirty = true; return; }
           }
           if (mode === 'brush' && inPricePane(y)) {
             this._brushPoints = [this._anchorFromXY(x, y)];
@@ -1269,11 +1282,13 @@ window.AM = window.AM || {};
             const hit = this._hitDrawing(x, y, start, this._yFn);
             if (hit) {
               const d = this.drawings[hit.di];
+              this._selDraw = d;
               this._dragDraw = { ...hit, origPoints: this._getPoints(d).map((q) => ({ ...q })), startAnchor: this._anchorFromXY(x, y) };
               this._capture(e.pointerId);
               if (this.onDrawingSelect) { try { this.onDrawingSelect(d, hit); } catch { /* ignore */ } }
               return;
             }
+            this._selDraw = null;   // clicked empty space: nothing selected
           }
         }
         this._capture(e.pointerId); this.drag = { x: e.clientX, y: e.clientY, moved: false };

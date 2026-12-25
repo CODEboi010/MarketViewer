@@ -862,7 +862,7 @@ MarketViewer uses browser localStorage for:
 
 | Key | Contents |
 |---|---|
-| `am-fast-drawings-v1` | Drawings grouped by symbol |
+| `am-fast-drawings-v1` | Drawings grouped by symbol (mirror of the server drawing store) |
 | `am-fast-alerts-v1` | Active price alerts |
 | `am-fast-alert-history-v1` | Triggered alert history |
 | `am-fast-splits-v1` | Multi-pane row/column split weights |
@@ -876,7 +876,42 @@ MarketViewer uses browser localStorage for:
 | `am-fast-watchlists-v2` | Multiple watchlists |
 | `am-fast-wl-sync-v1` | Google Sheets sync config, cached name -> symbol map, last sync state |
 
-These are browser-profile-local. They are not sent to the server.
+These are browser-profile-local. They are not sent to the server — with one
+exception: drawings now have a permanent server-side store.
+
+**Permanent drawing store (`drawings-store.json`).** `server.mjs` keeps a
+dictionary keyed by stock symbol — `{ RELIANCE: [drawings…], INFY: […], … }`
+plus the shared sync-mode array — in `drawings-store.json` (runtime-created,
+gitignored user data), loaded at startup and rewritten on every change.
+`GET /api/drawings` returns `{drawings, sync}`; `PUT /api/drawings
+{symbol, drawings}` replaces one symbol's entry (an empty array deletes the
+key, so drawings persist until explicitly deleted), `DELETE
+/api/drawings?symbol=X` removes it, and `PUT /api/drawings/sync {drawings}`
+replaces the shared array. Incoming drawings are sanitized server-side to
+the fields `chart.js` uses (`kind`, anchors `a`/`b`/`c` as finite `{t, p}`,
+`points`, `text`, `color`, `pointColor`, `width`, `opacity`, `locked`);
+symbols must match `^[A-Z0-9&^._-]{1,24}$` and bodies are capped at 2 MB.
+On the client, `saveDrawings()` / `saveSyncDrawStore()` still write
+`localStorage` first (offline cache) and then debounce a `PUT` to the server
+(`pushDrawingsToServer()` per symbol, `pushSyncDrawingsToServer()` shared).
+At startup an async hydration fetches `/api/drawings`: server entries
+overwrite the local dictionary, local-only symbols are migrated up, a
+non-empty server sync array replaces the local sync store, and every pane
+is refreshed via `loadDrawingsForPane()`. If the server is unreachable the
+localStorage copy simply stays in charge.
+
+**Deleting a selected drawing.** Clicking a drawing with the select tool
+records it two ways: `chart._selDraw` (home and screener charts) and the
+open drawing editor (`editedDrawing`). The document `keydown` handler
+treats **Delete** and **Backspace** (no field focused, no modifiers) as
+"delete the selection": the editor's drawing if the editor is open and the
+drawing is still on its pane (`deleteEditedDrawing()` → `applyDrawings()`,
+so it is one undo step), otherwise `chart.deleteSelectedDrawing()` on the
+chart in front (screener chart when the workspace is open, else the active
+home pane). Clicking empty space with the select tool clears `_selDraw`;
+Escape closes the editor but keeps the selection, so Backspace still works
+afterwards. `setDrawings()` clears the selection because programmatically
+replaced arrays may be clones with different identities.
 
 ## 14.1 Data export
 

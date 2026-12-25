@@ -25,3 +25,6 @@ Thumbs.db
 cache/
 __pycache__/
 *.pyc
+
+# Permanent drawing store (per-symbol drawing dictionary, server-side)
+drawings-store.json

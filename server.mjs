@@ -490,6 +490,59 @@ async function mfQuotes(symbols) {
   return out;
 }
 
+/* ================= permanent drawing store (server-side) =================
+   Drawings are a dictionary keyed by symbol: { RELIANCE: [drawings...], ... }
+   plus the shared sync-mode array. Persisted to drawings-store.json (user
+   data, gitignored) so drawings survive browser storage clears and other
+   browsers/devices — they stay until the symbol's drawings are deleted
+   (empty array deletes the key). Every drawing is whitelisted to the fields
+   chart.js uses ({kind, a/b/c:{t,p}, points, text, color, pointColor, width,
+   opacity, locked}); anchors must be finite time+price numbers. */
+const DRAW_FILE = path.join(ROOT, 'drawings-store.json');
+const drawServer = { drawings: {}, sync: [] };
+try {
+  const j = JSON.parse(fs.readFileSync(DRAW_FILE, 'utf8'));
+  if (j && typeof j === 'object') {
+    if (j.drawings && typeof j.drawings === 'object' && !Array.isArray(j.drawings)) drawServer.drawings = j.drawings;
+    if (Array.isArray(j.sync)) drawServer.sync = j.sync;
+  }
+} catch { /* first run: empty store */ }
+async function saveDrawServer() {
+  try { await fs.promises.writeFile(DRAW_FILE, JSON.stringify(drawServer)); } catch { /* best-effort */ }
+}
+function sanitizeAnchor(a) {
+  return (a && Number.isFinite(a.t) && Number.isFinite(a.p)) ? { t: +a.t, p: +a.p } : null;
+}
+function sanitizeDrawing(d) {
+  if (!d || typeof d !== 'object' || typeof d.kind !== 'string' || !d.kind || d.kind.length > 40) return null;
+  const out = { kind: d.kind };
+  for (const k of ['a', 'b', 'c']) { const an = sanitizeAnchor(d[k]); if (an) out[k] = an; }
+  if (Array.isArray(d.points)) out.points = d.points.slice(0, 5000).map(sanitizeAnchor).filter(Boolean);
+  if (typeof d.text === 'string') out.text = d.text.slice(0, 500);
+  if (typeof d.color === 'string') out.color = d.color.slice(0, 32);
+  if (typeof d.pointColor === 'string') out.pointColor = d.pointColor.slice(0, 32);
+  if (Number.isFinite(d.width)) out.width = +d.width;
+  if (Number.isFinite(d.opacity)) out.opacity = +d.opacity;
+  if (typeof d.locked === 'boolean') out.locked = d.locked;
+  return out;
+}
+function sanitizeDrawings(a) {
+  return Array.isArray(a) ? a.slice(0, 2000).map(sanitizeDrawing).filter(Boolean) : null;
+}
+const DRAW_SYM_RE = /^[A-Z0-9&^._-]{1,24}$/;
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > 2_000_000) { reject(new Error('request body too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { reject(e); } });
+    req.on('error', reject);
+  });
+}
+
 async function realCandles(sym, tf, signal, rangeOverride) {
   const TF = TF_YAHOO[tf];
   if (!TF) throw new Error('unsupported timeframe: ' + tf);
@@ -1298,6 +1351,36 @@ const server = http.createServer(async (req, res) => {
       } catch (e) {
         return json(res, 502, { error: 'No NSE symbol master: ' + String(e.message || e) });
       }
+    }
+    if (url.pathname === '/api/drawings' && req.method === 'GET') {
+      return json(res, 200, { drawings: drawServer.drawings, sync: drawServer.sync });
+    }
+    if (url.pathname === '/api/drawings' && req.method === 'PUT') {
+      const body = await readJsonBody(req).catch(() => null);
+      if (!body) return json(res, 400, { error: 'invalid JSON body' });
+      const sym = String(body.symbol || '').toUpperCase();
+      if (!DRAW_SYM_RE.test(sym)) return json(res, 400, { error: 'bad symbol' });
+      const arr = sanitizeDrawings(body.drawings);
+      if (!arr) return json(res, 400, { error: 'drawings must be an array' });
+      if (arr.length) drawServer.drawings[sym] = arr; else delete drawServer.drawings[sym];
+      await saveDrawServer();
+      return json(res, 200, { ok: true, symbol: sym, count: arr.length });
+    }
+    if (url.pathname === '/api/drawings' && req.method === 'DELETE') {
+      const sym = String(url.searchParams.get('symbol') || '').toUpperCase();
+      if (!DRAW_SYM_RE.test(sym)) return json(res, 400, { error: 'bad symbol' });
+      delete drawServer.drawings[sym];
+      await saveDrawServer();
+      return json(res, 200, { ok: true, symbol: sym });
+    }
+    if (url.pathname === '/api/drawings/sync' && req.method === 'PUT') {
+      const body = await readJsonBody(req).catch(() => null);
+      if (!body) return json(res, 400, { error: 'invalid JSON body' });
+      const arr = sanitizeDrawings(body.drawings);
+      if (!arr) return json(res, 400, { error: 'drawings must be an array' });
+      drawServer.sync = arr;
+      await saveDrawServer();
+      return json(res, 200, { ok: true, count: arr.length });
     }
     if (url.pathname === '/api/provider') {
       const py = await pythonBin().catch(() => null);

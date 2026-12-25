@@ -433,7 +433,16 @@ Drawings support:
 - Undo and redo
 - Popup editor: points (corner circle) color, line color, weight, opacity,
   duplicate, lock, and delete
-- Per-symbol persistence across timeframes and panes
+- Per-symbol persistence across timeframes and panes. Drawings are stored
+  permanently on the server as a dictionary keyed by stock symbol
+  (`drawings-store.json`: `{ "RELIANCE": [ {kind, a:{t,p}, b:{t,p}, …} ], … }`,
+  via `GET/PUT/DELETE /api/drawings`) — they survive browser-storage clears
+  and are kept until you delete them. `localStorage` (`am-fast-drawings-v1`)
+  mirrors the same dictionary as an offline cache; on load the server copy
+  wins and local-only symbols are migrated up
+- Delete a selected drawing with the **Delete** or **Backspace** key (or the
+  Delete button in its editor popup, or Alt-click). Typing in a text field
+  never triggers it. `Ctrl+Z` brings a deleted drawing back
 - Drawing in the empty space after the last candle (or before the first): anchors
   use virtual future/past bar slots, so lines and zones placed in the right-side
   whitespace stay where placed, resize/drag smoothly, and remain visible when
@@ -589,7 +598,8 @@ demand. It is separate from the local canvas engine:
 | `0` | Reset view |
 | `Ctrl+Z` | Undo drawing |
 | `Ctrl+Y` | Redo drawing |
-| `Escape` | Cancel the active tool |
+| `Delete` / `Backspace` | Delete the selected drawing |
+| `Escape` | Cancel the active tool (and close the drawing editor) |
 
 ## Project files
 
@@ -604,7 +614,8 @@ demand. It is separate from the local canvas engine:
 | `indicators.js` | Built-in indicator calculations and memoization |
 | `pine.js` | PineTS loader and Pine script execution adapter |
 | `config.js` | Defaults, timeframes, symbols, polling, cache, and indicator defaults |
-| `server.mjs` | Static server and real-data API proxy |
+| `server.mjs` | Static server and real-data API proxy (incl. permanent drawing store) |
+| `drawings-store.json` | Created at runtime: permanent per-symbol drawing dictionary (user data, gitignored) |
 | `jugaad_fetch.py` | Python helper (JSON CLI) for official NSE / niftyindices / AMFI data via `jugaad-data` |
 | `amfi-amc-map.json` | Shipped AMFI AMC name → code map (probed live, refreshed on miss) |
 | `indian-stock-api/` | Vendored standalone ISM adapter |
@@ -645,6 +656,8 @@ editing source files.
 | `GET /api/universe` | NSE equity master list (official `EQUITY_L.csv`, cached for a day) |
 | `GET /api/candles/dhan?symbol=RELIANCE&tf=5m` | Direct Dhan candle request |
 | `GET /api/quotes?symbols=RELIANCE,TCS` | Batch real quotes |
+| `GET/PUT/DELETE /api/drawings` | Permanent per-symbol drawing dictionary (`PUT {symbol, drawings}`; empty array/`DELETE` removes the symbol) |
+| `PUT /api/drawings/sync` | Shared drawing-sync array (`{drawings}`) |
 | `GET /api/ism/search?q=reliance` | Company/symbol search |
 | `GET /api/ism/stock?symbol=RELIANCE` | Stock detail data |
 | `GET /api/news?symbol=RELIANCE` | Real market headlines |
