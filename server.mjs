@@ -170,8 +170,19 @@ async function yahooCandlesAny(ticker, interval, range) {
   }
   throw lastErr || new Error('yahoo: unreachable');
 }
-async function yahooCandlesHost(host, ticker, interval, range) {
-  const j = await fetchJson(`https://${host}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&${yahooRangeParam(range)}&includePrePost=false&events=div%2Csplit`,
+function yahooWindowDays(range) {
+  const s = String(range || '');
+  if (s.startsWith('days:')) return Number(s.slice(5)) || 60;
+  const m = s.match(/^(\d+)(d|mo|y)$/);
+  if (!m) return 60;
+  const n = Number(m[1]);
+  return m[2] === 'd' ? n : m[2] === 'mo' ? n * 30 : n * 365;
+}
+async function yahooCandlesHost(host, ticker, interval, range, windowEndSec = null) {
+  const rangeParam = windowEndSec != null
+    ? `period1=${Math.round(windowEndSec - yahooWindowDays(range) * 86400)}&period2=${Math.round(windowEndSec)}`
+    : yahooRangeParam(range);
+  const j = await fetchJson(`https://${host}/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${interval}&${rangeParam}&includePrePost=false&events=div%2Csplit`,
     { headers: { 'User-Agent': UA, Accept: 'application/json' } });
   const r = j.chart?.result?.[0];
   if (!r) throw new Error('yahoo: no result');
@@ -181,7 +192,20 @@ async function yahooCandlesHost(host, ticker, interval, range) {
     if (q.close[i] == null) continue;
     candles.push({ t: r.timestamp[i], o: q.open[i], h: q.high[i], l: q.low[i], c: q.close[i], v: q.volume[i] || 0 });
   }
-  if (!candles.length) throw new Error('yahoo: empty series');
+  if (!candles.length) {
+    // Some symbols' Yahoo series simply ENDS months ago (delisted/merged, or
+    // Yahoo stopped updating it — e.g. HEG.NS intraday ends 2026-09 while NSE
+    // still trades it daily). The requested window (ending now) is then
+    // empty even though real bars exist before the end. Retry once with the
+    // same window length ENDING at the last real trade (meta time) — still
+    // real provider bars with honest timestamps, never fabricated ones.
+    const lastTrade = Number(r.meta?.regularMarketTime);
+    if (windowEndSec == null && Number.isFinite(lastTrade) && lastTrade > 0 && lastTrade < Date.now() / 1000) {
+      try { return await yahooCandlesHost(host, ticker, interval, range, lastTrade); }
+      catch { /* Yahoo refuses historical intraday windows (422) — fall through to the honest empty-series error */ }
+    }
+    throw new Error('yahoo: empty series');
+  }
   /* Corporate-action events for the chart's marker circles (Yahoo returns
      them in the same response when events=div,split is requested). */
   const ev = r.events || {};

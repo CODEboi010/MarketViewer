@@ -569,6 +569,31 @@ window.AM = window.AM || {};
           volumeValues.sort((a, b) => a - b);
           vmax = volumeValues[Math.min(volumeValues.length - 1, Math.floor(volumeValues.length * 0.98))];
         }
+        // Robust price scale (same idea): one bad print inside the visible
+        // slice must not expand mn/mx so far that every real candle is
+        // compressed to a sliver at the pane edge. Outlier bars still draw
+        // (clipped by the pane); only the scale ignores them — and only
+        // when they are rare (<10% of visible bars, beyond 4x the median
+        // close), so genuinely wide-ranging illiquid series keep their range.
+        if (effEnd - from >= 20) {
+          const closes = [];
+          for (let i = from; i < effEnd; i++) closes.push(bars[i].c);
+          const med = [...closes].sort((a, b) => a - b)[Math.floor(closes.length / 2)];
+          if (Number.isFinite(med) && med > 0) {
+            let outN = 0;
+            for (let i = from; i < effEnd; i++) if (bars[i].h > med * 4 || bars[i].l < med / 4) outN++;
+            if (outN > 0 && outN < closes.length * 0.1) {
+              let mn2 = Infinity, mx2 = -Infinity;
+              for (let i = from; i < effEnd; i++) {
+                const c = bars[i];
+                if (c.h > med * 4 || c.l < med / 4) continue;
+                if (c.l < mn2) mn2 = c.l;
+                if (c.h > mx2) mx2 = c.h;
+              }
+              if (isFinite(mn2) && isFinite(mx2)) { mn = mn2; mx = mx2; }
+            }
+          }
+        }
       }
       if (!isFinite(mn)) {
         /* Endless navigation: the viewport is entirely past the data. Keep the

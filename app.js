@@ -1108,17 +1108,19 @@
   async function loadPane(p, symbol, tf) {
     symbol = (AM.parseSymbols(String(symbol))[0] || String(symbol)).toUpperCase();
     p.symbol = symbol; p.tf = tf;
+    p.loading = true;   // until THIS symbol's candles land, p.candles still holds the previous symbol's bars (see applyQuoteToPanes)
     const mySeq = ++p.seq;
     if (p.aborter) p.aborter.abort();
     p.aborter = new AbortController();
     const isActive = p === activePane();
     if (isActive) { state.tf = p.tf; syncTfUi(); }
-    if (isActive && state.engine === 'canvas') { loadingEl.hidden = false; badge.textContent = 'loading…'; badge.classList.remove('demo'); }
+    if (isActive && state.engine === 'canvas') { loadingEl.hidden = false; badge.textContent = 'loading…'; badge.classList.remove('demo'); const errEl = $('#data-error'); if (errEl) errEl.hidden = true; }
     document.querySelectorAll('.wl-row').forEach((r) => r.classList.toggle('active', r.dataset.sym === p.symbol && isActive));
     try {
       const r = await AM.getCandles(p.symbol, tf, p.aborter.signal);
       if (mySeq !== p.seq) return;
       p.candles = r.candles;
+      p.loading = false;
       p.chart.setEvents?.(r.events || null);   // dividend/split marker circles
       // Long intervals commonly contain far fewer candles than intraday
       // charts. Fit them into the available plot instead of inheriting a
@@ -1159,6 +1161,10 @@
         loadingEl.hidden = true;
         const err = $('#data-error'), msg = $('#data-error-msg');
         if (err) { err.hidden = false; if (msg) msg.textContent = e.message || String(e); }
+        // Intraday can be genuinely unavailable (Yahoo series ended) while
+        // the daily chart from NSE still works — offer it in one click.
+        const dailyBtn = $('#data-error-daily');
+        if (dailyBtn) dailyBtn.hidden = ['1D', '1W', '1M', '3M', '6M', '12M'].includes(tf);
         paintLegend(null);
       }
       paintPaneLegend(p, null);
@@ -1438,10 +1444,24 @@
       if (p.info) { p.info.price = q.price; p.info.asOf = q.asOf || p.info.asOf; if (q.prevClose != null) p.info.prevClose = q.prevClose; }
       appendTick(sym, q.price, q.asOf);
       if (p === activePane() && state.replay.on) continue;
+      // Symbol-switch race: p.symbol already names the NEW symbol while
+      // p.candles still holds the PREVIOUS symbol's bars until its fetch
+      // lands. Mutating that last bar with the new symbol's quote poisons it
+      // (e.g. IOB's bar inherited FIRSTCRY's price and stretched its high
+      // 6x, flattening the whole chart) — and in-place edits also poison
+      // the shared data.js cache array. Never touch bars while loading.
+      if (p.loading) continue;
       const cur = p.candles[p.candles.length - 1];
       if (q.asOf && q.asOf < cur.t - (AM.tfSeconds[p.tf] || 300) * 2) continue;   // stale quote: don't rewrite a newer bar
-      cur.c = q.price; cur.h = Math.max(cur.h, q.price); cur.l = Math.min(cur.l, q.price);
-      if (q.volume != null && Number.isFinite(+q.volume)) cur.v = Math.max(cur.v || 0, +q.volume);
+      // Sanity band: a quote many multiples away from the bar it would
+      // rewrite is a mismatched/stale feed value, not a trade in this
+      // symbol (h only ever grows, so one bad quote would stick forever).
+      if (!(q.price > cur.c * 0.5 && q.price < cur.c * 2)) continue;
+      // Replace the last bar with a copy in a fresh array — never mutate the
+      // (possibly cache-shared) candle object in place.
+      const nb = { ...cur, c: q.price, h: Math.max(cur.h, q.price), l: Math.min(cur.l, q.price) };
+      if (q.volume != null && Number.isFinite(+q.volume)) nb.v = Math.max(cur.v || 0, +q.volume);
+      p.candles = [...p.candles.slice(0, -1), nb];
       p.version++; recomputePane(p);
       if (p === activePane()) { paintBadge(); if (p.chart.hoverIdx < 0) paintLegend(effCandlesFor(p).slice(-1)[0]); paintWlDetail(sym); }
     }
@@ -2150,6 +2170,10 @@
     AM.clearCache();
     const p = activePane();
     if (p) loadPane(p, p.symbol, p.tf);
+  });
+  $('#data-error-daily')?.addEventListener('click', () => {
+    const p = activePane();
+    if (p) loadSymbol(p.symbol, '1D');
   });
   $('#news-refresh')?.addEventListener('click', () => loadNews(activePane()?.symbol, true));
   $('#news-top')?.addEventListener('click', openNews);

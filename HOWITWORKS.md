@@ -168,7 +168,13 @@ amount (for example `Dividend ₹6.00`) or the split ratio and the date, and
 the cursor becomes a pointer over it. Events outside the visible window or
 outside a replay slice are skipped. When Dhan serves the candles (it has no
 corporate-action feed), the marker events are fetched from Yahoo
-separately; `realCandles` still returns them on that path.
+separately; `realCandles` still returns them on that path. If a Yahoo
+window comes back empty but the response meta carries a `regularMarketTime`
+(the symbol's series ended earlier — delisted/merged names, or series Yahoo
+stopped updating), `yahooCandlesHost()` retries once with the same window
+length ending at that last trade; Yahoo refuses historical intraday windows
+(422) for most intervals, in which case the honest empty-series error stands
+and the UI offers the daily (NSE) chart instead.
 
 ### Official end-of-day data (jugaad-data)
 
@@ -266,6 +272,19 @@ frequently and refreshes the complete watchlist less often.
 the AMFI scheme index (latest NAV as price, previous NAV as prevClose,
 `source: 'AMFI NAV (jugaad-data)'`); the same index adds mutual-fund results
 (`exchange: 'MF'`) to symbol search, shown under the **Funds** filter.
+
+**Quote→bar mutation guards.** Incoming quotes also rewrite the active
+pane's last bar (`applyQuoteToPanes()`), which has three guards: the pane
+must not be mid-load (`p.loading`, set in `loadPane()` between the symbol
+switch and the new candles landing — otherwise the quote would rewrite the
+*previous* symbol's last bar still sitting in `p.candles`), the quote must
+be within a 0.5×–2× sanity band of that bar's close and not stale, and the
+bar is *replaced by a copy* in a fresh array rather than mutated in place,
+so the shared `data.js` candle cache can never be poisoned by a live quote.
+(Symptom this prevents: clicking through the watchlist rapidly once
+stretched a ₹27.79 stock's axis to ~190 and flattened its candles to a
+sliver, because a neighbour symbol's ₹171.86 quote had rewritten its last
+bar's high — which then stuck, since `h = max(h, price)` only grows.)
 
 Rows do not receive a value until the provider returns a real quote. Quote
 history is kept per row for the small sparkline, with a maximum of 48 points.
@@ -417,6 +436,10 @@ average bar step, so panning always shows time moving. User drawings are still
 painted in that empty view (`_paintDrawings`), and clicks there anchor to
 virtual bar slots extrapolated the same way (see §11). Static files are served
 with `Cache-Control: no-cache` so a plain reload always picks up updated JS.
+The price scale is also robust to single bad prints: bars beyond 4× the
+visible median close (and under 10% of the slice) are ignored for the
+min/max only — they still draw, clipped — mirroring the 98th-percentile
+volume ceiling, so one outlier cannot flatten every real candle.
 
 ## 9. Canvas renderer
 

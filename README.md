@@ -702,7 +702,10 @@ MARKETVIEWER.clearCache();
 2. Open `http://localhost:5173`, not `file://`.
 3. Check internet access.
 4. Click Retry.
-5. Try another symbol or timeframe.
+5. Try another symbol or timeframe. Some symbols have no intraday history on
+   Yahoo (their series ended — e.g. delisted/merged names, or symbols Yahoo
+   stopped updating): the error overlay's **View daily (1D) chart** button
+   opens the official NSE daily chart instead, which still works for those.
 
 ### Quotes show `—`
 
