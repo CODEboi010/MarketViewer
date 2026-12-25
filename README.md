@@ -303,6 +303,27 @@ exchange-grade real time without authenticated Dhan credentials.
   Supertrend, BB, RSI, MACD, SMA 200, Volume), grid/last-line toggles, and
   drawing tools (select/trend/hline/vline/rectangle/fib/brush/text) that share
   the same per-symbol drawing store and settings popup as the home chart
+- The workspace side panel is tabbed: **Screener** (conditions above),
+  **Breakout Scanner**, and **Extra Options**. The home top bar likewise shows
+  News / Portfolio / Calendar / Alerts / Replay / Pine Editor directly (no
+  hidden dropdown), the chart-engine toggle (My chart / TradingView), a live
+  price/source pill (`#source-badge`), and a **Gap** slider for pane spacing —
+  the same controls mirrored in **Extra Options**
+- **Breakout Scanner** implements a daily-candle breakout score out of 100
+  (bullish SMA alignment, Supertrend, weekly-high and monthly-high breakouts
+  against the exact highs of the last completed IST week/month, 52-week
+  breakout, relative volume with delivery-volume confirmation from NSE
+  delivery %, RSI momentum, ADX trend strength, OBV accumulation, and a
+  confirmed pattern) over up to 5 years of history, then requires weekly
+  confirmation (weekly close above SMA20 with bullish weekly Supertrend)
+  before a stock counts as an alert. Recognized patterns: Cup & Handle,
+  Double Bottom, Double Top, Ascending/Descending Triangle, and Flag & Pole
+  (heuristic shape detectors over real bars; the pivot level is shown).
+  Rows show score, pattern, RSI/ADX, relative and delivery volume, and the
+  trade plan — entry (close), stop-loss (close − 1.5×ATR), targets (+2R/+3R).
+  Qualifying breakouts (score ≥ 75, weekly-confirmed) create price alerts at
+  entry. No screener guarantees a successful breakout; false breakouts and
+  low liquidity are the user's to judge
 
 ### AI Chat
 

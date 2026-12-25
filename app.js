@@ -87,6 +87,14 @@
   /* The topbar "last price" square and the Yahoo Feed badge were removed from
      the topbar; keep a no-op stub so legacy code paths stay safe. */
   const badge = $('#source-badge') || { textContent: '', classList: { toggle() {}, remove() {}, add() {} } };
+  let aiChartInfo = null;   // { sym, source, price, asOf } for the screener price pill
+  function paintAiBadge() {
+    const el = $('#ai-source-badge'); if (!el) return;
+    if (!aiChartInfo) { el.textContent = '—'; return; }
+    const closed = aiChartInfo.asOf && Date.now() / 1000 - aiChartInfo.asOf > 900;
+    el.textContent = `${aiChartInfo.sym} · ${aiChartInfo.source || '—'}${aiChartInfo.price ? ' · ' + AM.fmtPrice(aiChartInfo.price) : ''} · ${closed ? 'market closed' : 'delayed feed'}`;
+    el.classList.toggle('demo', !!closed);
+  }
   const hud = $('#perf-hud');
   if (!CFG.showPerfHud) hud.style.display = 'none';
 
@@ -148,6 +156,7 @@
     const status = closed ? 'market closed' : realtime ? 'live' : 'delayed feed';
     badge.textContent = `${b.source}${b.price ? ' · ' + AM.fmtPrice(b.price) : ''} · ${status}`;
     badge.classList.toggle('demo', closed || String(b.source).includes('DEMO'));
+    paintAiBadge();
   }
 
   /* ---------------- drawings & alerts storage ---------------- */
@@ -2457,12 +2466,17 @@
     const b = e.target.closest('[data-layout]'); if (b) setLayout(+b.dataset.layout);
   });
   $('#layout-count')?.addEventListener('change', (e) => setLayout(+e.target.value));
-  $('#layout-gap')?.addEventListener('input', (e) => {
-    const gap = Math.max(0, Number(e.target.value) || 0);
-    document.documentElement.style.setProperty('--pane-gap', gap + 'px');
-    savedSize.paneGap = gap; saveChartSize();
-    panes.forEach((p) => { p.chart.resize(); p.chart.dirty = true; });
-  });
+  $('#layout-gap')?.addEventListener('input', (e) => applyPaneGap(e.target.value));
+/* Shared pane-gap setting: home top-bar slider and AI Screener → Extra Options
+   slider drive the same --pane-gap variable and the same persisted value. */
+function applyPaneGap(gap) {
+  gap = Math.max(0, Math.min(16, Number(gap) || 0));
+  document.documentElement.style.setProperty('--pane-gap', gap + 'px');
+  savedSize.paneGap = gap; saveChartSize();
+  for (const id of ['layout-gap', 'ai-layout-gap']) { const el = document.getElementById(id); if (el && +el.value !== gap) el.value = String(gap); }
+  for (const id of ['gap-val', 'ai-gap-val']) { const el = document.getElementById(id); if (el) el.textContent = gap + 'px'; }
+  panes.forEach((p) => { try { p.chart.resize(); p.chart.dirty = true; } catch { /* pane not ready */ } });
+}
 
   /* ---- sidebar width splitter (persisted) ---- */
   const layoutEl = document.querySelector('.layout');
@@ -4123,10 +4137,7 @@
   if (savedSize.tz) $('#set-tz').value = savedSize.tz;
   if (savedSize.showLegend === false) $('#ohlc-legend').style.display = 'none';
 
-  if (savedSize.paneGap != null && $('#layout-gap')) {
-    $('#layout-gap').value = String(savedSize.paneGap);
-    document.documentElement.style.setProperty('--pane-gap', savedSize.paneGap + 'px');
-  }
+  if (savedSize.paneGap != null) applyPaneGap(savedSize.paneGap);
   setInterval(() => {
     const el = $('#clock');
     if (el) el.textContent = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) + ' IST · UTC+5:30';
@@ -4683,6 +4694,393 @@
     return conds.some((c) => walk(c.expr));
   }
 
+  /* ---- Breakout Scanner (port of the user's Python scan_stock, extended) ----
+     Daily-candle scoring out of 100 (SMA alignment 12, Supertrend 8, weekly-high
+     breakout 10, monthly-high breakout 10, 52-week breakout 12, relative volume
+     10 + delivery confirmation 5, RSI momentum 8, ADX trend 8, OBV 5, confirmed
+     pattern 12), then weekly confirmation (weekly close above its SMA20 with a
+     bullish weekly Supertrend) before a result counts as an alert. Entry = close,
+     stop-loss = close − 1.5×ATR, targets = +2R/+3R. Patterns are heuristics over
+     real bars — they describe shape, they do not guarantee follow-through. */
+  function boRollMean(vals, n) {
+    const out = new Array(vals.length).fill(null); let sum = 0;
+    for (let i = 0; i < vals.length; i++) {
+      sum += vals[i] || 0;
+      if (i >= n) sum -= vals[i - n] || 0;
+      out[i] = i >= n - 1 ? sum / n : null;
+    }
+    return out;
+  }
+  function boAtrArr(cs, n = 14) {
+    const tr = cs.map((b, i) => i === 0 ? (b.h - b.l) : Math.max(b.h - b.l, Math.abs(b.h - cs[i - 1].c), Math.abs(b.l - cs[i - 1].c)));
+    return boRollMean(tr, n);
+  }
+  function boRsiArr(cl, n = 14) {
+    const out = new Array(cl.length).fill(null);
+    let gain = 0, loss = 0, seeded = false;
+    for (let i = 1; i < cl.length; i++) {
+      const d = cl[i] - cl[i - 1], g = Math.max(d, 0), l = Math.max(-d, 0);
+      if (!seeded) {
+        gain += g; loss += l;
+        if (i === n) { gain /= n; loss /= n; seeded = true; }
+        else continue;
+      } else { gain = (gain * (n - 1) + g) / n; loss = (loss * (n - 1) + l) / n; }
+      out[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss);
+    }
+    return out;
+  }
+  function boSupertrend(cs, per = 10, mult = 3) {
+    const n = cs.length, st = new Array(n).fill(null), dir = new Array(n).fill(0);
+    const atr = boAtrArr(cs, per);
+    let fu = null, fl = null, d = 1;
+    for (let i = 1; i < n; i++) {
+      if (atr[i] == null) continue;
+      const pfu = fu, pfl = fl;
+      const mid = (cs[i].h + cs[i].l) / 2;
+      let up = mid + mult * atr[i], lo = mid - mult * atr[i];
+      if (pfu != null) { up = (up < pfu || cs[i - 1].c > pfu) ? up : pfu; lo = (lo > pfl || cs[i - 1].c < pfl) ? lo : pfl; }
+      fu = up; fl = lo;
+      if (pfu != null && cs[i].c > pfu) d = 1;
+      else if (pfl != null && cs[i].c < pfl) d = -1;
+      st[i] = d === 1 ? fl : fu; dir[i] = d;
+    }
+    return { st, dir };
+  }
+  function boAdx(cs) {
+    const n = cs.length, out = { adx: null, plusDi: null, minusDi: null };
+    if (n < 30) return out;
+    const atr = boAtrArr(cs, 14);
+    const alpha = 1 / 14;
+    let sp = null, sm = null, sadx = null;
+    for (let i = 1; i < n; i++) {
+      const pdm0 = cs[i].h - cs[i - 1].h, mdm0 = cs[i - 1].l - cs[i].l;
+      const pdm = (pdm0 > mdm0 && pdm0 > 0) ? pdm0 : 0;
+      const mdm = (mdm0 > pdm0 && mdm0 > 0) ? mdm0 : 0;
+      sp = sp == null ? pdm : alpha * pdm + (1 - alpha) * sp;
+      sm = sm == null ? mdm : alpha * mdm + (1 - alpha) * sm;
+      if (atr[i] == null || !atr[i]) continue;
+      const pdi = 100 * sp / atr[i], mdi = 100 * sm / atr[i];
+      const dx = (pdi + mdi) ? 100 * Math.abs(pdi - mdi) / (pdi + mdi) : 0;
+      sadx = sadx == null ? dx : alpha * dx + (1 - alpha) * sadx;
+      if (i === n - 1) { out.adx = sadx; out.plusDi = pdi; out.minusDi = mdi; }
+    }
+    return out;
+  }
+  function boObv(cs) {
+    const obv = []; let total = 0;
+    for (let i = 0; i < cs.length; i++) {
+      if (i > 0) total += Math.sign(cs[i].c - cs[i - 1].c) * (cs[i].v || 0);
+      obv.push(total);
+    }
+    return obv;
+  }
+  function boKeyFromMs(ms, unit) {
+    const d = new Date(ms + 19800_000);   // IST wall clock read as UTC fields
+    const y = d.getUTCFullYear(), mo = d.getUTCMonth(), day = d.getUTCDate();
+    if (unit === 'month') return y * 12 + mo;
+    const dow = (d.getUTCDay() + 6) % 7;  // Mon=0
+    return Math.floor(Date.UTC(y, mo, day - dow) / 86400000);
+  }
+  /* Exact highs of the last COMPLETED IST week/month (the still-running period
+     is excluded when its key matches today's key). */
+  function boPrevHighs(daily) {
+    const group = (unit) => {
+      const out = []; let k = null, cur = null;
+      for (const b of daily) {
+        const key = boKeyFromMs(b.t * 1000, unit);
+        if (key !== k) { if (cur) out.push(cur); k = key; cur = { key, h: b.h }; }
+        else if (b.h > cur.h) cur.h = b.h;
+      }
+      if (cur) out.push(cur);
+      const nowKey = boKeyFromMs(Date.now(), unit);
+      if (out.length > 1 && out[out.length - 1].key === nowKey) return out[out.length - 2].h;
+      return out.length ? out[out.length - 1].h : null;
+    };
+    return { prevWeekHigh: group('week'), prevMonthHigh: group('month') };
+  }
+  function boWeeklyConfirm(weekly) {
+    if (!weekly || weekly.length < 21) return false;
+    const cl = weekly.map((b) => b.c);
+    const sma20 = boRollMean(cl, 20)[cl.length - 1];
+    if (sma20 == null) return false;
+    const st = boSupertrend(weekly, 10, 3);
+    return cl[cl.length - 1] > sma20 && st.dir[st.dir.length - 1] === 1;
+  }
+  function boSwings(cs, look = 5) {
+    const hi = [], lo = [];
+    for (let i = look; i < cs.length - look; i++) {
+      let isH = true, isL = true;
+      for (let j = i - look; j <= i + look; j++) {
+        if (cs[j].h > cs[i].h) isH = false;
+        if (cs[j].l < cs[i].l) isL = false;
+        if (!isH && !isL) break;
+      }
+      if (isH) hi.push({ i, p: cs[i].h });
+      if (isL) lo.push({ i, p: cs[i].l });
+    }
+    return { hi, lo };
+  }
+  const boMean = (a) => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
+  function boPatCup(cs) {
+    const n = cs.length, close = cs[n - 1].c;
+    if (n < 50) return null;
+    const L0 = Math.max(0, n - 105), L1 = Math.max(L0 + 5, n - 45);
+    let li = L0; for (let i = L0; i <= L1; i++) if (cs[i].h > cs[li].h) li = i;
+    let bi = li; for (let i = li; i <= n - 6; i++) if (cs[i].l < cs[bi].l) bi = i;
+    let ri = bi; for (let i = bi; i <= n - 5; i++) if (cs[i].h > cs[ri].h) ri = i;
+    const rimL = cs[li].h, rimR = cs[ri].h, bottom = cs[bi].l;
+    const top = Math.max(rimL, rimR);
+    const depth = (top - bottom) / top;
+    const handleBars = (n - 1) - ri;
+    let handleLow = Infinity, handleHigh = 0;
+    for (let i = ri; i < n; i++) { handleLow = Math.min(handleLow, cs[i].l); handleHigh = Math.max(handleHigh, cs[i].h); }
+    const pull = (rimR - handleLow) / rimR;
+    const volHandle = boMean(cs.slice(ri).map((b) => b.v || 0));
+    const volCup = boMean(cs.slice(li, ri + 1).map((b) => b.v || 0));
+    const ok = (ri - li) >= 30 && (ri - li) <= 110 && depth >= 0.25 && depth <= 0.6
+      && Math.abs(rimL - rimR) / top <= 0.06 && bi > li && bi < ri
+      && handleBars >= 2 && handleBars <= 20 && pull >= 0.02 && pull <= 0.18 && handleLow > bottom * 1.1
+      && (!volCup || !volHandle || volHandle <= volCup * 1.05);
+    if (!ok) return null;
+    return { id: 'cup', name: 'Cup & Handle', pivot: rimR, confirmed: close >= rimR * 0.99, bullish: true };
+  }
+  function boPatDouble(cs, bottomMode) {
+    const n = cs.length, close = cs[n - 1].c;
+    const sw = boSwings(cs, 5);
+    const pts = (bottomMode ? sw.lo : sw.hi).filter((q) => q.i >= n - 100);
+    if (pts.length < 2) return null;
+    const a = pts[pts.length - 2], b = pts[pts.length - 1];
+    if (b.i - a.i < 8) return null;
+    if (Math.abs(a.p - b.p) / Math.max(a.p, b.p) > 0.035) return null;
+    let neck;
+    if (bottomMode) { neck = -Infinity; for (let i = a.i; i <= b.i; i++) neck = Math.max(neck, cs[i].h); }
+    else { neck = Infinity; for (let i = a.i; i <= b.i; i++) neck = Math.min(neck, cs[i].l); }
+    if (bottomMode) {
+      if (close < neck * 0.95) return null;
+      return { id: 'double_bottom', name: 'Double Bottom', pivot: neck, confirmed: close >= neck * 0.99, bullish: true };
+    }
+    if (close > neck * 1.05) return null;
+    return { id: 'double_top', name: 'Double Top', pivot: neck, confirmed: close <= neck * 1.01, bullish: false };
+  }
+  function boPatTriangle(cs, ascending) {
+    const n = cs.length, close = cs[n - 1].c;
+    const W = 70, from = Math.max(0, n - W);
+    const sw = boSwings(cs, 5);
+    if (ascending) {
+      let res = -Infinity; for (let i = from; i < n; i++) res = Math.max(res, cs[i].h);
+      const touches = sw.hi.filter((q) => q.i >= from && q.p >= res * 0.985);
+      const lows = sw.lo.filter((q) => q.i >= from);
+      if (touches.length < 2 || lows.length < 2) return null;
+      if (!(lows[lows.length - 1].p > lows[0].p * 1.01)) return null;
+      if (close < res * 0.97) return null;
+      return { id: 'asc_tri', name: 'Ascending Triangle', pivot: res, confirmed: close >= res * 0.99, bullish: true };
+    }
+    let sup = Infinity; for (let i = from; i < n; i++) sup = Math.min(sup, cs[i].l);
+    const touches = sw.lo.filter((q) => q.i >= from && q.p <= sup * 1.015);
+    const highs = sw.hi.filter((q) => q.i >= from);
+    if (touches.length < 2 || highs.length < 2) return null;
+    if (!(highs[highs.length - 1].p < highs[0].p * 0.99)) return null;
+    if (close > sup * 1.03) return null;
+    return { id: 'desc_tri', name: 'Descending Triangle', pivot: sup, confirmed: close <= sup * 1.01, bullish: false };
+  }
+  function boPatFlag(cs) {
+    const n = cs.length, close = cs[n - 1].c;
+    let best = null;
+    for (let pe = Math.max(12, n - 25); pe <= n - 6; pe++) {
+      let ps = pe; for (let i = Math.max(0, pe - 12); i <= pe; i++) if (cs[i].c < cs[ps].c) ps = i;
+      if (pe - ps < 3 || pe - ps > 12) continue;
+      const gain = (cs[pe].c - cs[ps].c) / cs[ps].c;
+      if (gain < 0.08) continue;
+      let fh = -Infinity, fl2 = Infinity;
+      for (let i = pe + 1; i < n; i++) { fh = Math.max(fh, cs[i].h); fl2 = Math.min(fl2, cs[i].l); }
+      const flagBars = n - 1 - pe;
+      const drift = (close - cs[pe].c) / cs[pe].c;
+      const rangeF = (fh - fl2) / fh;
+      const volPole = boMean(cs.slice(ps, pe + 1).map((b) => b.v || 0));
+      const volFlag = boMean(cs.slice(pe + 1).map((b) => b.v || 0));
+      if (flagBars < 4 || flagBars > 25 || drift < -0.10 || drift > 0.03 || rangeF > 0.12) continue;
+      if (volPole && volFlag && volFlag > volPole * 0.95) continue;
+      if (!best || gain > best.gain) best = { gain, pivot: fh };
+    }
+    if (!best) return null;
+    return { id: 'flag', name: 'Flag & Pole', pivot: best.pivot, confirmed: close >= best.pivot * 0.995, bullish: true };
+  }
+  function boAllPatterns(cs) {
+    const cands = [boPatCup(cs), boPatFlag(cs), boPatTriangle(cs, true), boPatDouble(cs, true), boPatTriangle(cs, false), boPatDouble(cs, false)];
+    return cands.filter(Boolean);
+  }
+  function boPickPattern(patterns) {
+    const bullishConfirmed = patterns.find((p) => p.bullish && p.confirmed);
+    if (bullishConfirmed) return bullishConfirmed;
+    const bullish = patterns.find((p) => p.bullish);
+    if (bullish) return bullish;
+    return patterns[0] || null;
+  }
+  function scanBreakout(sym, daily, weekly) {
+    if (!daily || daily.length < 260) return { sym, skip: true };
+    const n = daily.length, i = n - 1, x = daily[i];
+    const cl = daily.map((b) => b.c);
+    const sma = (k) => boRollMean(cl, k)[i];
+    const sma20 = sma(20), sma50 = sma(50), sma200 = sma(200);
+    const atrArr = boAtrArr(daily, 14), atr = atrArr[i];
+    const rsi = boRsiArr(cl, 14)[i];
+    const st = boSupertrend(daily, 10, 3);
+    const { prevWeekHigh, prevMonthHigh } = boPrevHighs(daily);
+    let hi252 = null;
+    { let m = -Infinity; for (let k = i - 252; k < i; k++) m = Math.max(m, daily[k].h); hi252 = m; }
+    const prevVol = daily.slice(i - 20, i).map((b) => b.v || 0);
+    const avgVol = boMean(prevVol);
+    const relVol = avgVol ? (x.v || 0) / avgVol : 0;
+    const delQty = (b) => (b && b.del != null && b.v != null) ? b.v * b.del / 100 : null;
+    const lastDq = delQty(x);
+    const prevDq = daily.slice(i - 20, i).map(delQty).filter((v) => v != null);
+    const relDel = (lastDq != null && prevDq.length >= 10) ? lastDq / boMean(prevDq) : null;
+    const delPct = x.del != null ? x.del : null;
+    const adxPkg = boAdx(daily);
+    const obv = boObv(daily);
+    const obvMean20 = boRollMean(obv, 20)[i];
+    const patterns = boAllPatterns(daily);
+    const pattern = boPickPattern(patterns);
+    const weeklyConfirm = boWeeklyConfirm(weekly);
+    let score = 0;
+    const signals = [];
+    if (sma20 != null && sma50 != null && sma200 != null && sma20 > sma50 && sma50 > sma200) { score += 12; signals.push('Bullish SMA Alignment'); }
+    if (st.dir[i] === 1 && st.st[i] != null && x.c > st.st[i]) { score += 8; signals.push('Supertrend Bullish'); }
+    if (prevWeekHigh != null && x.c > prevWeekHigh) { score += 10; signals.push('Weekly High Breakout'); }
+    if (prevMonthHigh != null && x.c > prevMonthHigh) { score += 10; signals.push('Monthly High Breakout'); }
+    if (hi252 != null && x.c > hi252) { score += 12; signals.push('52-Week Breakout'); }
+    if (relVol >= 1.5) { score += 10; signals.push('High Volume Breakout'); }
+    if (delPct != null && delPct >= 50 && relDel != null && relDel >= 1.3) { score += 5; signals.push('Delivery Volume Confirmation'); }
+    if (rsi != null && rsi > 55) { score += 4; if (!signals.some((s) => s.includes('RSI'))) signals.push('RSI Momentum'); }
+    if (rsi != null && rsi > 60 && rsi < 75) { score += 4; if (!signals.includes('Strong RSI Momentum')) signals.push('Strong RSI Momentum'); }
+    if (adxPkg.adx != null && adxPkg.adx > 25 && adxPkg.plusDi > adxPkg.minusDi) { score += 8; signals.push('Strong ADX Trend'); }
+    if (obvMean20 != null && obv[i] > obvMean20) { score += 5; signals.push('OBV Accumulation'); }
+    const bullConfirmed = patterns.find((p) => p.bullish && p.confirmed);
+    if (bullConfirmed) { score += 12; signals.push(bullConfirmed.name + ' Confirmed'); }
+    else if (pattern) signals.push(pattern.name + (pattern.confirmed ? ' (bearish)' : ' forming'));
+    score = Math.min(100, score);
+    const stopLoss = Math.max(x.c - 1.5 * (atr || 0), 0);
+    const risk = x.c - stopLoss;
+    const pc = daily[i - 1]?.c;
+    return {
+      sym, score, close: x.c, chg: pc ? ((x.c - pc) / pc) * 100 : null,
+      rsi, adx: adxPkg.adx, relVol, delPct, relDel, atr,
+      prevWeekHigh, prevMonthHigh, high252: hi252,
+      pattern, patterns,
+      weeklyConfirm,
+      entry: x.c, stopLoss, target1: x.c + 2 * risk, target2: x.c + 3 * risk,
+      signals,
+      classification: score >= 90 ? 'Exceptional' : score >= 80 ? 'Strong' : score >= 75 ? 'Potential' : 'Watch',
+    };
+  }
+  let boSeq = 0;
+  function boStatus(msg) { const el = $('#ai-bo-status'); if (el) el.textContent = msg; }
+  async function boUniverse() {
+    const mode = $('#ai-bo-universe')?.value || 'watchlist';
+    if (mode === 'watchlist') {
+      // Actual lists only (not every cached quote key — that can be ~900
+      // symbols and each needs a 5y history fetch). MF NAV symbols excluded:
+      // this is an equity breakout scan (volume/delivery need real bars).
+      const set = new Set();
+      for (const l of (watchlist.lists || [])) for (const s of (l.symbols || [])) set.add(s);
+      for (const s of (watchlist.symbols || [])) set.add(s);
+      return [...set].filter((s) => s && !/^MF-\d+$/.test(s));
+    }
+    if (aiUniverseCache) return aiUniverseCache;
+    try {
+      const r = await fetch('/api/universe');
+      if (r.ok) { const j = await r.json(); if (Array.isArray(j.symbols) && j.symbols.length) { aiUniverseCache = j.symbols; return aiUniverseCache; } }
+    } catch { /* fall back */ }
+    return aiWatchlistUnion();
+  }
+  function boPaint(results, total, note) {
+    const host = $('#ai-scan-results'); if (!host) return;
+    host.textContent = '';
+    const count = $('#ai-scan-count'); if (count) count.textContent = results.length + ' of ' + total + ' stocks';
+    const bc = $('#ai-bo-count'); if (bc) bc.textContent = results.length ? results.length + ' breakout' + (results.length === 1 ? '' : 's') : '';
+    if (!results.length) { host.innerHTML = '<div class="hint"></div>'; host.firstChild.textContent = 'No breakout matches.' + note; return; }
+    const f = (v) => v == null || !Number.isFinite(v) ? '—' : AM.fmtPrice(v);
+    const n2 = (v) => v == null || !Number.isFinite(v) ? '—' : v.toFixed(1);
+    for (const r of results) {
+      const row = document.createElement('button');
+      row.type = 'button'; row.className = 'ai-match bo-row'; row.dataset.sym = r.sym;
+      const pat = r.pattern ? `${r.pattern.name}${r.pattern.confirmed ? ' ✓' : ' (forming)'} · pivot ${f(r.pattern.pivot)}` : 'No pattern';
+      row.title = `${r.sym} — breakout score ${r.score}/100 (${r.classification})${r.weeklyConfirm ? ' · weekly confirmed' : ' · NOT weekly-confirmed'}\n${r.signals.join('\n') || 'No signals'}\nEntry ${f(r.entry)} · Stop-loss ${f(r.stopLoss)} · Target 1 ${f(r.target1)} · Target 2 ${f(r.target2)}\nPrev weekly high ${f(r.prevWeekHigh)} · Prev monthly high ${f(r.prevMonthHigh)}`;
+      const top = document.createElement('span'); top.className = 'bo-row-top';
+      const symEl = document.createElement('span'); symEl.className = 'ai-match-sym'; symEl.textContent = r.sym;
+      const sc = document.createElement('span'); sc.className = 'bo-score' + (r.score >= 80 ? ' hi' : ''); sc.textContent = r.score + '/100';
+      const patEl = document.createElement('span'); patEl.className = 'bo-pattern'; patEl.textContent = pat;
+      const priceEl = document.createElement('span'); priceEl.className = 'ai-match-price'; priceEl.textContent = f(r.close);
+      const chgEl = document.createElement('span'); chgEl.className = 'ai-match-chg' + (r.chg == null ? '' : r.chg >= 0 ? ' ai-up' : ' ai-down');
+      chgEl.textContent = r.chg == null ? '' : (r.chg >= 0 ? '+' : '') + r.chg.toFixed(2) + '%';
+      top.append(symEl, sc, patEl, priceEl, chgEl);
+      const sub = document.createElement('span'); sub.className = 'bo-row-sub';
+      const delTxt = r.delPct != null ? ` · Del ${r.delPct.toFixed(0)}%` : ' · Del —';
+      const relDelTxt = r.relDel != null ? ` (del vol ${r.relDel.toFixed(1)}×)` : '';
+      sub.innerHTML = `RSI ${n2(r.rsi)} · ADX ${n2(r.adx)} · RelVol ${r.relVol ? r.relVol.toFixed(2) + '×' : '—'}${delTxt}${relDelTxt} · ${r.weeklyConfirm ? 'Weekly ✓' : 'Weekly ✗'} · ${r.classification}<br>Entry <b></b> · SL <b></b> · T1 <b></b> · T2 <b></b>`;
+      const bolds = sub.querySelectorAll('b');
+      bolds[0].textContent = f(r.entry); bolds[1].textContent = f(r.stopLoss); bolds[2].textContent = f(r.target1); bolds[3].textContent = f(r.target2);
+      row.append(top, sub);
+      host.appendChild(row);
+    }
+  }
+  async function runBreakoutScan() {
+    const minScore = Number($('#ai-bo-minscore')?.value || 75);
+    const patSel = $('#ai-bo-pattern')?.value || 'any';
+    const weeklyRequired = $('#ai-bo-weekly')?.checked !== false;
+    const syms = await boUniverse();
+    if (!syms.length) { boStatus('No symbols to scan — add watchlist symbols or choose All NSE stocks.'); return; }
+    const seq = ++boSeq;
+    const host = $('#ai-scan-results'); if (host) host.textContent = '';
+    const stopBtn = $('#ai-bo-stop'); if (stopBtn) stopBtn.hidden = false;
+    boStatus('Fetching up to 5 years of daily history… 0/' + syms.length);
+    const results = [];
+    let done = 0, idx = 0, failed = 0, skipped = 0;
+    const worker = async () => {
+      while (idx < syms.length && seq === boSeq) {
+        const sym = syms[idx++];
+        try {
+          const h = await aiFetchHistory(sym, '5y');
+          const ctx = aiCtx(sym, h);
+          const r = scanBreakout(sym, ctx.series.daily, ctx.series.weekly);
+          if (!r || r.skip) { skipped++; }
+          else {
+            let patOk = patSel === 'any';
+            if (patSel === 'pattern_only') patOk = r.patterns.some((p) => p.bullish && p.confirmed);
+            else if (patSel !== 'any') patOk = r.patterns.some((p) => p.id === patSel);
+            if (r.score >= minScore && patOk && (!weeklyRequired || r.weeklyConfirm)) results.push(r);
+          }
+        } catch { failed++; }
+        done++;
+        if (seq === boSeq && (done % 10 === 0 || done === syms.length)) {
+          boStatus('Scanning… ' + done + '/' + syms.length + ' · ' + results.length + ' breakout' + (results.length === 1 ? '' : 's') + ' so far');
+        }
+        if (seq === boSeq && results.length && done % 5 === 0) {
+          boPaint(results.slice().sort((a, b) => b.score - a.score), syms.length, '');
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, syms.length) }, worker));
+    if (stopBtn) stopBtn.hidden = true;
+    if (seq !== boSeq) return;
+    results.sort((a, b) => b.score - a.score || b.relVol - a.relVol);
+    const noteBits = [];
+    if (skipped) noteBits.push(skipped + ' skipped (under 260 daily bars).');
+    if (failed) noteBits.push(failed + ' could not be loaded.');
+    boPaint(results, syms.length, noteBits.length ? ' ' + noteBits.join(' ') : '');
+    let added = 0;
+    if ($('#ai-bo-alerts')?.checked !== false) {
+      for (const r of results) {
+        if (r.score < 75 || !r.weeklyConfirm) continue;
+        const exists = alerts.some((a) => a.sym === r.sym && (a.type || 'price') === 'price' && a.dir === 'above' && Math.abs((a.price || 0) - r.entry) / r.entry < 0.02);
+        if (!exists) { alerts.push({ id: Date.now() + Math.random(), sym: r.sym, price: +r.entry.toFixed(2), dir: 'above', type: 'price', lastFired: 0 }); added++; }
+      }
+      if (added) { saveAlerts(alerts); renderAlerts(); }
+    }
+    boStatus('Done: scanned ' + syms.length + ' symbols (5y daily + weekly confirmation' + (weeklyRequired ? ' required' : ' optional') + '), ' + results.length + ' breakout' + (results.length === 1 ? '' : 's') + ' at score ≥ ' + minScore + (added ? '. Created ' + added + ' price alert(s) at entry.' : '.') + (noteBits.length ? ' ' + noteBits.join(' ') : ''));
+    if (results.length) showToast('🤖 Breakout scan: ' + results.length + ' match' + (results.length === 1 ? '' : 'es') + ' — top: ' + results[0].sym + ' (' + results[0].score + '/100)');
+  }
+
   /* ---- AI Screener UI ---- */
   function aiStatus(msg) {
     const st = $('#ai-scan-status');
@@ -4880,6 +5278,59 @@
     aiStatus('Scan stopped.');
   });
   $('#ai-cond-input')?.addEventListener('input', () => renderAiResults());
+  /* ---- AI Screener tabs + Extra Options (same parameters as the home top bar) ---- */
+  function syncAiEngineChips() {
+    document.querySelectorAll('[data-ai-engine]').forEach((b) => b.classList.toggle('on', b.dataset.aiEngine === state.engine));
+  }
+  function paintAiExtra() {
+    syncAiEngineChips();
+    paintAiBadge();
+    const gapEl = $('#ai-layout-gap'); if (gapEl) gapEl.value = String(savedSize.paneGap ?? 4);
+    const gapVal = $('#ai-gap-val'); if (gapVal) gapVal.textContent = (savedSize.paneGap ?? 4) + 'px';
+    const sym = aiChartSym || activePane()?.symbol || '—';
+    const lbl = $('#ai-alerts-sym'); if (lbl) lbl.textContent = sym;
+    const host = $('#ai-alerts-list');
+    if (host) {
+      const mine = alerts.filter((a) => a.sym === sym);
+      host.style.whiteSpace = 'pre-line';
+      host.textContent = mine.length ? mine.map((a) => alertLabel(a)).join('\n') : 'No alerts for ' + sym + '.';
+    }
+  }
+  function setAiTab(name) {
+    document.querySelectorAll('[data-ai-tab]').forEach((b) => {
+      const on = b.dataset.aiTab === name;
+      b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    for (const t of ['screener', 'breakout', 'extra']) {
+      const el = document.getElementById('ai-tab-' + t);
+      if (el) el.hidden = t !== name;
+    }
+    if (name === 'extra') paintAiExtra();
+  }
+  document.querySelectorAll('[data-ai-tab]').forEach((b) => b.addEventListener('click', () => setAiTab(b.dataset.aiTab)));
+  $('#ai-layout-gap')?.addEventListener('input', (e) => applyPaneGap(e.target.value));
+  $('#ai-tab-extra')?.addEventListener('click', (e) => {
+    const eng = e.target.closest('[data-ai-engine]');
+    if (eng) {
+      if (eng.dataset.aiEngine === 'tv') { closeAiScan(); setTimeout(() => document.querySelector('#engine-group [data-engine="tv"]')?.click(), 40); }
+      else { setEngine('canvas'); syncAiEngineChips(); }
+      return;
+    }
+    const b = e.target.closest('[data-ai-extra]'); if (!b) return;
+    const act = b.dataset.aiExtra;
+    if (act === 'news') {
+      const m = $('#news-modal');
+      if (m) { m.hidden = false; loadNews(aiChartSym || activePane()?.symbol); }
+    } else if (act === 'portfolio') $('#portfolio-top')?.click();
+    else if (act === 'calendar') $('#calendar-top')?.click();
+    else if (act === 'alerts' || act === 'replay' || act === 'pine') {
+      const sel = { alerts: '#alert-top', replay: '#replay-toggle', pine: '#pine-toggle' }[act];
+      closeAiScan();
+      setTimeout(() => document.querySelector(sel)?.click(), 40);
+    }
+  });
+  $('#ai-bo-run')?.addEventListener('click', () => { runBreakoutScan(); });
+  $('#ai-bo-stop')?.addEventListener('click', () => { boSeq++; const b = $('#ai-bo-stop'); if (b) b.hidden = true; boStatus('Scan stopped.'); });
   $('#ai-scan-results')?.addEventListener('click', (e) => {
     const row = e.target.closest('.ai-match'); if (!row) return;
     aiOpenChart(row.dataset.sym);
@@ -5153,6 +5604,8 @@
       if (seq !== aiChartSeq) return;
       if (!Array.isArray(j.candles) || !j.candles.length) throw new Error(j.error || 'no candles');
       aiPane.candles = j.candles;
+      aiChartInfo = { sym, source: j.source || '', price: j.candles[j.candles.length - 1]?.c ?? j.price ?? null, asOf: j.asOf || j.candles[j.candles.length - 1]?.t || 0 };
+      paintAiBadge();
       ch.setEvents?.(j.events || null);   // dividend/split marker circles
       aiPane.version++;
       ch.setDrawings(cloneDrawings(sync.drawings ? (syncDrawStore || []) : (drawStore[sym] || [])));

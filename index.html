@@ -97,16 +97,13 @@
     <button id="undo-btn" type="button" title="Undo drawing (Ctrl+Z)">↩</button>
     <button id="redo-btn" type="button" title="Redo drawing (Ctrl+Y)">↪</button>
   </div>
-  <div id="extra-wrap" class="extra-wrap">
-    <button id="extra-btn" type="button" title="More topbar options" aria-expanded="false" aria-haspopup="menu">Extra ▾</button>
-    <div id="extra-menu" class="topbar-menu" role="menu" hidden>
-      <button id="news-top" type="button" title="Market news for the active symbol">📰 News</button>
-      <button id="portfolio-top" type="button" title="Open paper-trading portfolio">💼 Portfolio</button>
-      <button id="calendar-top" type="button" title="Open economic calendar">📅 Calendar</button>
-      <button id="alert-top" type="button" title="Open the alerts manager">🔔 Alerts</button>
-      <button id="replay-toggle" type="button" title="Bar replay">↺ Replay</button>
-      <button id="pine-toggle" type="button" title="Open the Pine Script editor (runs real Pine via PineTS)">⌨ Pine Editor</button>
-    </div>
+  <div class="tb-group extra-direct" role="group" aria-label="News, portfolio, calendar, alerts, replay and Pine editor">
+    <button id="news-top" type="button" title="Market news for the active symbol">📰 News</button>
+    <button id="portfolio-top" type="button" title="Open paper-trading portfolio">💼 Portfolio</button>
+    <button id="calendar-top" type="button" title="Open economic calendar">📅 Calendar</button>
+    <button id="alert-top" type="button" title="Open the alerts manager">🔔 Alerts</button>
+    <button id="replay-toggle" type="button" title="Bar replay">↺ Replay</button>
+    <button id="pine-toggle" type="button" title="Open the Pine Script editor (runs real Pine via PineTS)">⌨ Pine Editor</button>
   </div>
   <div id="ind-panel" class="ind-panel" hidden>
     <div class="set-title">Indicators</div>
@@ -206,6 +203,8 @@
   <div class="tf-group" id="engine-group" role="tablist" aria-label="Chart engine">
     <button data-engine="canvas" class="on">My chart</button><button data-engine="tv">TradingView</button>
   </div>
+  <span id="source-badge" class="source-badge" title="Active data source, price and feed status">—</span>
+  <label class="gap-control" title="Gap between chart panes (same setting in AI Screener → Extra Options)"><span>Gap</span><input id="layout-gap" type="range" min="0" max="16" step="1" value="4" aria-label="Pane gap"><span id="gap-val" class="gap-val">4px</span></label>
   <button id="settings-toggle" type="button" title="Chart settings">⚙</button>
   <div id="settings-panel" class="ind-panel settings-panel" hidden>
     <div class="set-title">Settings</div>
@@ -625,6 +624,12 @@ plot(slow, "Slow EMA", color.red)
     </div>
     <div class="ai-scan-body">
       <section class="ai-scan-side">
+        <div class="ai-tabs" role="tablist" aria-label="AI Screener tabs">
+          <button type="button" role="tab" data-ai-tab="screener" class="on" aria-selected="true">Screener</button>
+          <button type="button" role="tab" data-ai-tab="breakout" aria-selected="false">Breakout Scanner</button>
+          <button type="button" role="tab" data-ai-tab="extra" aria-selected="false">Extra Options</button>
+        </div>
+        <div id="ai-tab-screener" class="ai-tab-page">
         <p class="hint">Chartink-style conditions, one clause per line; a stock matches when every line holds. Scans all NSE stocks by default (or your watchlists). Examples: <code>( {cash} ( latest close &gt; 1000 and 1 day ago close &lt; latest close ) )</code>, <code>latest change &gt; 2</code>. Supported values: <code>latest close</code>, <code>1 day ago close</code>, <code>latest change</code> and numbers, with <code>&gt;</code> <code>&lt;</code> <code>&gt;=</code> <code>&lt;=</code> <code>=</code>, <code>and</code>/<code>or</code> and parentheses. Indicator clauses run on real daily history (sma, ema, wma, rsi, macd, supertrend, max, min, atr, volume, open/high/low, weekly); custom <code>^…^</code> formulas are skipped with a note.</p>
         <div class="row"><a id="ai-chartink-link" class="screener-link" href="https://chartink.com/screener/copy-copy-stockman1" target="_blank" rel="noopener">Open Chartink Technical Analysis Scanner ↗</a></div>
         <div class="set-sub">Conditions</div>
@@ -646,6 +651,70 @@ plot(slow, "Slow EMA", color.red)
         </div>
         <div id="ai-saved-list" class="ai-saved-list"></div>
         <div id="ai-scan-status" class="hint"></div>
+        </div>
+        <div id="ai-tab-breakout" class="ai-tab-page" hidden>
+          <p class="hint">Scans <b>daily</b> candles (up to 5 years of real history) for breakouts, then confirms on the <b>weekly</b> chart before flagging an alert. Score is out of 100: SMA alignment 12 · Supertrend 8 · weekly-high breakout 10 · monthly-high breakout 10 · 52-week breakout 12 · relative volume 10 + delivery confirmation 5 · RSI momentum 8 · ADX trend 8 · OBV accumulation 5 · confirmed pattern 12. Previous weekly/monthly highs are the exact highs of the last completed IST week/month. Entry = close, stop-loss = close − 1.5×ATR, targets = entry + 2R / +3R. First run fetches 5y history per symbol (~10 s each; results appear as they are found, and later runs reuse the cache). <b>No screener guarantees a successful breakout</b> — watch for false breakouts and low liquidity.</p>
+          <label class="ai-bo-row"><span>Universe</span>
+            <select id="ai-bo-universe" aria-label="Breakout scan universe">
+              <option value="watchlist" selected>My watchlists</option>
+              <option value="all">All NSE stocks (slow first run)</option>
+            </select>
+          </label>
+          <label class="ai-bo-row"><span>Minimum score</span>
+            <select id="ai-bo-minscore" aria-label="Minimum breakout score">
+              <option value="60">60+</option>
+              <option value="70">70+</option>
+              <option value="75" selected>75+</option>
+              <option value="80">80+</option>
+              <option value="90">90+ (Exceptional)</option>
+            </select>
+          </label>
+          <label class="ai-bo-row"><span>Pattern</span>
+            <select id="ai-bo-pattern" aria-label="Pattern filter">
+              <option value="any" selected>Any (incl. none)</option>
+              <option value="cup">Cup &amp; Handle</option>
+              <option value="double_bottom">Double Bottom</option>
+              <option value="double_top">Double Top</option>
+              <option value="asc_tri">Ascending Triangle</option>
+              <option value="desc_tri">Descending Triangle</option>
+              <option value="flag">Flag &amp; Pole</option>
+              <option value="pattern_only">Any confirmed pattern</option>
+            </select>
+          </label>
+          <label><input type="checkbox" id="ai-bo-weekly" checked> Require weekly confirmation for alerts</label>
+          <label><input type="checkbox" id="ai-bo-alerts" checked> Create price alerts at entry for qualifying breakouts</label>
+          <div class="ai-scan-actions">
+            <button id="ai-bo-run" type="button">Run breakout scan</button>
+            <button id="ai-bo-stop" type="button" hidden>Stop</button>
+            <span id="ai-bo-count" class="ai-scan-count"></span>
+          </div>
+          <div id="ai-bo-status" class="hint">Results appear in the Matches column on the right; click a row to open its chart. Qualifying breakouts (score ≥ 75 with weekly confirmation) also become price alerts at their entry level.</div>
+        </div>
+        <div id="ai-tab-extra" class="ai-tab-page" hidden>
+          <div class="set-sub">Features <span class="hint">(same as the home top bar)</span></div>
+          <div class="ai-extra-grid">
+            <button type="button" data-ai-extra="news">📰 News</button>
+            <button type="button" data-ai-extra="portfolio">💼 Portfolio</button>
+            <button type="button" data-ai-extra="calendar">📅 Calendar</button>
+            <button type="button" data-ai-extra="alerts">🔔 Alerts</button>
+            <button type="button" data-ai-extra="replay">↺ Replay</button>
+            <button type="button" data-ai-extra="pine">⌨ Pine Editor</button>
+          </div>
+          <div class="set-sub">Chart engine</div>
+          <div class="tf-group" id="ai-engine-group" role="tablist" aria-label="Chart engine (screener)">
+            <button type="button" data-ai-engine="canvas" class="on">My chart</button><button type="button" data-ai-engine="tv">TradingView</button>
+          </div>
+          <p class="hint">TradingView opens on the home chart; the screener chart always uses My chart.</p>
+          <div class="set-sub">Price / source</div>
+          <span id="ai-source-badge" class="source-badge" title="Screener chart source, price and feed status">—</span>
+          <div class="set-sub">Pane gap</div>
+          <label class="gap-control"><span>Gap</span><input id="ai-layout-gap" type="range" min="0" max="16" step="1" value="4" aria-label="Pane gap (screener)"><span id="ai-gap-val" class="gap-val">4px</span></label>
+          <p class="hint">Shared with the home top-bar Gap slider — space between home chart panes.</p>
+          <div class="set-sub">Active alerts for <span id="ai-alerts-sym">this symbol</span></div>
+          <div id="ai-alerts-list" class="hint">No alerts.</div>
+          <div class="set-sub">Home features already in the screener chart</div>
+          <p class="hint">Drawing tools, indicator chips (EMA/VWAP/ST/BB/RSI/MACD/SMA200/Volume), timeframe, chart type, Grid and Last-line toggles live in the chart header above. Drawings are shared per symbol with the home chart.</p>
+        </div>
       </section>
       <section class="ai-scan-chart">
         <div class="ai-chart-head">

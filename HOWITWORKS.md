@@ -793,6 +793,40 @@ that comparison is false and the formula is listed in the status note
 ("Skipped: …") while the rest of the scan still runs. **Scan now** runs a scan; **Auto every 5
 min** repeats it every five minutes while the market is open in IST.
 
+**Tabs, Extra Options, and the Breakout Scanner.** The side panel carries
+three tabs (`data-ai-tab` → `#ai-tab-screener|breakout|extra`, `setAiTab()`).
+**Breakout Scanner** (`scanBreakout()`, a port of a supplied Python
+`scan_stock` extended with patterns and weekly confirmation) fetches up to
+5 years of daily bars per symbol (`aiFetchHistory(sym, '5y')`, 6 workers,
+progressive rows), scores each stock out of 100 — SMA20>50>200 alignment 12,
+Supertrend(10,3) bullish 8, close above the exact previous completed IST
+week high 10 (`boPrevHighs()` groups bars by IST ISO week/month and excludes
+the still-running period only when its key is today's), monthly-high breakout
+10, 52-week breakout 12, relative volume ≥1.5× the prior 20d mean 10 plus
+delivery confirmation 5 (last `del` % ≥ 50 and delivery-quantity ratio ≥1.3,
+from the NSE bars), RSI momentum 8, ADX>25 with +DI>−DI 8 (Python-style:
+EWM-smoothed DM over rolling ATR), OBV above its 20d mean 5, and a confirmed
+bullish pattern 12. Patterns (`boAllPatterns`: Cup & Handle, Double Bottom,
+Double Top, Ascending/Descending Triangle, Flag & Pole) are swing-point
+heuristics anchored to a pivot level; only confirmed bullish patterns score.
+Weekly confirmation (`boWeeklyConfirm`) requires weekly close > SMA20 with
+bullish weekly Supertrend; results at score ≥ the chosen minimum (default
+75) with the pattern filter applied paint into the Matches column as
+two-line `.bo-row` rows (score chip, pattern + pivot, RSI/ADX/rel-vol/delivery,
+entry/SL/T1/T2 with SL = close − 1.5×ATR), and qualifying rows also create
+price alerts at entry (`type:'price'`, deduped within 2%). Symbols under 260
+daily bars are skipped, matching the Python guard. **Extra Options** mirrors
+the home top bar inside the workspace: News (for the screener-chart symbol) /
+Portfolio / Calendar open their modals over the screener (z-index 210),
+Alerts/Replay/Pine close the workspace and trigger the home control, the
+engine toggle switches the home chart, `#ai-source-badge` shows the screener
+chart's source/price/status (`paintAiBadge()`, fed by `aiChartInfo` in
+`aiOpenChart`), and `#ai-layout-gap` drives the shared `applyPaneGap()` used
+by the home `#layout-gap` slider (both sliders and both value labels stay in
+sync). The home top bar shows the same six feature buttons directly (the old
+"Extra ▾" dropdown was replaced), plus `#source-badge` (now a real element;
+`paintBadge()` fills it) and `#layout-gap`.
+
 Named screeners can be saved under **My screeners** (`am-fast-screeners-v1`:
 name → `{conds, universe, auto, savedAt, matches, matchQuotes, matchTotal,
 scannedAt}`); clicking one reloads its conditions/universe/auto state, shows its
