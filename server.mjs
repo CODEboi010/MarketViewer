@@ -10,8 +10,8 @@
  *
  * THE DELAY STORY (honest version):
  *  - Yahoo Finance NSE data is ~15 min delayed (exchange rule). No account needed.
- *  - nseindia.com quotes behind this proxy may also be delayed and NSE often 403s
- *    datacenter IPs — wired best-effort (the jugaad-data approach: cookie session).
+ *  - NSE charting OHLCV and nseindia.com quotes behind this proxy may be delayed;
+ *    the website often 403s datacenter IPs — wired best-effort.
  *  - DHAN (free demat account + free API token from web.dhan.co → Profile → DhanHQ APIs)
  *    gives REAL-TIME quotes + intraday candles. Set DHAN_CLIENT_ID / DHAN_ACCESS_TOKEN
  *    in .env (see .env.example) and restart. Docs: https://dhanhq.co/docs/v2
@@ -221,13 +221,13 @@ async function yahooCandlesHost(host, ticker, interval, range, windowEndSec = nu
   return { candles, dividends, splits, price: r.meta.regularMarketPrice, prevClose: r.meta.chartPreviousClose, asOf: r.meta.regularMarketTime, currency: r.meta.currency || 'INR' };
 }
 
-/* ============ jugaad-data: official NSE / niftyindices / AMFI via Python =====
+/* ============ jugaad-data: official historical NSE / niftyindices / AMFI =====
    jugaad_fetch.py (repo root; `pip install jugaad-data`) serves real daily data:
      - equity 1D/1W            -> NSE official daily bars (EQ series, VWAP + delivery %)
      - index (all EOD TFs)     -> niftyindices.com daily bars (history reaches 1999)
      - MF-<code> symbols       -> AMFI mutual-fund NAV (NAV is one value per day)
-   Python is optional: every path falls back to Yahoo on ANY failure (no python,
-   timeout, empty result), so a chart always answers.
+   Python is optional: Automatic mode falls back to Yahoo if this historical
+   path fails. Forced NSE mode reports the real failure instead of substituting.
    Cache layers:
      1. cache/jugaad/*.json — span cache: bars for a [from..to] window, refreshed
         by a ~10-day tail fetch at most every 120 s (keeps the last daily bar live);
@@ -241,6 +241,23 @@ const JD_TAIL_S = 120;                 // live-tail freshness window (seconds)
 const JD_TAIL_DAYS = 10;
 const EOD_TFS = new Set(['1D', '1W', '1M', '3M', '6M', '12M']);
 const JD_SKIP = new Set(['BTC', 'ETH']);   // Yahoo-only symbols (never on NSE)
+/* NSE charting (the API used by Bharat-SM-Data 4.x) supplies current/latest
+   OHLCV intraday bars. Jugaad remains the historical/EOD provider above. Base
+   intervals are aggregated locally for the app's additional timeframes. */
+const NSE_CHART_SPECS = {
+  '1m': { chartType: 'I', timeInterval: 60 },
+  '2m': { chartType: 'I', timeInterval: 60, step: 120 },
+  '3m': { chartType: 'I', timeInterval: 60, step: 180 },
+  '5m': { chartType: 'I', timeInterval: 300 },
+  '10m': { chartType: 'I', timeInterval: 300, step: 600 },
+  '15m': { chartType: 'I', timeInterval: 900 },
+  '30m': { chartType: 'I', timeInterval: 1800 },
+  '45m': { chartType: 'I', timeInterval: 900, step: 2700 },
+  '1H': { chartType: 'I', timeInterval: 3600 },
+  '2H': { chartType: 'I', timeInterval: 3600, step: 7200 },
+  '3H': { chartType: 'I', timeInterval: 3600, step: 10800 },
+  '4H': { chartType: 'I', timeInterval: 3600, step: 14400 },
+};
 let pyProbe = null;                    // Promise<'python'|'py'|null>, checked once
 function pythonBin() {
   if (!pyProbe) {
@@ -617,7 +634,13 @@ async function realCandles(sym, tf, signal, rangeOverride, preferredSource = 'au
     return yahooCandleResult(y, TF);
   }
   if (source === 'dhan') return dhanCandleResult(sym, tf);
-  if (source === 'nse') return officialCandleResult(sym, tf, rangeOverride, idxName);
+  if (source === 'nse') {
+    // Keep jugaad-data for historical/EOD candles, and use the NSE charting
+    // OHLCV API for intraday candles. This is the current API path used by
+    // Bharat-SM-Data's NSE adapter.
+    if (NSE_CHART_SPECS[tf]) return nseChartCandleResult(sym, tf, rangeOverride, idxName);
+    return officialCandleResult(sym, tf, rangeOverride, idxName);
+  }
 
   // Automatic: authenticated Dhan first when configured.
   if (dhanConfigured) {
@@ -633,6 +656,13 @@ async function realCandles(sym, tf, signal, rangeOverride, preferredSource = 'au
       const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, rangeOverride || TF.range);
       return yahooCandleResult(y, TF, 'Yahoo feed (real weekly)');
     } catch { /* official NSE/niftyindices fallback below */ }
+  }
+
+  // Automatic uses NSE's real intraday OHLCV feed before Yahoo. Historical
+  // daily/weekly/monthly data continues through jugaad-data below.
+  if (NSE_CHART_SPECS[tf]) {
+    try { return await nseChartCandleResult(sym, tf, rangeOverride, idxName); }
+    catch { /* Yahoo remains the final real-data fallback */ }
   }
 
   /* Automatic official end-of-day path: NSE equities on 1D/1W, indices on
@@ -762,6 +792,83 @@ async function nseFetchJson(path, timeoutMs = 15000) {
   }
   nseDownUntil = Date.now() + 60000;
   throw lastErr;
+}
+const NSE_CHART_BASE = 'https://charting.nseindia.in';
+const nseChartSymbolMem = new Map();
+function nseChartHeaders() {
+  return {
+    'User-Agent': UA,
+    Accept: 'application/json',
+    Referer: NSE_CHART_BASE + '/',
+  };
+}
+function istDateKey(t) {
+  const d = new Date((Number(t) + IST_OFFSET_SEC) * 1000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+}
+function nseChartToken(scripcode) {
+  const d = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date()).replaceAll('-', '');
+  return Buffer.from(`${scripcode}-${d}`).toString('base64');
+}
+async function nseChartResolve(sym, idxName) {
+  const key = (idxName ? 'IDX:' + idxName : 'EQ:' + sym);
+  const hit = nseChartSymbolMem.get(key);
+  if (hit && Date.now() - hit.at < 12 * 3600 * 1000) return hit.value;
+  if (sym === 'SENSEX') throw new Error('NSE charting does not provide the BSE SENSEX index');
+  const query = idxName || SERVER_ALIAS[sym] || sym;
+  const segment = idxName ? 'IDX' : 'EQ';
+  const url = `${NSE_CHART_BASE}/v1/exchanges/symbolsDynamic?symbol=${encodeURIComponent(query)}&segment=${segment}`;
+  const j = await fetchJson(url, { headers: nseChartHeaders() });
+  const rows = Array.isArray(j?.data) ? j.data : [];
+  const row = rows.find((x) => x && x.symbol && (idxName ? x.type === 'Index' : x.type !== 'Index')) || rows[0];
+  if (!row?.symbol || row.scripcode == null) throw new Error(`NSE charting symbol not found: ${sym}`);
+  const value = { symbol: row.symbol, scripcode: row.scripcode, type: row.type || (idxName ? 'Index' : 'Equity') };
+  nseChartSymbolMem.set(key, { at: Date.now(), value });
+  return value;
+}
+async function nseChartCandleResult(sym, tf, rangeOverride, idxName) {
+  const spec = NSE_CHART_SPECS[tf];
+  if (!spec) throw new Error(`NSE charting does not provide ${tf} candles`);
+  const resolved = await nseChartResolve(sym, idxName);
+  const now = Math.floor(Date.now() / 1000);
+  // Bharat-SM-Data uses fromDate=0 for the provider's available chart window.
+  // Respect an explicit API range when the caller supplied one.
+  const fromDate = rangeOverride ? rangeToWindow(rangeOverride, '60d').fromS : 0;
+  const qs = new URLSearchParams({
+    token: nseChartToken(resolved.scripcode),
+    fromDate: String(fromDate),
+    toDate: String(now),
+    symbol: resolved.symbol,
+    symbolType: resolved.type,
+    chartType: spec.chartType,
+    timeInterval: String(spec.timeInterval),
+  });
+  const j = await fetchJson(`${NSE_CHART_BASE}/v1/charts/symbolHistoricalData?${qs}`, { headers: nseChartHeaders() });
+  const rows = Array.isArray(j?.data) ? j.data : [];
+  const raw = rows.map((r) => {
+    const ms = Number(r?.time);
+    const t = ms > 1e12 ? Math.floor(ms / 1000) : ms;
+    const o = Number(r?.open), h = Number(r?.high), l = Number(r?.low), c = Number(r?.close), v = Number(r?.volume || 0);
+    return { t, o, h, l, c, v: Number.isFinite(v) ? v : 0 };
+  }).filter((b) => Number.isFinite(b.t) && b.t > 0 && [b.o, b.h, b.l, b.c].every(Number.isFinite))
+    .sort((a, b) => a.t - b.t);
+  if (!raw.length) throw new Error(`NSE charting returned no ${tf} candles for ${sym}`);
+  const candles = aggregateCandles(raw, spec);
+  if (!candles.length) throw new Error(`NSE charting returned no ${tf} candles for ${sym}`);
+  const last = candles[candles.length - 1];
+  const lastDay = istDateKey(last.t);
+  let prevClose = candles[0].o;
+  for (let i = candles.length - 2; i >= 0; i--) {
+    if (istDateKey(candles[i].t) !== lastDay) { prevClose = candles[i].c; break; }
+  }
+  let events = null;
+  try { events = await jdYahooEvents(yahooTicker(sym)); } catch { /* markers are optional */ }
+  return {
+    candles, events, price: last.c, prevClose,
+    asOf: last.t, source: 'NSE charting (Bharat-SM-Data API)', currency: 'INR',
+  };
 }
 // allIndices carries every NSE index with last/prevClose/OHLC. 10s cache so a
 // batch quote poll for NIFTY + BANKNIFTY + ... costs one upstream request.
@@ -1542,8 +1649,9 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, {
         dhanConfigured, ism: true, ismStandalone: await ismStandaloneUp(), ismBase: ISM_BASE,
         python: py, jugaad: Boolean(py),
+        nseCharting: true, bharatSmData: true,
         quotes: dhanConfigured ? 'dhan' : 'ism→nse→yahoo (+AMFI NAV for MF- symbols)',
-        candles: (dhanConfigured ? 'dhan→' : '') + 'jugaad(NSE/niftyindices/AMFI EOD)→yahoo (real, no demo fallback)',
+        candles: (dhanConfigured ? 'dhan→' : '') + 'nse-charting(Bharat-SM-Data API, intraday)→jugaad(NSE/niftyindices/AMFI EOD)→yahoo (real, no demo fallback)',
       });
     }
     if (url.pathname === '/api/ism/search') {

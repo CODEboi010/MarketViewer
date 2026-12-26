@@ -25,10 +25,12 @@ about your improvements.
 - Windows, macOS, or Linux
 - Node.js 18+; Node.js 20+ is recommended
 - Internet access for market data
-- Optional but recommended: Python 3 with `pip install jugaad-data` — serves
-  official NSE daily bars, niftyindices index history (to 1999) and AMFI
-  mutual-fund NAVs. Without Python, Yahoo serves the same charts (SENSEX and
-  all intraday timeframes always come from Yahoo).
+- Optional: Python 3 with `pip install jugaad-data` — serves official NSE daily
+  bars, niftyindices index history (to 1999) and AMFI mutual-fund NAVs. NSE
+  intraday charting is built into `server.mjs` through the keyless charting API
+  used by Bharat-SM-Data; it does not require a separate package install.
+  Without Python, official EOD history is unavailable, but NSE charting and
+  Yahoo still serve their supported real candles.
 
 ### Start MarketViewer
 
@@ -107,6 +109,10 @@ chart also labels the returned source and whether the latest bar is live or
 delayed:
 
 - **Dhan (real-time):** authenticated broker data when configured.
+- **NSE charting (Bharat-SM-Data API):** keyless NSE OHLCV bars for supported
+  intraday intervals. The endpoint resolves the NSE symbol and returns real
+  chart bars; MarketViewer normalizes and aggregates them without fabricating
+  candles. Its available rolling window is controlled by NSE.
 - **NSE official / niftyindices / AMFI (jugaad-data):** official end-of-day data
   via the Python helper (`jugaad_fetch.py`, public-domain `jugaad-data`, no API
   key): NSE equity daily bars (EQ series, with VWAP and delivery %) on `1D`,
@@ -131,12 +137,13 @@ exchange-grade real time without authenticated Dhan credentials.
 The large **Market data source** dialog is available from **⚙ Settings**. It
 offers:
 
-- **Automatic** — Dhan when configured, otherwise the fastest real Yahoo /
-  official-NSE path for the interval.
+- **Automatic** — Dhan when configured, otherwise NSE charting for intraday
+  bars and the fastest real Yahoo / official-NSE path for history.
 - **Yahoo Finance** — real exchange candles, normally delayed by about 15
   minutes.
-- **NSE official** — official NSE/niftyindices/AMFI end-of-day candles; the
-  first uncached 10-year daily refresh can take about 16–20 seconds.
+- **NSE charting + official history** — NSE charting OHLCV for intraday bars,
+  plus official NSE/niftyindices/AMFI end-of-day candles; the first uncached
+  10-year daily refresh can take about 16–20 seconds.
 - **Dhan** — authenticated real-time candles when Dhan credentials are present.
 
 The choice is saved in `am-fast-candle-source-v1`. Applying it clears the
@@ -160,8 +167,9 @@ their own provider behavior.
   candles (aggregation server-side and in the direct-Yahoo fallback), so no
   synthetic sub-minute data is ever used.
 - History depth: 10 years of daily and weekly bars (~2,470 daily candles /
-  ~522–523 weekly candles), 2 years of hourly, and each intraday interval's full
-  provider window (60 days of 2m/5m/10m/15m/30m/45m, 7 days of 1m/3m)
+  ~522–523 weekly candles), 2 years of hourly, and each provider's supported
+  intraday window. Yahoo's window is 60 days for 2m/5m/10m/15m/30m/45m and
+  7 days for 1m/3m; NSE charting controls its own rolling window.
 - **10Y** button in the top bar switches the active chart to 1W and zooms out
   so all ~10 years of real weekly bars fit in one chart (2016–2026 for NSE
   equities). It uses one fast real Yahoo weekly request, with dividend/split
@@ -730,7 +738,7 @@ editing source files.
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/provider` | Reports active Dhan, ISM, Python/jugaad, quote, and candle providers |
+| `GET /api/provider` | Reports active Dhan, ISM, NSE charting, Python/jugaad, quote, and candle providers |
 | `GET /api/candles?symbol=RELIANCE&tf=5m&source=auto` | Returns real candles, corporate-action events (`events.dividends` / `events.splits` for the chart marker circles), and metadata. `source` is `auto`, `yahoo`, `nse`, or `dhan`; `range=2y` overrides the provider range. Forced sources do not fall back silently. |
 | `GET /api/universe` | NSE equity master list (official `EQUITY_L.csv`, cached for a day) |
 | `GET /api/scan-bars?symbols=RELIANCE,TCS&range=2y` | Batched daily bars for the AI Screener / Breakout Scanner (real Yahoo `1d` bars, max 80 symbols per request, 16-way server concurrency, 15-minute memory cache, falls back to the NSE official disk cache; `range` = `1y` / `2y` / `5y`) |

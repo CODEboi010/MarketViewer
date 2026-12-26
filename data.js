@@ -8,7 +8,7 @@
  *   3. ABORT STALE        — switching symbols cancels the previous fetch,
  *                           so you never render out-of-order responses.
  *  Data chain (all real market data, never generated):
- *    candles: the selected real source (`auto`, Yahoo, NSE official, or Dhan)
+ *    candles: the selected real source (`auto`, Yahoo, NSE charting/history, or Dhan)
  *             via server.mjs `/api/candles`, with direct Yahoo as a
  *             CORS-permitting fallback only for Automatic/Yahoo.
  *    quotes : Dhan → ISM (standalone original or ported) → NSE → Yahoo.

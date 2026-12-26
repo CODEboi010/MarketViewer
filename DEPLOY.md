@@ -8,7 +8,7 @@ Cloudflare Tunnel in front of it.
 ```
  your browser ──HTTPS──▶ Cloudflare edge ──outbound tunnel──▶ Oracle free VM
    (any device)            (no open ports)   cloudflared      node server.mjs
-                                                              └─▶ NSE / Dhan / Yahoo
+                                                               └─▶ NSE charting / NSE EOD / Dhan / Yahoo
 ```
 
 ## Cost
@@ -134,7 +134,7 @@ node -v    # v20.x
 
 ### Optional: official NSE/AMFI data (Python + jugaad-data)
 
-The app works without Python (Yahoo fallback), but for official NSE daily
+The app works without Python (NSE charting + Yahoo), but for official NSE daily
 bars, full index history and AMFI mutual-fund NAVs install the one Python
 dependency (no API key):
 

@@ -677,4 +677,25 @@ Reviewed the user's full AI Screener recording (scan → match browsing → draw
   `node --check app.js`, `server.mjs`, `data.js`, and `chart.js` passed.
 - **Docs:** README, HOWITWORKS, and this log updated.
 
+## Iter 80.6 - NSE charting intraday provider via Bharat-SM-Data API
+
+- **Provider integration:** `server.mjs` now resolves NSE equity/index symbols
+  through `charting.nseindia.in`, builds the date-based chart token, fetches
+  real OHLCV bars, normalizes timestamps, and aggregates unsupported UI
+  intervals from those real bars. `jugaad-data` remains the historical/EOD
+  provider.
+- **Routing:** Automatic mode tries NSE charting before Yahoo for intraday
+  intervals. The forced NSE source uses NSE charting for intraday and
+  jugaad-data for EOD/history; it never silently changes provider. Yahoo
+  remains the explicit broad-coverage choice and final Automatic fallback.
+- **Verified:** forced NSE `CSBBANK 5m` returned **1,728** real bars,
+  Automatic `CSBBANK 5m` returned the same NSE charting source, and forced NSE
+  `CSBBANK 1D` returned **1,754** official jugaad-data bars. `CSBBANK` 1m,
+  15m, 1H and `NIFTY` 5m/1H also returned real NSE charting bars. All
+  `node --check` checks and `git diff --check` passed.
+- **UI/docs:** the source dialog now identifies “NSE charting + official
+  history,” reports charting availability separately from the optional Python
+  helper, and documents the Bharat-SM-Data-compatible endpoint and rolling
+  intraday lookback.
+
 <!-- NEXT -->

@@ -92,12 +92,17 @@ GET /api/candles?symbol=RELIANCE&tf=5m&source=auto
 
 `server.mjs` handles candles as follows:
 
-1. **Automatic** uses Dhan first when credentials are configured. Otherwise its
+1. **Automatic** uses Dhan first when credentials are configured. For
+   intraday intervals it then requests NSE charting OHLCV (the API used by
+   Bharat-SM-Data), followed by Yahoo as a real-data fallback. For history, its
    weekly hot path requests Yahoo's real `1wk` series, then the official NSE
-   helper where supported, and finally Yahoo as a real-data fallback.
-2. **Yahoo**, **NSE official**, and **Dhan** are forced choices. They request
-   only that provider; unsupported coverage or missing credentials returns a
-   clear error instead of silently substituting another source.
+   helper where supported, and finally Yahoo.
+2. **Yahoo**, **NSE charting + official history**, and **Dhan** are forced
+   choices. The NSE choice uses the NSE charting endpoint for intraday
+   intervals and jugaad-data for official EOD history. Each forced source
+   requests only its applicable provider; unsupported coverage or missing
+   credentials returns a clear error instead of silently substituting another
+   source.
 3. Normalize every response into:
 
 ```js
@@ -119,6 +124,23 @@ do not use that fallback. If the applicable real source fails, the promise
 rejects and the UI displays `Live data unavailable` with Retry.
 
 There is no synthetic fallback.
+
+### NSE charting intraday data (Bharat-SM-Data API)
+
+For intraday requests, `server.mjs` uses the keyless NSE charting service that
+the Bharat-SM-Data 4.x adapter targets:
+
+1. Resolve the equity or NSE index with
+   `v1/exchanges/symbolsDynamic`.
+2. Build the chart token from the returned scripcode and the current IST date.
+3. Request OHLCV bars from `v1/charts/symbolHistoricalData`.
+4. Normalize timestamps to Unix seconds and aggregate only real provider bars
+   for UI intervals the endpoint does not provide natively.
+
+This path does not replace `jugaad-data`: it is for current/rolling intraday
+chart data, while the Python helper remains the historical/EOD provider.
+NSE controls the intraday lookback window. A forced NSE request reports an
+empty or unsupported result instead of switching providers.
 
 ## 4. Timeframe mapping
 
@@ -148,7 +170,12 @@ bars):
 | `6M` | `1mo` | `max` | aggregate 6 months |
 | `12M` | `1mo` | `max` | aggregate 12 months |
 
-Every range is the provider's maximum for that interval. Yahoo rejects a
+The table describes Yahoo's native interval mapping and the direct-Yahoo
+fallback. With the NSE source selected, native intraday intervals are requested
+from NSE charting in seconds (`60`, `300`, `900`, `1800`, or `3600`) and the
+same server-side aggregation builds the additional UI intervals.
+
+Every Yahoo range is the provider's maximum for that interval. Yahoo rejects a
 range longer than an interval's lookback (sub-hour intervals cap at 60 days,
 `1m` at 7 days), so those timeframes request an exact window with
 `period1`/`period2` — written as `days:N` in the table and converted by
@@ -186,7 +213,8 @@ and the UI offers the daily (NSE) chart instead.
 When Python is available, `server.mjs` also spawns `jugaad_fetch.py`
 (`pip install jugaad-data`, public-domain, no API key) for real official
 end-of-day bars. Automatic mode falls back to Yahoo when this path fails;
-forced **NSE official** mode reports the failure instead of changing source:
+forced **NSE charting + official history** mode reports the failure instead of
+changing source:
 
 - **Equities `1D`:** NSE's official daily bars (EQ series only; each bar also
   carries `vwap` and delivery %). For `1W`, including the **10Y** button, the
@@ -196,7 +224,7 @@ forced **NSE official** mode reports the failure instead of changing source:
 - **Indices (all non-intraday TFs):** niftyindices.com daily bars — full
   history back to listing (NIFTY 50 reaches 1999). `1M`–`12M` are served as
   monthly bars and grouped client-side. SENSEX is not listed there and goes
-  straight to Yahoo; intraday index bars stay Yahoo too.
+  straight to Yahoo; NSE-listed indices use NSE charting for intraday bars.
 - **Mutual funds `MF-<code>`:** AMFI NAV bars (one value per day; intraday
   timeframes return an explicit error). AMFI caps a request at ~90 days, so
   the helper downloads fixed 90-day windows anchored at 2000-01-01 (stable
@@ -211,8 +239,9 @@ every 120 s so the last daily bar stays live (a first load of 10 years of NSE
 daily takes ~16 s; later loads are milliseconds). Dividend/split markers on
 the NSE path ride along from a parallel Yahoo daily request, cached in
  memory for 24 h. The fast Yahoo weekly path carries its real dividend/split
- events in the same response, so the **10Y** button does not wait for a Python
- daily refresh. `/api/provider` reports `python`/`jugaad` and Dhan availability.
+events in the same response, so the **10Y** button does not wait for a Python
+daily refresh. `/api/provider` reports NSE charting, `python`/`jugaad`, and Dhan
+availability.
 
 The source dialog in **⚙ Settings** is deliberately large so each option can
 show its delay and coverage details. The selected value is saved as

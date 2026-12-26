@@ -4071,7 +4071,7 @@
   const CANDLE_SOURCE_META = {
     auto: { label: 'Automatic', summary: 'fastest available real source' },
     yahoo: { label: 'Yahoo Finance', summary: 'real delayed exchange candles' },
-    nse: { label: 'NSE official', summary: 'official end-of-day candles' },
+    nse: { label: 'NSE charting + official history', summary: 'NSE intraday + official EOD candles' },
     dhan: { label: 'Dhan', summary: 'authenticated real-time candles' },
   };
   let sourceModalReturnFocus = null;
@@ -4097,7 +4097,7 @@
     const dhanStatus = $('#source-dhan-status');
     const nseStatus = $('#source-nse-status');
     if (dhanStatus) dhanStatus.textContent = 'Checking credentials…';
-    if (nseStatus) nseStatus.textContent = 'Checking local helper…';
+    if (nseStatus) nseStatus.textContent = 'Checking NSE charting…';
     try {
       const p = await AM.getProvider();
       if (dhanStatus) {
@@ -4106,9 +4106,13 @@
         dhanStatus.classList.toggle('unavailable', !p?.dhanConfigured);
       }
       if (nseStatus) {
-        nseStatus.textContent = p?.jugaad ? 'Available · official EOD' : 'Helper unavailable';
-        nseStatus.classList.toggle('available', !!p?.jugaad);
-        nseStatus.classList.toggle('unavailable', !p?.jugaad);
+        const charting = !!p?.nseCharting;
+        const official = !!p?.jugaad;
+        nseStatus.textContent = charting
+          ? (official ? 'Available · charting + official EOD' : 'Available · charting; EOD helper off')
+          : 'Unavailable';
+        nseStatus.classList.toggle('available', charting);
+        nseStatus.classList.toggle('unavailable', !charting);
       }
     } catch {
       if (dhanStatus) { dhanStatus.textContent = 'Status unavailable'; dhanStatus.classList.add('unavailable'); }

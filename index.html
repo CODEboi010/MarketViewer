@@ -362,8 +362,8 @@
           <input type="radio" name="candle-source" value="auto">
           <span class="source-option-copy">
             <span class="source-option-head"><b>Automatic</b><span class="source-option-badge recommended">Recommended</span></span>
-            <span class="source-option-detail">Uses Dhan when configured, otherwise the fastest real Yahoo / official NSE path for the selected timeframe.</span>
-            <span class="source-option-delay"><b>Delay:</b> Dhan real-time if configured; otherwise usually about 15 minutes for Yahoo or end-of-day for NSE official.</span>
+            <span class="source-option-detail">Uses Dhan when configured, otherwise NSE charting for intraday bars and the fastest real Yahoo / official NSE path for history.</span>
+            <span class="source-option-delay"><b>Delay:</b> Dhan real-time if configured; otherwise current/latest NSE chart bars, delayed Yahoo, or official end-of-day history.</span>
             <span class="source-option-coverage"><b>Coverage:</b> all chart intervals, with honest provider fallback.</span>
           </span>
         </label>
@@ -379,10 +379,10 @@
         <label class="source-option" data-source-card="nse">
           <input type="radio" name="candle-source" value="nse">
           <span class="source-option-copy">
-            <span class="source-option-head"><b>NSE official</b><span class="source-option-badge" id="source-nse-status">End of day</span></span>
-            <span class="source-option-detail">Official NSE / niftyindices / AMFI history through the local jugaad-data helper.</span>
-            <span class="source-option-delay"><b>Delay:</b> end-of-day; it is not a live intraday feed. A first uncached 10-year daily refresh can take about 16–20 seconds.</span>
-            <span class="source-option-coverage"><b>Coverage:</b> NSE equities 1D/1W, indices on supported EOD intervals, and MF NAVs. Other intervals show an honest unavailable message.</span>
+            <span class="source-option-head"><b>NSE charting + official history</b><span class="source-option-badge" id="source-nse-status">Intraday + EOD</span></span>
+            <span class="source-option-detail">NSE's OHLCV charting feed (the API used by Bharat-SM-Data) for intraday bars, plus official NSE / niftyindices / AMFI history through jugaad-data.</span>
+            <span class="source-option-delay"><b>Delay:</b> current/latest chart bars when NSE serves them, but not authenticated exchange-grade real time; official history is end-of-day. A first uncached 10-year daily refresh can take about 16–20 seconds.</span>
+            <span class="source-option-coverage"><b>Coverage:</b> NSE equities and NSE indices on intraday intervals; NSE equities 1D/1W, indices on supported EOD intervals, and MF NAVs through the official helper.</span>
           </span>
         </label>
         <label class="source-option" data-source-card="dhan" id="source-option-dhan">
