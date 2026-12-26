@@ -644,4 +644,11 @@ Reviewed the user's full AI Screener recording (scan → match browsing → draw
 - **One-shot alerts:** `checkAlerts()` in `app.js` no longer uses a 60 s `lastFired` cooldown — on trigger it removes the alert from `alerts` (`alerts.filter(x => x.id !== a.id)`), appends one History event, rings the three-tone buzzer once, shows the toast/notification, and rerenders Active/History. Verified `ZZTEST` test alert: first `checkAlerts` → Active 0, History 17→18, toast once; second call → no additional event. Test state restored afterwards.
 - **Docs:** README (10Y button, full-screen search/logo badges, one-shot alerts, removed TradingView engine section), HOWITWORKS (§6 full-screen search internals, §8 10Y view + removals, §12 one-shot alerts, §13.2 Extra Options, §19.1 mobile search), `log/LOG.md` this entry. `node --check app.js` / `chart.js` clean; zero browser console errors.
 
+## Iter 80.4 - Hidden auto-start local server at Windows logon (hardened launcher)
+
+- **Startup entry:** `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\MarketViewer-Server.vbs` runs `powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\Users\Admin\.cloudflared\mv-server.ps1` via `WScript.Shell.Run ..., 0, False` — silent, no console window or taskbar flash, no admin needed (runs at logon).
+- **Launcher (`mv-server.ps1`):** resolves `C:\Program Files\nodejs\node.exe` (or PATH), checks `http://127.0.0.1:5173/api/provider` and skips duplicate starts, launches `node server.mjs` via `Start-Process -WindowStyle Hidden` with stdout/stderr redirected to `mv-server-out.log` / `mv-server-err.log`, waits up to 10 s for the server to answer, and writes status to `mv-server.log`.
+- **Verified:** stopped the old server, triggered `MarketViewer-Server.vbs` via `wscript.exe` → new hidden node PID 8260, HTTP 200 on `/api/provider`, EnumWindows shows only a hidden window (`IsWindowVisible=False`); second VBS run logged "Already running; skipped duplicate start." with one node process.
+- **Docs:** DEPLOY.md logon-autostart table + stop/restart commands; `log/LOG.md` this entry.
+
 <!-- NEXT -->

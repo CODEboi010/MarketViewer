@@ -56,14 +56,17 @@ launchers already set up on this machine:
 
 | File | Purpose |
 |---|---|
-| `C:\Users\Admin\.cloudflared\mv-server.ps1` | starts `node server.mjs` hidden |
+| `C:\Users\Admin\.cloudflared\mv-server.ps1` | starts `node server.mjs` hidden (absolute node path, duplicate guard, startup/response log) |
+| `C:\Users\Admin\.cloudflared\mv-server.log` / `mv-server-err.log` | launcher status and server stdout/stderr (check these if the page does not load) |
 | `C:\Users\Admin\.cloudflared\mv-tunnel.ps1` | starts the quick tunnel hidden, clears the old log first |
-| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\MarketViewer-Server.vbs` | runs the server launcher at logon |
+| `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\MarketViewer-Server.vbs` | runs the server launcher hidden at logon (`WScript.Shell.Run ..., 0, False` — no window, no flash) |
 | `…\Startup\MarketViewer-Tunnel.vbs` | runs the tunnel launcher at logon |
 
 **Rules of this path:**
 
-- Your PC must be **on and logged in** for the site to be reachable.
+- Your PC must be **on and logged in** for the site to be reachable (Startup folder runs at logon; an "At startup" Task Scheduler task that runs before login requires administrator privileges).
+- The launcher checks `http://127.0.0.1:5173/api/provider` first, so logging in again or running it twice never spawns a duplicate server. Node is launched with `-WindowStyle Hidden` and output redirected to `.cloudflared\mv-server-out.log` / `mv-server-err.log`; nothing visible appears on screen or in the taskbar.
+- To stop it: `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where CommandLine -match 'server\.mjs' | Stop-Process -Force`. To start it again immediately without rebooting: double-click `MarketViewer-Server.vbs` in the Startup folder (or `wscript.exe "<path>"`).
 - Quick-tunnel URLs are random and **change on every restart** — the current
   URL is always the last `https://….trycloudflare.com` line in
   `C:\Users\Admin\.cloudflared\tunnel.log`.
