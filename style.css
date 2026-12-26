@@ -371,6 +371,22 @@ input:focus, textarea:focus, select:focus { border-color: var(--accent); box-sha
 .bo-pattern { flex: 1 1 90px; min-width: 0; font-size: 12px; color: #55596a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bo-row-sub { font-size: 11.5px; color: #55596a; font-variant-numeric: tabular-nums; line-height: 1.45; overflow-wrap: anywhere; }
 .bo-row-sub b { color: #131722; font-weight: 700; }
+/* Add scan stocks (results or filtered-out) to any watchlist (Matches column) */
+.ai-wl-bar { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 12px 10px; border-bottom: 1px solid #e0e3eb; background: #fbfcfe; }
+.ai-wl-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.ai-wl-row select { min-width: 0; font-size: 11.5px; padding: 5px 3px; border: 1px solid #d1d4dc; border-radius: 6px; background: #fff; color: #131722; }
+#ai-wl-source { flex: 0 1 auto; max-width: 48%; }
+#ai-wl-target { flex: 1 1 0; }
+.ai-wl-arrow { flex: none; color: #787b86; font-size: 12px; }
+.ai-wl-row2 { flex-wrap: wrap; row-gap: 4px; }
+.ai-wl-add { flex: none; padding: 6px 10px; font-size: 12px; font-weight: 600; border: 1px solid var(--accent); border-radius: 6px; background: var(--accent); color: #fff; white-space: nowrap; }
+.ai-wl-add:hover:not(:disabled) { background: var(--accent-hover); }
+.ai-wl-add:disabled { opacity: .45; cursor: not-allowed; }
+.ai-wl-status { flex: 1 1 100%; min-width: 0; font-size: 11px; line-height: 1.4; color: #55596a; overflow-wrap: anywhere; }
+.ai-wl-status:empty { display: none; }
+body.ui-dark .ai-wl-bar { background: var(--ui-surface); border-color: var(--ui-border); }
+body.ui-dark .ai-wl-row select { background: var(--ui-bg); color: var(--ui-text); border-color: var(--ui-border-strong); }
+body.ui-dark .ai-wl-arrow, body.ui-dark .ai-wl-status { color: var(--ui-muted); }
 /* source pill + pane-gap control (home top bar & screener Extra Options) */
 .source-badge { display: inline-flex; align-items: center; padding: 5px 10px; border-radius: 999px; background: #f0f3fa; border: 1px solid #d5ddf2; color: #131722; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .source-badge:empty { display: none; }
@@ -412,6 +428,7 @@ body.ui-dark .gap-val { color: var(--ui-muted); }
   .ai-scan-chart { border-right: 0; }
   .ai-scan-main { grid-column: 1 / -1; border-top: 1px solid #e0e3eb; }
   .ai-scan-main-head { padding: 8px 14px; }
+  .ai-wl-bar { padding: 8px 14px 10px; }
   .ai-scan-results { padding: 8px 14px 12px; }
   body.ui-dark .ai-scan-main { border-color: var(--ui-border); }
 }
@@ -1036,8 +1053,10 @@ body.ui-dark .sr-tag { background: #2a2f3a; color: var(--ui-muted); }
   .ai-scan-modal { padding: 0; }
   .modal-card { width: 100%; max-height: 92vh; max-height: 92dvh; }
   .ai-scan-card { height: 100vh; height: 100dvh; max-height: none; }
-  .ai-scan-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(240px, 1fr) minmax(120px, 26vh); overflow: hidden; }
-  .ai-scan-side { border-right: 0; border-bottom: 1px solid #e0e3eb; overflow: visible; }
+  /* Phone: controls, chart and matches each get their own fixed-height band;
+     the controls pane scrolls inside its band instead of painting over the chart. */
+  .ai-scan-body { grid-template-columns: 1fr; grid-template-rows: minmax(0, 32vh) minmax(120px, 1fr) minmax(120px, 30vh); grid-template-rows: minmax(0, 32dvh) minmax(120px, 1fr) minmax(120px, 30dvh); overflow: hidden; }
+  .ai-scan-side { border-right: 0; border-bottom: 1px solid #e0e3eb; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 12px 14px 16px; }
   .ai-scan-side textarea { flex: none; min-height: 110px; }
   .ai-scan-chart { border-right: 0; }
   .ai-scan-main { grid-column: auto; min-height: 0; }

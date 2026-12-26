@@ -355,6 +355,21 @@ exchange-grade real time without authenticated Dhan credentials.
   (cached daily bars evaluate again in under a second). No screener guarantees
   a successful breakout; false breakouts and low liquidity are the user's to
   judge
+- **Add scan stocks to a watchlist:** the bar above the Matches column picks
+  which stocks to add — **Matched (N)** (the rows shown) or **Filtered (N)**
+  (stocks the scan evaluated and excluded: Screener conditions that failed, or
+  Breakout Scanner stocks that missed the minimum score / pattern / weekly
+  filter once the scan finishes) — then the target watchlist (every list with
+  its live count) or **＋ New watchlist…** (prompts for a name, defaulting to
+  e.g. "Breakout 25 Dec"; the list is created and filled in one step and
+  becomes the active list). **＋ Add N to watchlist** adds them without
+  switching away from the list you are viewing; duplicates are skipped and the
+  1,000-symbol cap is respected, with the exact added / already-there / skipped
+  counts reported in the bar and a toast, after which the list selector, counts
+  and quotes refresh. Stocks skipped for insufficient history (<260 bars) or
+  failed loads are not counted as filtered out. Saved screeners cache their
+  filtered-out stocks alongside their matches, so the bar also works on cached
+  results
 
 ### AI Chat
 
@@ -495,6 +510,9 @@ Drawings support:
 - Multiple named watchlists
 - Create, rename, switch, and delete watchlists
 - Up to 20 lists and 1000 symbols per list
+- Scan results can be added straight to any list (or a brand-new list) from the
+  AI Screener / Breakout Scanner Matches column — matched stocks or the stocks
+  filtered out by the scan (see AI Screener)
 - Import pasted symbols (from the **⚙ Settings** panel)
 - Upload `.txt` or `.csv` (from the **⚙ Settings** panel)
 - Optional Google Sheets sync (Settings → Watchlist & sidebar): keeps the

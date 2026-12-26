@@ -827,6 +827,17 @@ plot(slow, "Slow EMA", color.red)
       </section>
       <section class="ai-scan-main">
         <div class="ai-scan-main-head"><span class="set-sub">Matches</span><span id="ai-scan-count" class="ai-scan-count"></span></div>
+        <div class="ai-wl-bar" id="ai-wl-bar">
+          <div class="ai-wl-row">
+            <select id="ai-wl-source" title="Which stocks from the scan to add" aria-label="Stocks to add to watchlist"></select>
+            <span class="ai-wl-arrow" aria-hidden="true">→</span>
+            <select id="ai-wl-target" title="Watchlist to add them to" aria-label="Target watchlist"></select>
+          </div>
+          <div class="ai-wl-row ai-wl-row2">
+            <button id="ai-wl-add" type="button" class="ai-wl-add" disabled>＋ Add to watchlist</button>
+            <span id="ai-wl-status" class="ai-wl-status" aria-live="polite"></span>
+          </div>
+        </div>
         <div id="ai-scan-results" class="ai-scan-results"></div>
       </section>
     </div>

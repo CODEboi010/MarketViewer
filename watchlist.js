@@ -240,6 +240,33 @@ window.AM = window.AM || {};
       return list;
     }
 
+    /* Add symbols to any list by id without switching the sidebar view (the
+       active list is used when id is missing/unknown). Returns exact counts so
+       callers can report what happened: { list, added, existing, skipped, capped, invalid }. */
+    addToList(id, symbols) {
+      const act = this._activeList();
+      if (act) act.symbols = this.symbols;
+      const t = (id && this.lists.find((l) => l.id === id)) || act;
+      if (!t) return null;
+      const mine = t.id === this.activeId;
+      const dest = mine ? this.symbols : (t.symbols || (t.symbols = []));
+      const raw = Array.isArray(symbols) ? symbols.map((s) => String(s)) : String(symbols || '').split(/[\s,;]+/);
+      const parsed = parseSymbols(raw.join(' '));
+      const have = new Set(dest);
+      let added = 0, existing = 0, skipped = 0, capped = false;
+      for (const s of parsed) {
+        if (have.has(s)) { existing++; continue; }
+        if (dest.length >= 1000) { capped = true; skipped++; continue; }   // same hard cap as add()
+        dest.push(s); have.add(s); added++;
+        if (mine && !this.prices.has(s)) this.prices.set(s, emptyEntry());
+      }
+      if (added) {
+        this._save();
+        if (mine) this.render();
+      }
+      return { list: t, added, existing, skipped, capped, invalid: raw.length - parsed.length };
+    }
+
     /* Replace the active list's symbols in place (used by the Google Sheets
        sync). Keeps the array identity shared with the list object. */
     setSymbols(symbols) {

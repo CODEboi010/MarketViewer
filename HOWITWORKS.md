@@ -888,6 +888,39 @@ failures and 0.8 s warm on the server. In the browser, a warm-cache Breakout
 scan finishes in ~3–9 s, a cold one in ~7–22 s; an AI Screener history scan
 ~5–24 s cold and ~0.3–0.9 s warm.
 
+**Add scanned stocks to a watchlist.** Directly under the Matches heading sits
+`#ai-wl-bar`: `#ai-wl-source` (`Matched (N)` / `Filtered (N)`), `#ai-wl-target`
+(every `watchlist.listsInfo()` entry with its count plus `__new` "＋ New
+watchlist…"), `#ai-wl-add`, and `#ai-wl-status`. `runAiScan()` fills `matched`
+and `rejected` sets; `runBreakoutScan()` keeps qualifying rows in `results` and
+every evaluated row that fails score/pattern/weekly in `filtered` (stocks under
+260 bars stay in `skipped`, and failed loads / `evalFailed` are not
+classified). `boPaint(results, total, note, filtered, complete)` and
+`aiPaint(result, total, note, histQuotes, filtered)` publish symbol lists via
+`aiSetResults(matched, filtered, complete)`, which calls `aiWlRefresh()`.
+Streaming repaints pass `complete = false`, so the Filtered option stays
+disabled (`Filtered (…)`) until the scan finishes. `aiWlRefresh()` rebuilds the
+target `<select>` only when asked (`aiWlRefresh(true)` on `openAiScan()`,
+`setAiTab()`, and after adding) so streaming progress cannot reset an open
+dropdown; `#ai-wl-source` sizes to its text (≤48%) and `#ai-wl-target` takes
+the rest, with full text mirrored into `title` tooltips. Saved screeners
+persist `filtered` beside `matches` in `am-fast-screeners-v1`
+(`clearAiMatchesForActive()` drops both; `storeAiMatchesForActive()` and
+`aiLastResults` keep both), and cached loads (`aiPaintCachedMatches()`,
+`applySavedScreener()`) restore it for the bar. `aiAddResultsToWatchlist()`
+handles a new-list target itself: it prompts with a dated default (`Breakout
+DD Mon` / `Screener DD Mon`), checks the 20-list limit, reuses an existing
+case-insensitive name or calls `watchlist.createList()`, then adds through
+`watchlist.addToList(id, symbols)` — a `Watchlist` method that appends to the
+target list without changing `activeId` unless the target is the active list,
+dedupes against the target, stops at the 1,000-symbol hard cap, and returns
+`{list, added, existing, skipped, capped, invalid}`. The handler then refreshes
+`refreshWlSelect()`, `pollQuotes()`, `paintWlDetail()` and the bar, and prints
+the exact counts (added / already there / skipped at cap) in `#ai-wl-status`
+and a toast; existing-list targets keep the currently active sidebar list
+untouched. The bar is styled for light and dark themes
+(`body.ui-dark .ai-wl-*`).
+
 **Top-bar Menu and full-page features.** `#extra-menu-btn` (first control in
 `#tb-strip` after the mobile Watchlist drawer button) toggles `#extra-menu`
 (`.topbar-menu.extra-menu`, `role="menu"`): News, Portfolio, Calendar, Alerts,
@@ -1173,7 +1206,11 @@ query with `matchMedia` (`isMobileLayout()`).
   (`--side-detail-h`), so the stock data below the watchlist can be resized on
   phones too; the same limit is exposed by the Settings slider.
 - The AI Screener workspace is always full-screen: two columns above 820 px,
-  one stacked column below.
+  one stacked column below. On phones (≤820 px wide or ≤500 px tall) the three
+  bands are sized `minmax(0, 32dvh) / minmax(120px, 1fr) / minmax(120px, 30dvh)`
+  with `.ai-scan-side` scrolling inside its band (`overflow-y: auto`) instead of
+  painting over the chart; the add-to-watchlist bar sits above the scrolling
+  matches list and keeps its selects usable at 16 px font
 
 ## 20. Honest limitations
 

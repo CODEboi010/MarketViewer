@@ -5272,11 +5272,12 @@ function applyPaneGap(gap) {
     } catch { /* fall back */ }
     return aiWatchlistUnion();
   }
-  function boPaint(results, total, note) {
+  function boPaint(results, total, note, filtered, complete) {
     const host = $('#ai-scan-results'); if (!host) return;
     host.textContent = '';
     const count = $('#ai-scan-count'); if (count) count.textContent = results.length + ' of ' + total + ' stocks';
     const bc = $('#ai-bo-count'); if (bc) bc.textContent = results.length ? results.length + ' breakout' + (results.length === 1 ? '' : 's') : '';
+    aiSetResults(results.map((r) => r.sym), (filtered || []).map((r) => r.sym), !!complete);
     if (!results.length) { host.innerHTML = '<div class="hint"></div>'; host.firstChild.textContent = 'No breakout matches.' + note; return; }
     const f = (v) => v == null || !Number.isFinite(v) ? '—' : AM.fmtPrice(v);
     const n2 = (v) => v == null || !Number.isFinite(v) ? '—' : v.toFixed(1);
@@ -5311,10 +5312,11 @@ function applyPaneGap(gap) {
     if (!syms.length) { boStatus('No symbols to scan — add watchlist symbols or choose All NSE stocks.'); return; }
     const seq = ++boSeq;
     const host = $('#ai-scan-results'); if (host) host.textContent = '';
+    aiSetResults([], [], false);
     const stopBtn = $('#ai-bo-stop'); if (stopBtn) stopBtn.hidden = false;
     boStatus('Fetching 2 years of daily history… 0/' + syms.length);
     const t0 = performance.now();
-    const results = [];
+    const results = [], filtered = [];
     let failed = 0, skipped = 0, evalFailed = 0, lastPaint = 0;
     const onEntry = (sym, h) => {
       try {
@@ -5325,6 +5327,7 @@ function applyPaneGap(gap) {
         if (patSel === 'pattern_only') patOk = r.patterns.some((p) => p.bullish && p.confirmed);
         else if (patSel !== 'any') patOk = r.patterns.some((p) => p.id === patSel);
         if (r.score >= minScore && patOk && (!weeklyRequired || r.weeklyConfirm)) results.push(r);
+        else filtered.push(r);
       } catch { evalFailed++; }
     };
     const onProgress = (done, total, failedN) => {
@@ -5333,7 +5336,7 @@ function applyPaneGap(gap) {
       const now = performance.now();
       if (results.length && now - lastPaint > 450) {
         lastPaint = now;
-        boPaint(results.slice().sort((a, b) => b.score - a.score), total, '');
+        boPaint(results.slice().sort((a, b) => b.score - a.score), total, '', null, false);
       }
     };
     // 2 years of daily bars (~495): enough for the 260-bar minimum, SMA200,
@@ -5343,10 +5346,11 @@ function applyPaneGap(gap) {
     if (seq !== boSeq) return;
     results.sort((a, b) => b.score - a.score || b.relVol - a.relVol);
     const noteBits = [];
+    if (filtered.length) noteBits.push(filtered.length.toLocaleString('en-IN') + ' filtered out by score/pattern/weekly.');
     if (skipped) noteBits.push(skipped + ' skipped (under 260 daily bars).');
     failed = res.failed + evalFailed;
     if (failed) noteBits.push(failed + ' could not be loaded.');
-    boPaint(results, syms.length, noteBits.length ? ' ' + noteBits.join(' ') : '');
+    boPaint(results, syms.length, noteBits.length ? ' ' + noteBits.join(' ') : '', filtered, true);
     let added = 0;
     if ($('#ai-bo-alerts')?.checked !== false) {
       for (const r of results) {
@@ -5426,6 +5430,117 @@ function applyPaneGap(gap) {
     } catch { /* fall back to watchlists */ }
     return { syms: aiWatchlistUnion(), label: 'watchlist (NSE list unavailable)' };
   }
+  /* ---- Add scan stocks (matched results or filtered-out stocks) to any
+     watchlist, or create a new watchlist and add them to it. ---- */
+  const aiResults = { matched: [], filtered: [], complete: false };
+  let aiWlSource = '', aiWlTarget = '', aiActiveTab = 'screener';
+  function aiWlSetStatus(msg) { const el = $('#ai-wl-status'); if (el) el.textContent = msg || ''; }
+  function aiWlRefreshTargets() {
+    const sel = $('#ai-wl-target'); if (!sel) return;
+    const infos = watchlist.listsInfo();
+    sel.textContent = '';
+    for (const info of infos) {
+      const o = document.createElement('option');
+      o.value = info.id;
+      o.textContent = info.name + ' (' + info.count.toLocaleString('en-IN') + ')';
+      sel.appendChild(o);
+    }
+    const nw = document.createElement('option');
+    nw.value = '__new'; nw.textContent = '＋ New watchlist…';
+    sel.appendChild(nw);
+    const has = (v) => !!v && [...sel.options].some((o) => o.value === v);
+    if (!has(aiWlTarget)) aiWlTarget = has(watchlist.activeId) ? watchlist.activeId : (infos[0]?.id || '__new');
+    sel.value = aiWlTarget;
+    sel.title = sel.selectedOptions[0]?.textContent || '';
+  }
+  function aiWlRefresh(rebuildTargets) {
+    const src = $('#ai-wl-source'), btn = $('#ai-wl-add'), tgt = $('#ai-wl-target');
+    if (!src || !btn) return;
+    // Only rebuild the target list on demand: streaming scan progress repaints
+    // must never reset an open watchlist dropdown.
+    if (!tgt) return;
+    if (rebuildTargets || !tgt.options.length) aiWlRefreshTargets();
+    const m = aiResults.matched, f = aiResults.filtered, complete = !!aiResults.complete;
+    const fmt = (n) => n.toLocaleString('en-IN');
+    src.textContent = '';
+    const mk = (value, text, enabled) => {
+      const o = document.createElement('option');
+      o.value = value; o.textContent = text; o.disabled = !enabled;
+      src.appendChild(o);
+    };
+    mk('matched', 'Matched (' + fmt(m.length) + ')', m.length > 0);
+    mk('filtered', 'Filtered (' + (complete ? fmt(f.length) : '…') + ')', complete && f.length > 0);
+    const usable = (v) => !!v && [...src.options].some((o) => o.value === v && !o.disabled);
+    const pick = usable(aiWlSource) ? aiWlSource : usable('matched') ? 'matched' : usable('filtered') ? 'filtered' : 'matched';
+    src.value = pick;
+    src.title = src.selectedOptions[0]?.textContent || '';
+    const n = pick === 'filtered' ? (complete ? f.length : 0) : m.length;
+    btn.disabled = !n;
+    btn.textContent = n ? '＋ Add ' + fmt(n) + ' to watchlist' : '＋ Add to watchlist';
+  }
+  function aiSetResults(matched, filtered, complete) {
+    aiResults.matched = (matched || []).slice();
+    aiResults.filtered = (filtered || []).slice();
+    aiResults.complete = !!complete;
+    if (!aiResults.matched.length && !aiResults.filtered.length && !aiResults.complete) aiWlSetStatus('');
+    aiWlRefresh();
+  }
+  function aiAddResultsToWatchlist() {
+    const src = $('#ai-wl-source'), tgt = $('#ai-wl-target');
+    if (!src || !tgt) return;
+    const mode = src.value === 'filtered' ? 'filtered' : 'matched';
+    if (mode === 'filtered' && !aiResults.complete) { aiWlSetStatus('Filtered-out stocks are ready once the scan finishes.'); return; }
+    const syms = (mode === 'filtered' ? aiResults.filtered : aiResults.matched).slice();
+    if (!syms.length) { aiWlSetStatus(mode === 'filtered' ? 'No filtered-out stocks to add.' : 'No matched stocks to add.'); return; }
+    const fmt = (n) => Number(n).toLocaleString('en-IN');
+    let targetId = tgt.value, created = false;
+    if (targetId === '__new') {
+      if (watchlist.lists.length >= 20) {
+        const msg = 'Maximum 20 watchlists — pick an existing watchlist.';
+        showToast(msg); aiWlSetStatus(msg); return;
+      }
+      const def = (aiActiveTab === 'breakout' ? 'Breakout ' : 'Screener ')
+        + new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+      const name = prompt('New watchlist name:', def);
+      if (name === null) return;
+      const clean = (name.trim() || def).slice(0, 40);
+      const same = watchlist.lists.find((l) => l.name.toLowerCase() === clean.toLowerCase());
+      if (same) targetId = same.id;
+      else {
+        const list = watchlist.createList(clean);
+        if (!list) { showToast('Maximum 20 watchlists — pick an existing watchlist.'); return; }
+        created = true; targetId = list.id; aiWlTarget = list.id;
+      }
+    }
+    const res = watchlist.addToList(targetId, syms);
+    if (!res) { showToast('Watchlist not found.'); return; }
+    aiWlTarget = res.list.id;
+    refreshWlSelect();
+    pollQuotes();
+    paintWlDetail(activePane()?.symbol);
+    aiWlRefresh(true);
+    const nm = res.list.name;
+    let msg;
+    if (!res.added) {
+      if (!res.existing) {
+        msg = 'Could not add to "' + nm + '" — the list is full at 1,000 (' + fmt(res.skipped) + ' skipped).';
+      } else if (res.skipped) {
+        msg = 'No new stocks added to "' + nm + '" — ' + fmt(res.existing) + ' already there, ' + fmt(res.skipped) + ' skipped because the list is full at 1,000.';
+      } else {
+        msg = 'All ' + fmt(syms.length) + ' selected stock' + (syms.length === 1 ? ' is' : 's are') + ' already in "' + nm + '".';
+      }
+    } else {
+      msg = created
+        ? 'Created watchlist "' + nm + '" with ' + fmt(res.added) + ' stock' + (res.added === 1 ? '' : 's')
+        : 'Added ' + fmt(res.added) + ' stock' + (res.added === 1 ? '' : 's') + ' to "' + nm + '"';
+      if (res.existing) msg += ' (' + fmt(res.existing) + ' already there)';
+      if (res.skipped) msg += ' — list is full at 1,000, ' + fmt(res.skipped) + ' skipped';
+      msg += '.';
+    }
+    if (res.invalid) msg += ' ' + fmt(res.invalid) + ' invalid/duplicate skipped.';
+    aiWlSetStatus(msg);
+    showToast(msg);
+  }
   function aiPaintRows(host, result, histQuotes) {
     host.textContent = '';
     for (const sym of result) {
@@ -5442,11 +5557,12 @@ function applyPaneGap(gap) {
       host.appendChild(row);
     }
   }
-  function aiPaint(result, total, note, histQuotes) {
+  function aiPaint(result, total, note, histQuotes, filtered) {
     const host = $('#ai-scan-results'); if (!host) return;
     host.textContent = '';
     const count = $('#ai-scan-count');
     if (count) count.textContent = result.length + ' of ' + total + ' stocks';
+    aiSetResults(result, filtered || [], true);
     if (!result.length) { aiStatus('No stock matches all conditions.' + note); return; }
     aiStatus('Scanned ' + total + ' symbol' + (total === 1 ? '' : 's') + '.' + note);
     aiPaintRows(host, result, histQuotes);
@@ -5460,6 +5576,7 @@ function applyPaneGap(gap) {
     const host = $('#ai-scan-results'); if (!host) return;
     host.textContent = '';
     const count = $('#ai-scan-count'); if (count) count.textContent = '';
+    aiSetResults([], [], false);
     const p = aiParseInput();
     if (!p.lines.length) { aiStatus('Add at least one condition.'); return; }
     if (p.bad.length) { aiStatus('Unrecognized: ' + p.bad.join(' | ')); return; }
@@ -5471,7 +5588,10 @@ function applyPaneGap(gap) {
     }
     const { syms, note } = aiTargetSymbols(p.conds, aiWatchlistUnion());
     if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
-    aiPaint(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))), syms.length, note + skipNote);
+    const ok = new Set(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))));
+    const result = syms.filter((s) => ok.has(s));
+    const filtered = syms.filter((s) => !ok.has(s));
+    aiPaint(result, syms.length, note + skipNote, null, filtered);
   }
   function aiHistoryRange(conds) {
     let maxN = 0;
@@ -5497,9 +5617,11 @@ function applyPaneGap(gap) {
       const { syms, note } = aiTargetSymbols(p.conds, aiWatchlistUnion());
       if (!syms.length) { aiStatus(note || 'No symbols to scan.'); return; }
       clearAiMatchesForActive();
-      const result = syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr)));
-      aiPaint(result, syms.length, note + skipNote);
-      storeAiMatchesForActive(result, syms.length);
+      const ok = new Set(syms.filter((s) => p.conds.every((c) => aiEval(s, c.expr))));
+      const result = syms.filter((s) => ok.has(s));
+      const filtered = syms.filter((s) => !ok.has(s));
+      aiPaint(result, syms.length, note + skipNote, null, filtered);
+      storeAiMatchesForActive(result, syms.length, null, filtered);
       return;
     }
     const uni = await aiUniverse();
@@ -5510,10 +5632,11 @@ function applyPaneGap(gap) {
     const seq = ++aiScanSeq;
     const host = $('#ai-scan-results'); if (host) host.textContent = '';
     const count = $('#ai-scan-count'); if (count) count.textContent = '';
+    aiSetResults([], [], false);
     const stopBtn = $('#ai-scan-stop'); if (stopBtn) stopBtn.hidden = false;
     aiStatus('Fetching daily history… 0/' + syms.length + ' (' + range + ')');
     const t0 = performance.now();
-    const matched = new Set();
+    const matched = new Set(), rejected = new Set();
     const histQuotes = new Map();
     const onEntry = (k, h) => {
       try {
@@ -5522,6 +5645,7 @@ function applyPaneGap(gap) {
         const lc = daily[daily.length - 1]?.c, pc = daily[daily.length - 2]?.c;
         if (lc != null) histQuotes.set(k, { price: lc, chg: pc ? ((lc - pc) / pc) * 100 : null });
         if (p.conds.every((c) => aiEval(k, c.expr, ctx))) matched.add(k);
+        else rejected.add(k);
       } catch { /* unusable history for this symbol — skipped */ }
     };
     let lastPaint = 0, painted = -1;
@@ -5532,8 +5656,10 @@ function applyPaneGap(gap) {
       const now = performance.now();
       if (matched.size && matched.size !== painted && now - lastPaint > 350) {
         lastPaint = now; painted = matched.size;
-        if (host) aiPaintRows(host, [...matched], histQuotes);
+        const shown = [...matched];
+        if (host) aiPaintRows(host, shown, histQuotes);
         if (count) count.textContent = matched.size + ' of ' + total + ' stocks so far';
+        aiSetResults(shown, [], false);
       }
     };
     const res = await aiPrefetchHistories(syms, range, () => seq === aiScanSeq, onEntry, onProgress);
@@ -5544,8 +5670,9 @@ function applyPaneGap(gap) {
     const failNote = failed ? ' ' + failed + ' symbol' + (failed === 1 ? '' : 's') + ' could not be loaded.' : '';
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
     const resultSyms = syms.filter((s) => matched.has(s));
-    aiPaint(resultSyms, syms.length, note + skipNote + failNote + ' Done in ' + secs + ' s.', histQuotes);
-    storeAiMatchesForActive(resultSyms, syms.length, histQuotes);
+    const filteredSyms = syms.filter((s) => rejected.has(s));
+    aiPaint(resultSyms, syms.length, note + skipNote + failNote + ' Done in ' + secs + ' s.', histQuotes, filteredSyms);
+    storeAiMatchesForActive(resultSyms, syms.length, histQuotes, filteredSyms);
   }
 
   /* AI Screener opens as its own window (modal), like Fundamentals/News. */
@@ -5555,6 +5682,7 @@ function applyPaneGap(gap) {
     aiModal.hidden = false;
     closeTopPanels('#ai-scan-modal');
     renderAiResults();
+    aiWlRefresh(true);
   }
   function closeAiScan() { if (aiModal) aiModal.hidden = true; }
   $('#ai-scan-btn')?.addEventListener('click', () => { if (aiModal && aiModal.hidden) openAiScan(); else closeAiScan(); });
@@ -5587,6 +5715,7 @@ function applyPaneGap(gap) {
     }
   }
   function setAiTab(name) {
+    aiActiveTab = name;
     document.querySelectorAll('[data-ai-tab]').forEach((b) => {
       const on = b.dataset.aiTab === name;
       b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -5596,6 +5725,7 @@ function applyPaneGap(gap) {
       if (el) el.hidden = t !== name;
     }
     if (name === 'extra') paintAiExtra();
+    aiWlRefresh(true);
   }
   document.querySelectorAll('[data-ai-tab]').forEach((b) => b.addEventListener('click', () => setAiTab(b.dataset.aiTab)));
   $('#ai-layout-gap')?.addEventListener('input', (e) => applyPaneGap(e.target.value));
@@ -5614,6 +5744,12 @@ function applyPaneGap(gap) {
   });
   $('#ai-bo-run')?.addEventListener('click', () => { runBreakoutScan(); });
   $('#ai-bo-stop')?.addEventListener('click', () => { boSeq++; const b = $('#ai-bo-stop'); if (b) b.hidden = true; boStatus('Scan stopped.'); });
+  $('#ai-wl-source')?.addEventListener('change', (e) => { aiWlSource = e.target.value; aiWlRefresh(); });
+  $('#ai-wl-target')?.addEventListener('change', (e) => { aiWlTarget = e.target.value; e.target.title = e.target.selectedOptions[0]?.textContent || ''; });
+  $('#ai-wl-target')?.addEventListener('pointerdown', aiWlRefreshTargets);
+  $('#ai-wl-target')?.addEventListener('focus', aiWlRefreshTargets);
+  $('#ai-wl-add')?.addEventListener('click', aiAddResultsToWatchlist);
+  aiWlRefresh(true);
   $('#ai-scan-results')?.addEventListener('click', (e) => {
     const row = e.target.closest('.ai-match'); if (!row) return;
     aiOpenChart(row.dataset.sym);
@@ -5636,7 +5772,7 @@ function applyPaneGap(gap) {
     const all = loadSavedScreeners();
     const rec = all[aiActiveScreener];
     if (!rec || !Array.isArray(rec.matches)) return;
-    delete rec.matches; delete rec.matchQuotes; delete rec.matchTotal; delete rec.scannedAt;
+    delete rec.matches; delete rec.matchQuotes; delete rec.matchTotal; delete rec.scannedAt; delete rec.filtered;
     all[aiActiveScreener] = rec;
     persistSavedScreeners(all);
     renderSavedScreeners();
@@ -5656,19 +5792,20 @@ function applyPaneGap(gap) {
     return mq;
   }
   let aiLastResults = null;
-  function storeAiMatchesForActive(resultSyms, total, histQuotes) {
+  function storeAiMatchesForActive(resultSyms, total, histQuotes, filteredSyms) {
     // Remember the latest scan even before the screener is named, so saving
-    // right after a scan keeps its matches.
+    // right after a scan keeps its matches (and its filtered-out stocks).
     aiLastResults = {
       conds: $('#ai-cond-input')?.value || '',
       universe: $('#ai-universe')?.value || 'all',
-      syms: resultSyms.slice(), total, histQuotes,
+      syms: resultSyms.slice(), filtered: (filteredSyms || []).slice(), total, histQuotes,
     };
     if (!aiActiveScreener || !Array.isArray(resultSyms)) return;
     const all = loadSavedScreeners();
     const rec = all[aiActiveScreener];
     if (!rec) return;
     rec.matches = resultSyms.slice();
+    rec.filtered = (filteredSyms || []).slice();
     rec.matchQuotes = aiMatchQuotes(resultSyms, histQuotes);
     rec.matchTotal = total;
     rec.scannedAt = Date.now();
@@ -5682,7 +5819,7 @@ function applyPaneGap(gap) {
     const hq = new Map(Object.entries(rec.matchQuotes || {}));
     const when = rec.scannedAt ? new Date(rec.scannedAt).toLocaleString('en-IN') : '';
     aiPaint(rec.matches, rec.matchTotal || rec.matches.length,
-      ' (cached results' + (when ? ' from ' + when : '') + ' — Scan now to refresh)', hq);
+      ' (cached results' + (when ? ' from ' + when : '') + ' — Scan now to refresh)', hq, rec.filtered || []);
     return true;
   }
   function aiDeactivateIfEdited() {
@@ -5757,6 +5894,7 @@ function applyPaneGap(gap) {
     const rec = { conds, universe: $('#ai-universe')?.value || 'all', auto: !!$('#ai-auto')?.checked, savedAt: Date.now() };
     if (aiLastResults && aiLastResults.conds === conds && aiLastResults.universe === rec.universe) {
       rec.matches = aiLastResults.syms.slice();
+      rec.filtered = (aiLastResults.filtered || []).slice();
       rec.matchQuotes = aiMatchQuotes(aiLastResults.syms, aiLastResults.histQuotes);
       rec.matchTotal = aiLastResults.total;
       rec.scannedAt = Date.now();
