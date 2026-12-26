@@ -3,7 +3,7 @@
 MarketViewer is a lightweight, TradingView-style charting application for
 Indian markets. It runs locally in a browser, uses real market data, supports
 multi-chart layouts, indicators, Pine Script, drawings, alerts, watchlists,
-replay, comparison overlays, and an optional TradingView chart engine.
+replay, comparison overlays, and indicators.
 
 It is intentionally built with browser JavaScript, HTML, CSS, and Node.js
 built-ins. There is no frontend framework, build step, tracker, or root-level
@@ -136,9 +136,12 @@ exchange-grade real time without authenticated Dhan credentials.
   outside click). Every non-second interval is built from real provider
   candles (aggregation server-side and in the direct-Yahoo fallback), so no
   synthetic sub-minute data is ever used.
-- History depth: 10 years of daily and weekly bars (~2,470 daily candles),
-  2 years of hourly, and each intraday interval's full provider window
-  (60 days of 2m/5m/10m/15m/30m/45m, 7 days of 1m/3m)
+- History depth: 10 years of daily and weekly bars (~2,470 daily candles /
+  ~522 weekly candles), 2 years of hourly, and each intraday interval's full
+  provider window (60 days of 2m/5m/10m/15m/30m/45m, 7 days of 1m/3m)
+- **10Y** button in the top bar switches the active chart to 1W and zooms out
+  so all ~10 years of real weekly bars fit in one chart (2016–2026 for NSE
+  equities, with dividend/split markers and real corporate-action history)
 - Dividend and split markers: small circles on the bottom of the price pane
   (blue **D** for dividend, orange **S** for split, TradingView-style) with
   hover tooltips showing the amount, for example `Dividend ₹6.00`, or the
@@ -326,13 +329,19 @@ exchange-grade real time without authenticated Dhan credentials.
   Supertrend, BB, RSI, MACD, SMA 200, Volume), grid/last-line toggles, and
   drawing tools (select/trend/hline/vline/rectangle/fib/brush/text) that share
   the same per-symbol drawing store and settings popup as the home chart
+- Clicking the **⌕** search icon (or focusing the top-bar symbol box) opens a
+  **full-screen search popup** with a large search bar, market filter pills
+  (All / NSE / BSE / MCX / Indices / Funds), and all ~2,600 NSE listed stocks
+  in a card grid; every card shows the company's logo badge (initials derived
+  from its listed company name, or a logo image when supplied) alongside the
+  symbol, company name, and exchange. Typing filters symbols and company names
+  instantly and enriches matches with live `/api/ism/search` and real quote
+  company names. Clicking a card loads that symbol on the chart and closes the
+  popup (`Escape` or × also closes it)
 - The workspace side panel is tabbed: **Screener** (conditions above),
   **Breakout Scanner**, and **Extra Options**. On the home top bar the six
   features (News / Portfolio / Calendar / Alerts / Replay / Pine Editor) live
-  behind one **⋮ Menu** button, each opening a full-page area; the top bar also
-  carries the chart-engine toggle (My chart / TradingView), a live
-  price/source pill (`#source-badge`), and a **Gap** slider for pane spacing —
-  the same controls mirrored in **Extra Options**
+  behind one **⋮ Menu** button, each opening a full-page area
 - **Breakout Scanner** implements a daily-candle breakout score out of 100
   (bullish SMA alignment, Supertrend, weekly-high and monthly-high breakouts
   against the exact highs of the last completed IST week/month, 52-week
@@ -421,6 +430,8 @@ all panes.
 - EMA 20/50 bullish or bearish cross
 - Price crossing above/below EMA 20 or SMA 200
 - Alerts are checked against live quotes and loaded pane candles
+- **One-shot alerts:** an alert rings once on trigger, moves to History, and
+  is removed from Active alerts so it cannot ring again
 - Sound buzzer, toast, optional browser notifications, and a trigger history
 - Indicator alerts use the timeframe active when the alert was created
 - **⋮ Menu → Alerts** opens a full-page alerts manager (the same one also
@@ -556,7 +567,8 @@ Drawings support:
 ### Alerts
 
 Price alerts can be created from the Alerts section in Settings or from the
-chart context menu. When an alert crosses its target, MarketViewer:
+chart context menu. When an alert crosses its target, MarketViewer rings once,
+deletes it from Active alerts (so it never fires again), and:
 
 - Shows an in-app toast
 - Plays a three-tone browser buzzer when audio is allowed
@@ -604,19 +616,6 @@ slow = ta.ema(close, 21)
 plot(fast, "Fast EMA", color.blue)
 plot(slow, "Slow EMA", color.red)
 ```
-
-### TradingView engine
-
-The engine switch can load TradingView's official free embedded widget on
-demand. It is separate from the local canvas engine:
-
-- The local engine supports MarketViewer indicators, drawings, replay, and
-  local Pine
-- The TradingView widget provides its own TradingView studies UI
-- Indian symbols may need BSE-style mapping in the widget
-- The free widget may provide daily/end-of-day Indian data rather than
-  intraday data
-- Local Pine scripts do not transfer into the embedded widget
 
 ## Controls and shortcuts
 

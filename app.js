@@ -29,7 +29,6 @@
     accent: initialAccent,
     customColors: { ...(savedSize.customColors || {}) },   // { bg, grid, text, up, down } hex overrides
     enabled: {},
-    engine: 'canvas',          // 'canvas' | 'tv'
     seq: 0,
     activeIdx: 0,
     replay: { on: false, playing: false, idx: 0, timer: null, speed: 1 },
@@ -147,7 +146,6 @@
     p.legendEl.textContent = c ? `${p.symbol} ${p.tf} · ${AM.fmtPrice(c.c)}` : `${p.symbol} ${p.tf}`;
   }
   function paintBadge() {
-    if (state.engine === 'tv') return;
     const p = activePane(); const b = p?.info; if (!b) return;
     const q = state.quote;
     const freshQ = q && Date.now() - q.at < 20000;
@@ -523,7 +521,6 @@
       return c[key];
     }
     for (const a of mine) {
-      if (now - (a.lastFired || 0) <= 60000) continue;
       const type = a.type || 'price';
       let hit = false, detail = '';
       if (type === 'price') {
@@ -564,7 +561,8 @@
         }
       }
       if (!hit) continue;
-      a.lastFired = now; changed = true;
+      /* One-shot alert: ring once, then remove from active alerts (moved to history). */
+      alerts = alerts.filter((x) => x.id !== a.id); changed = true;
       const label = alertLabel(a);
       const msg = `🔔 ${label} — ${detail}`;
       alertHistory.push({ id: now + Math.random(), sym: a.sym, type, label, price: a.price ?? a.value, triggerPrice: price ?? null, dir: a.dir || null, detail, at: now });
@@ -753,67 +751,11 @@
     if (now - fpsAt > 500) {
       const fps = Math.round(frames * 1000 / (now - fpsAt));
       const bars = panes.reduce((a, p) => a + p.candles.length, 0);
-      if (CFG.showPerfHud && state.engine !== 'tv') hud.textContent = `${fps} fps · draw ${drawMs.toFixed(1)}ms · ${draws} draws/0.5s · ${bars} bars`;
+      if (CFG.showPerfHud) hud.textContent = `${fps} fps · draw ${drawMs.toFixed(1)}ms · ${draws} draws/0.5s · ${bars} bars`;
       frames = 0; draws = 0; fpsAt = now;
     }
   }
   requestAnimationFrame(loop);
-
-  /* ---------------- TradingView engine ---------------- */
-  let tvScriptPromise = null, tvSeq = 0;
-  const TV_INTERVAL = {
-    '1m': '1', '2m': '2', '3m': '3', '5m': '5', '10m': '10', '15m': '15', '30m': '30', '45m': '45',
-    '1H': '60', '2H': '120', '3H': '180', '4H': '240',
-    '1D': 'D', '1W': 'W', '1M': 'M', '3M': '3M', '6M': '6M', '12M': '12M',
-  };
-  function tvSymbol(sym) {
-    const s = sym.toUpperCase();
-    // Verified live (13 Dec 2026): free widget rejects NSE:*, accepts BSE:* daily end-of-day.
-    if (s === 'SENSEX') return 'BSE:SENSEX';
-    if (s === 'BTC') return 'BINANCE:BTCUSDT';
-    if (s === 'ETH') return 'BINANCE:ETHUSDT';
-    if (CFG.knownIndices.includes(s)) return 'NSE:' + s;
-    return 'BSE:' + s;
-  }
-  function loadTvScript() {
-    if (window.TradingView) return Promise.resolve();
-    if (!tvScriptPromise) {
-      tvScriptPromise = new Promise((resolve, reject) => {
-        const s = document.createElement('script');
-        s.src = 'https://s3.tradingview.com/tv.js';
-        s.onload = resolve; s.onerror = reject;
-        document.head.appendChild(s);
-      });
-    }
-    return tvScriptPromise;
-  }
-  async function renderTvWidget(sym, tf) {
-    const my = ++tvSeq;
-    try { await loadTvScript(); }
-    catch (e) { badge.textContent = 'TradingView failed to load — back to canvas'; setEngine('canvas'); return; }
-    if (my !== tvSeq || state.engine !== 'tv') return;
-    $('#tv-container').innerHTML = '';
-    const tsym = tvSymbol(sym);
-    new window.TradingView.widget({
-      autosize: true, symbol: tsym,
-      interval: tsym.startsWith('BSE:') ? 'D' : (TV_INTERVAL[tf] || '5'),
-      timezone: 'Asia/Kolkata', theme: 'dark', style: '1', locale: 'en',
-      toolbar_bg: '#0e1217', enable_publishing: false, allow_symbol_change: true,
-      container_id: 'tv-container',
-    });
-  }
-  function setEngine(engine) {
-    state.engine = engine;
-    document.querySelectorAll('#engine-group button').forEach((b) => b.classList.toggle('on', b.dataset.engine === engine));
-    $('#panes').hidden = engine === 'tv';
-    $('#tv-host').hidden = engine !== 'tv';
-    const fdb = $('#float-drawbar'); if (fdb) fdb.hidden = engine === 'tv';
-    if (engine !== 'tv') clampDrawBar();
-    hud.style.display = (engine === 'tv' || !CFG.showPerfHud) ? 'none' : '';
-    const p = activePane();
-    if (engine === 'tv') { if (p) loadSymbol(p.symbol, state.tf); }
-    else { recomputeAll(); if (!panes.some((x) => x.candles.length)) loadAllPanes(); }
-  }
 
   /* ---------------- pane construction ---------------- */
   const PANE_DEFAULTS = [
@@ -1114,7 +1056,7 @@
     p.aborter = new AbortController();
     const isActive = p === activePane();
     if (isActive) { state.tf = p.tf; syncTfUi(); }
-    if (isActive && state.engine === 'canvas') { loadingEl.hidden = false; badge.textContent = 'loading…'; badge.classList.remove('demo'); const errEl = $('#data-error'); if (errEl) errEl.hidden = true; }
+    if (isActive) { loadingEl.hidden = false; badge.textContent = 'loading…'; badge.classList.remove('demo'); const errEl = $('#data-error'); if (errEl) errEl.hidden = true; }
     document.querySelectorAll('.wl-row').forEach((r) => r.classList.toggle('active', r.dataset.sym === p.symbol && isActive));
     try {
       const r = await AM.getCandles(p.symbol, tf, p.aborter.signal);
@@ -1127,11 +1069,12 @@
       // zoomed-in 1m/5m spacing from the previous symbol or timeframe.
       if (['4H', '1W', '1M', '3M', '6M', '12M'].includes(tf)) {
         const plotW = p.chart.plotW();
-        p.chart.spacing = Math.max(4, Math.min(18, (plotW / Math.max(1, p.candles.length)) * 0.86));
+        p.chart.spacing = Math.max(2.5, Math.min(18, (plotW / Math.max(1, p.candles.length)) * 0.86));
       } else {
         // Do not carry a zoomed-out long-timeframe spacing into intraday data.
         p.chart.spacing = 9;
       }
+      if (p._fitOnLoad) { p._fitOnLoad = false; p.chart.fitAll(); }
       p.version++;
       p.info = { source: r.source, asOf: r.asOf || r.candles[r.candles.length - 1].t, price: r.price || r.candles[r.candles.length - 1].c, prevClose: r.prevClose };
       p.chart.offset = 0; p.chart.hoverIdx = -1;
@@ -1180,20 +1123,6 @@
     symbol = (AM.parseSymbols(String(symbol))[0] || String(symbol)).toUpperCase();
     tf = tf || p.tf || state.tf;
     p.tf = tf; state.tf = tf; syncTfUi();
-    if (state.engine === 'tv') {
-      p.symbol = symbol;
-      loadingEl.hidden = true;
-      const ts = tvSymbol(p.symbol);
-      badge.textContent = 'TradingView widget · ' + ts +
-        (ts.startsWith('BSE:') ? ' · daily, end-of-day (free-widget limit)'
-          : CFG.knownIndices.includes(p.symbol) ? ' · NSE indices blocked in free widget, use My chart' : '');
-      badge.classList.remove('demo');
-      paintLegend(null);
-      $('#symbol-input').value = p.symbol;
-      document.title = `${p.symbol} ${p.tf} · MarketViewer`;
-      renderTvWidget(p.symbol, tf);
-      return;
-    }
     const first = loadPane(p, symbol, tf);
     if (!sync.symbol || panes.length < 2) return first;
     const jobs = [first];
@@ -1285,7 +1214,6 @@
     for (const q of panes) {
       if (q === a) continue;
       q.tf = tf;
-      if (state.engine === 'tv') continue;
       delay += 90;
       jobs.push(new Promise((res) => setTimeout(() => {
         // Skip if another timeframe click happened while this staggered load waited.
@@ -1295,7 +1223,7 @@
     return Promise.all(jobs);
   }
   function syncSymbolToAll(cancelled) {
-    const a = activePane(); if (!a || state.engine === 'tv') return Promise.resolve();
+    const a = activePane(); if (!a) return Promise.resolve();
     const sym = a.symbol;
     const jobs = [];
     let delay = 0;
@@ -1315,7 +1243,7 @@
   /* "Sync all": load the active chart's symbol + timeframe on every other
      chart in one pass (one reload per chart instead of symbol then timeframe). */
   function syncAllChartsToActive(cancelled) {
-    const a = activePane(); if (!a || state.engine === 'tv') return Promise.resolve();
+    const a = activePane(); if (!a) return Promise.resolve();
     const sym = a.symbol, tf = a.tf;
     const jobs = [];
     let delay = 0;
@@ -1492,7 +1420,7 @@
      the whole watchlist (up to 1000 symbols) on a slower fullQuotePollMs cadence. */
   let lastFullPollAt = 0;
   async function pollQuotes(forceFull = false) {
-    if (state.engine === 'tv' || document.hidden) return;
+    if (document.hidden) return;
     const now = Date.now();
     const fullDue = forceFull || now - lastFullPollAt > (CFG.fullQuotePollMs || 15000);
     if (fullDue ? state.fullPolling : state.polling) return;
@@ -1515,7 +1443,7 @@
   setTimeout(() => pollQuotes(), 600);
   // 1s fast tick poll for the active symbol — only worth it on the real-time (Dhan) feed
   setInterval(async () => {
-    if (state.engine === 'tv' || document.hidden || state.quote?.provider !== 'dhan' || state.fastPolling) return;
+    if (document.hidden || state.quote?.provider !== 'dhan' || state.fastPolling) return;
     const p = activePane(); if (!p || (p === activePane() && state.replay.on)) return;
     state.fastPolling = true;
     try {
@@ -2094,79 +2022,171 @@
       const o = document.createElement('option'); o.value = s; dl.appendChild(o);
     }
   })();
-  // Live symbol search via ISM (/api/ism/search): NSE autocomplete + cache + Yahoo, debounced
+  /* ---- Full-screen stock search: big search bar + all listed stocks with company logos ---- */
   let searchTimer = null, searchAbort = null;
-  let searchMarket = 'ALL';
+  let searchMarket = 'ALL', searchQuery = '', universePromise = null;
+  let searchItems = [];
+  const searchNames = new Map(Object.entries(CFG.symbolNames || {}));
+  for (const [sym, rec] of ismDetailCache) if (rec?.companyName) searchNames.set(sym, rec.companyName);
   const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   function searchHue(sym) { let h = 0; for (const ch of String(sym)) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
-  function renderSearchResults(results) {
+  function baseSearchItems() {
+    const out = [], seen = new Set();
+    const add = (symbol, exchange, companyName) => {
+      const s = String(symbol || '').trim().toUpperCase();
+      if (!s || seen.has(s)) return;
+      seen.add(s);
+      out.push({ symbol: s, exchange, company_name: companyName || searchNames.get(s) || '' });
+    };
+    for (const s of CFG.popularSymbols || []) {
+      add(s, (CFG.knownIndices || []).includes(s) || s.includes('NIFTY') || s === 'SENSEX' ? 'INDEX' : 'NSE');
+    }
+    for (const s of CFG.knownIndices || []) add(s, 'INDEX');
+    for (const s of Object.keys(CFG.symbolMap || {})) add(s, 'NSE');
+    for (const s of watchlist.symbols) add(s, String(s).startsWith('MF-') ? 'MF' : 'NSE');
+    return out;
+  }
+  searchItems = baseSearchItems();
+  function searchLogoMarkup(x, hue) {
+    if (x.logo) return `<img src="${escHtml(x.logo)}" alt="" loading="lazy" onerror="this.parentNode.textContent=this.parentNode.dataset.initials">`;
+    const words = String(x.company_name || '').replace(/[^A-Za-z0-9 ]/g, ' ').trim().split(/\s+/).filter(Boolean);
+    const letters = words.length >= 2 ? words[0][0] + words[1][0] : (words[0] || String(x.symbol || '?')).slice(0, 2);
+    return escHtml(String(letters).toUpperCase() || '?');
+  }
+  function renderSearchResults(extra) {
     const host = $('#search-results'); if (!host) return;
-    const list = (results || []).filter((x) => searchMarket === 'ALL' || (x.exchange || 'NSE').toUpperCase() === searchMarket);
-    const seen = new Set();
-    const uniq = list.filter((x) => { const k = String(x.symbol || ''); if (!k || seen.has(k)) return false; seen.add(k); return true; });
-    host.innerHTML = uniq.length ? uniq.slice(0, 30).map((x) => {
+    const bySym = new Map();
+    for (const x of [...(extra || []), ...searchItems]) {
+      const s = String(x.symbol || '').trim().toUpperCase();
+      if (!s) continue;
+      const prev = bySym.get(s);
+      const rec = { symbol: s, exchange: x.exchange || 'NSE', company_name: x.company_name || searchNames.get(s) || '', logo: x.logo || prev?.logo };
+      if (!prev || (!prev.company_name && rec.company_name) || (!prev.logo && rec.logo)) bySym.set(s, rec);
+    }
+    const q = searchQuery.toLowerCase();
+    let list = [...bySym.values()];
+    if (q) list = list.filter((x) => x.symbol.toLowerCase().includes(q) || x.company_name.toLowerCase().includes(q));
+    list = list.filter((x) => searchMarket === 'ALL' || x.exchange.toUpperCase() === searchMarket)
+      .sort((a, b) => {
+        const rank = (x) => {
+          const s = x.symbol.toLowerCase(), n = x.company_name.toLowerCase();
+          if (!q) return (CFG.popularSymbols || []).includes(x.symbol) ? 0 : 1;
+          if (s === q || n.startsWith(q)) return 0;
+          if (s.startsWith(q) || n.includes(q)) return 1;
+          return 2;
+        };
+        return rank(a) - rank(b) || a.symbol.localeCompare(b.symbol);
+      });
+    const cap = $('#search-popup-caption');
+    if (cap) cap.textContent = q
+      ? list.length.toLocaleString('en-IN') + ' match' + (list.length === 1 ? '' : 'es') + ' for “' + searchQuery + '”'
+      : list.length.toLocaleString('en-IN') + ' listed stocks';
+    host.innerHTML = list.length ? list.map((x) => {
       const sym = escHtml(x.symbol);
       const ex = String(x.exchange || 'NSE').toUpperCase();
-      const name = escHtml(x.company_name || x.name || '');
+      const name = escHtml(x.company_name || '');
       const tag = ex === 'INDEX' ? 'Index' : ex === 'MF' ? 'Fund' : 'Stock';
-      const hue = searchHue(x.symbol);
+      const hue = searchHue(x.company_name || x.symbol);
       const exLabel = ex === 'INDEX' ? 'NSE' : ex === 'MF' ? 'AMFI' : ex;
-      const initials = escHtml(String(x.symbol).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?');
+      const initials = escHtml(searchLogoMarkup(x, hue));
       return `<button class="search-result" data-symbol="${sym}">
-        <span class="sr-logo" style="--sr-hue:${hue}">${initials}</span>
+        <span class="sr-logo" style="--sr-hue:${hue}" data-initials="${initials}">${initials}</span>
         <span class="sr-main"><span class="sr-sym">${sym}</span><span class="sr-name">${name}<span class="sr-tag">${tag}</span></span></span>
         <span class="sr-ex">${escHtml(exLabel)}<span class="sr-ex-badge" style="--sr-hue:${hue}">${escHtml(exLabel.slice(0, 1))}</span></span>
       </button>`;
-    }).join('') : '<div class="hint">No matching symbols.</div>';
+    }).join('') : '<div class="hint">No matching stocks.</div>';
   }
-  $('#symbol-input').addEventListener('input', (e) => {
-    const q = e.target.value.trim();
-    const popup = $('#search-popup'); if (popup) popup.hidden = false;
-    const local = (CFG.popularSymbols || []).filter((s) => s.toLowerCase().includes(q.toLowerCase()))
-      .map((symbol) => ({ symbol, company_name: CFG.symbolNames?.[symbol] || '', exchange: symbol.includes('NIFTY') || symbol === 'SENSEX' ? 'INDEX' : 'NSE' }));
-    renderSearchResults(local);
+  function enrichSearchNames(syms) {
+    if (!location.protocol.startsWith('http') || !syms.length) return;
+    for (let off = 0; off < Math.min(syms.length, 240); off += 120) {
+      const chunk = syms.slice(off, off + 120);
+      AM.getQuotes(chunk).then((j) => {
+        let changed = false;
+        for (const s of chunk) {
+          const nm = j.quotes?.[s]?.companyName;
+          if (nm && !searchNames.has(s)) { searchNames.set(s, nm); changed = true; }
+        }
+        if (changed && !$('#search-popup').hidden) renderSearchResults();
+      }).catch(() => {});
+    }
+  }
+  function ensureSearchUniverse() {
+    if (universePromise) return universePromise;
+    universePromise = (async () => {
+      try {
+        const r = await fetch('/api/universe'); if (!r.ok) return;
+        const j = await r.json();
+        const seen = new Set(searchItems.map((x) => x.symbol));
+        for (const s of j.symbols || []) {
+          if (seen.has(s)) continue;
+          seen.add(s);
+          searchItems.push({ symbol: s, exchange: 'NSE', company_name: searchNames.get(s) || '' });
+        }
+        renderSearchResults();
+        enrichSearchNames((j.symbols || []).slice(0, 240));
+      } catch { /* keep local list */ }
+    })();
+    return universePromise;
+  }
+  function runSearchQuery(q) {
+    searchQuery = q.trim();
+    renderSearchResults();
     clearTimeout(searchTimer);
-    if (q.length < 2 || !location.protocol.startsWith('http')) return;
+    if (searchQuery.length < 2 || !location.protocol.startsWith('http')) return;
     searchTimer = setTimeout(async () => {
       try {
         if (searchAbort) searchAbort.abort();
         searchAbort = new AbortController();
-        const r = await fetch('/api/ism/search?q=' + encodeURIComponent(q), { signal: searchAbort.signal });
+        const r = await fetch('/api/ism/search?q=' + encodeURIComponent(searchQuery), { signal: searchAbort.signal });
         if (!r.ok) return;
         const j = await r.json();
-        renderSearchResults([...(j.results || []), ...local]);
+        for (const res of (j.results || [])) {
+          if (res.company_name && res.symbol && !searchNames.has(res.symbol)) searchNames.set(res.symbol, res.company_name);
+        }
+        renderSearchResults(j.results || []);
         const dl = $('#symbol-suggestions');
         const have = new Set([...dl.options].map((o) => o.value));
         for (const res of (j.results || [])) {
           if (!res.symbol || have.has(res.symbol)) continue;
           have.add(res.symbol);
           const o = document.createElement('option');
-          o.value = res.symbol;
-          o.label = res.company_name || '';
+          o.value = res.symbol; o.label = res.company_name || '';
           dl.appendChild(o);
         }
-      } catch { /* keep static suggestions */ }
+      } catch { /* keep local suggestions */ }
     }, 300);
+  }
+  function openSearchPopup() {
+    const popup = $('#search-popup'); if (!popup) return;
+    popup.hidden = false;
+    const inp = $('#search-popup-input');
+    if (inp) { inp.value = $('#symbol-input').value.trim(); inp.focus(); }
+    runSearchQuery(inp ? inp.value : '');
+    ensureSearchUniverse();
+  }
+  function closeSearchPopup() { const p = $('#search-popup'); if (p) p.hidden = true; }
+  $('#search-open-btn')?.addEventListener('click', (e) => { e.preventDefault(); openSearchPopup(); });
+  $('#symbol-input').addEventListener('focus', () => { if ($('#search-popup')?.hidden) openSearchPopup(); });
+  $('#symbol-input').addEventListener('input', (e) => {
+    const q = e.target.value.trim();
+    if ($('#search-popup')?.hidden) openSearchPopup();
+    const inp = $('#search-popup-input'); if (inp) inp.value = q;
+    runSearchQuery(q);
   });
-  $('#symbol-input').addEventListener('focus', () => {
-    $('#search-popup').hidden = false;
-    renderSearchResults((CFG.popularSymbols || []).map((symbol) => ({
-      symbol, company_name: CFG.symbolNames?.[symbol] || '',
-      exchange: symbol.includes('NIFTY') || symbol === 'SENSEX' ? 'INDEX' : 'NSE',
-    })));
-  });
-  $('#search-popup-close')?.addEventListener('click', () => { $('#search-popup').hidden = true; });
+  $('#search-popup-input')?.addEventListener('input', (e) => runSearchQuery(e.target.value));
+  $('#search-popup-close')?.addEventListener('click', closeSearchPopup);
   $('#search-popup')?.addEventListener('click', (e) => {
     const filter = e.target.closest('[data-market]');
     if (filter) {
       searchMarket = filter.dataset.market;
       document.querySelectorAll('.search-filters [data-market]').forEach((b) => b.classList.toggle('on', b === filter));
-      renderSearchResults([]);
+      renderSearchResults();
       return;
     }
     const row = e.target.closest('.search-result');
-    if (row) { $('#symbol-input').value = row.dataset.symbol; $('#search-popup').hidden = true; loadSymbol(row.dataset.symbol, state.tf); }
+    if (row) { $('#symbol-input').value = row.dataset.symbol; closeSearchPopup(); loadSymbol(row.dataset.symbol, state.tf); }
   });
+  ensureSearchUniverse();
   refreshWlSelect();
   // Repaint newly scrolled-in rows from the real quote cache immediately, then refresh them.
   let wlScrollTimer = null;
@@ -2279,8 +2299,10 @@
     }
   }
   if (mobileMQ.addEventListener) mobileMQ.addEventListener('change', () => { if (!mobileMQ.matches) setWlDrawer(false); });
-  // Tapping outside the topbar dismisses open dropdown panels and the search popup.
+  // Tapping outside the topbar dismisses open dropdown panels, but the
+  // full-screen search popup handles its own clicks.
   document.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('#search-popup')) return;
     if (!e.target.closest('.topbar')) {
       closeTopPanels();
       const sp = $('#search-popup'); if (sp && !sp.hidden) sp.hidden = true;
@@ -2507,7 +2529,6 @@
     setTfMenu(false);
     p.tf = tf; state.tf = tf;
     syncTfUi();
-    if (state.engine === 'tv') { loadSymbol(p.symbol, tf); return; }
     // Timeframe sync OFF: only the active chart changes interval.
     loadPane(p, p.symbol, tf);
     if (sync.timeframe) syncTimeframeToAll(tf);
@@ -2660,25 +2681,20 @@
     else if (!$('#replay-page')?.hidden) closeReplayPage();
     else if (!$('#pine-panel')?.hidden) closePinePage();
   });
-  $('#engine-group').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-engine]'); if (!b) return;
-    setEngine(b.dataset.engine);
-  });
   const layoutGroup = $('#layout-group'); if (layoutGroup) layoutGroup.addEventListener('click', (e) => {
     const b = e.target.closest('[data-layout]'); if (b) setLayout(+b.dataset.layout);
   });
   $('#layout-count')?.addEventListener('change', (e) => setLayout(+e.target.value));
-  $('#layout-gap')?.addEventListener('input', (e) => applyPaneGap(e.target.value));
-/* Shared pane-gap setting: home top-bar slider and AI Screener → Extra Options
-   slider drive the same --pane-gap variable and the same persisted value. */
-function applyPaneGap(gap) {
-  gap = Math.max(0, Math.min(16, Number(gap) || 0));
-  document.documentElement.style.setProperty('--pane-gap', gap + 'px');
-  savedSize.paneGap = gap; saveChartSize();
-  for (const id of ['layout-gap', 'ai-layout-gap']) { const el = document.getElementById(id); if (el && +el.value !== gap) el.value = String(gap); }
-  for (const id of ['gap-val', 'ai-gap-val']) { const el = document.getElementById(id); if (el) el.textContent = gap + 'px'; }
-  panes.forEach((p) => { try { p.chart.resize(); p.chart.dirty = true; } catch { /* pane not ready */ } });
-}
+  /* 10Y view: ~10 years of real weekly bars fitted into one chart. */
+  $('#btn-10y')?.addEventListener('click', async () => {
+    const p = activePane(); if (!p) return;
+    p._fitOnLoad = true;
+    await loadSymbol(p.symbol, '1W');
+    if (p.candles.length) {
+      const from = new Date(p.candles[0].t * 1000).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' });
+      showToast(`10Y view — ${p.candles.length} real weekly bars (${from} – now) in one chart`);
+    }
+  });
 
   /* ---- sidebar width splitter (persisted) ---- */
   const layoutEl = document.querySelector('.layout');
@@ -4336,7 +4352,6 @@ function applyPaneGap(gap) {
   if (savedSize.tz) $('#set-tz').value = savedSize.tz;
   if (savedSize.showLegend === false) $('#ohlc-legend').style.display = 'none';
 
-  if (savedSize.paneGap != null) applyPaneGap(savedSize.paneGap);
   setInterval(() => {
     const el = $('#clock');
     if (el) el.textContent = new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false }) + ' IST · UTC+5:30';
@@ -4348,7 +4363,7 @@ function applyPaneGap(gap) {
     chart: () => chart(),
     state, watchlist,
     setSymbol: (s, tf) => loadSymbol(s, tf || state.tf),
-    setEngine, setTool, setLayout, pollQuotes, runPineFromEditor,
+    setTool, setLayout, pollQuotes, runPineFromEditor,
     alerts: () => alerts,
     alertHistory: () => alertHistory,
     checkAlerts,
@@ -5696,15 +5711,8 @@ function applyPaneGap(gap) {
     aiStatus('Scan stopped.');
   });
   $('#ai-cond-input')?.addEventListener('input', () => renderAiResults());
-  /* ---- AI Screener tabs + Extra Options (same parameters as the home top bar) ---- */
-  function syncAiEngineChips() {
-    document.querySelectorAll('[data-ai-engine]').forEach((b) => b.classList.toggle('on', b.dataset.aiEngine === state.engine));
-  }
+  /* ---- AI Screener tabs + Extra Options ---- */
   function paintAiExtra() {
-    syncAiEngineChips();
-    paintAiBadge();
-    const gapEl = $('#ai-layout-gap'); if (gapEl) gapEl.value = String(savedSize.paneGap ?? 4);
-    const gapVal = $('#ai-gap-val'); if (gapVal) gapVal.textContent = (savedSize.paneGap ?? 4) + 'px';
     const sym = aiChartSym || activePane()?.symbol || '—';
     const lbl = $('#ai-alerts-sym'); if (lbl) lbl.textContent = sym;
     const host = $('#ai-alerts-list');
@@ -5728,14 +5736,7 @@ function applyPaneGap(gap) {
     aiWlRefresh(true);
   }
   document.querySelectorAll('[data-ai-tab]').forEach((b) => b.addEventListener('click', () => setAiTab(b.dataset.aiTab)));
-  $('#ai-layout-gap')?.addEventListener('input', (e) => applyPaneGap(e.target.value));
   $('#ai-tab-extra')?.addEventListener('click', (e) => {
-    const eng = e.target.closest('[data-ai-engine]');
-    if (eng) {
-      if (eng.dataset.aiEngine === 'tv') { closeAiScan(); setTimeout(() => document.querySelector('#engine-group [data-engine="tv"]')?.click(), 40); }
-      else { setEngine('canvas'); syncAiEngineChips(); }
-      return;
-    }
     const b = e.target.closest('[data-ai-extra]'); if (!b) return;
     const act = b.dataset.aiExtra;
     closeAiScan();

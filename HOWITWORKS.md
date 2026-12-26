@@ -292,6 +292,24 @@ history is kept per row for the small sparkline, with a maximum of 48 points.
 
 ## 6. Search and stock details
 
+Clicking the **⌕** button (`#search-open-btn`) or focusing `#symbol-input`
+opens `#search-popup` as a full-screen dialog (`position: fixed; inset: 0;
+z-index: 400`) with a large `#search-popup-input` search bar, market filter
+pills, and a responsive card grid of all listed stocks. `baseSearchItems()`
+starts from `CFG.popularSymbols`, `CFG.knownIndices`, `CFG.symbolMap` and the
+watchlists; `ensureSearchUniverse()` loads `/api/universe` (~2,600 NSE equity
+symbols) once and `enrichSearchNames()` fills in real company names from
+`/api/quotes` (240 symbols in two 120-symbol batches). `runSearchQuery()`
+filters symbols and company names locally, debounces `/api/ism/search` (300 ms)
+for matches ≥2 chars, and updates `#symbol-suggestions`. Every result card
+carries a `.sr-logo` circular company logo badge — an `<img>` when a `logo`
+URL is supplied, otherwise a gradient monogram of the listed company's name
+(its first two words' initials, or the symbol's first two characters) with a
+deterministic `searchHue()` color; `searchNames` is seeded from
+`CFG.symbolNames` and `ismDetailCache` so cached full company names are not
+overwritten by shorter autocomplete aliases. Clicking a card sets
+`#symbol-input`, closes the popup and loads the symbol; × or `Escape` closes it.
+
 Symbol search calls:
 
 ```text
@@ -473,6 +491,17 @@ not merely around the outside of the canvas.
 Navigation changes `offset`, `spacing`, and, when requested, `manualScale`.
 Double-clicking the chart resets the pane to automatic scaling and its default
 spacing (the dedicated Reset view button was removed).
+
+**10Y view.** `#btn-10y` sets `p._fitOnLoad = true` and calls
+`loadSymbol(p.symbol, '1W')` on the active pane; real weekly bars (derived from
+10 years of NSE official / Yahoo daily bars — ~522 bars, 2016–2026) are loaded
+and `FastChart.fitAll()` sets `offset = 0` and
+`spacing = clamp((plotW - 14) / n, 2.5, 40)` so every bar, dividend/split
+marker and time label of the ~10-year history fits in one chart. `loadPane()`
+also lowered the long-timeframe minimum spacing from 4 px to 2.5 px for the
+same reason. The home top bar no longer has a Gap slider, a Yahoo Feed source
+badge, or a My chart / TradingView toggle; the pane gap stays a fixed 4 px and
+the local canvas chart is the only engine.
 
 ### Chart themes
 
@@ -684,16 +713,16 @@ Alerts are local, client-side crossing checks. An alert contains:
 }
 ```
 
-Each real quote/candle update calls the alert checker. When the current price
-crosses the target:
+Each real quote/candle update calls `checkAlerts()`. When the current price
+crosses the target, the alert is removed from the active `alerts` array
+(one-shot — it cannot fire again), then:
 
-1. `lastFired` is updated.
-2. A history event is appended.
-3. The history is capped to the newest 200 events.
-4. The three-tone Web Audio buzzer is attempted.
-5. The in-app toast is shown.
-6. A browser Notification is attempted if permission is granted.
-7. Active alerts and the History tab are rerendered.
+1. A history event is appended with the trigger price and time.
+2. The history is capped to the newest 200 events.
+3. The three-tone Web Audio buzzer is attempted once.
+4. The in-app toast is shown.
+5. A browser Notification is attempted if permission is granted.
+6. Active alerts and the History tab are rerendered from the pruned array.
 
 Audio can be blocked until the user interacts with the page. Notifications
 require browser permission and are never forced.
@@ -855,16 +884,13 @@ two-line `.bo-row` rows (score chip, pattern + pivot, RSI/ADX/rel-vol/delivery,
 entry/SL/T1/T2 with SL = close − 1.5×ATR), and qualifying rows also create
 price alerts at entry (`type:'price'`, deduped within 2%). Symbols under 260
 daily bars are skipped, matching the Python guard. **Extra Options** mirrors
-the home top bar inside the workspace: News (for the screener-chart symbol) /
-Portfolio / Calendar open their modals over the screener (z-index 210),
-Alerts/Replay/Pine close the workspace and trigger the home control, the
-engine toggle switches the home chart, `#ai-source-badge` shows the screener
-chart's source/price/status (`paintAiBadge()`, fed by `aiChartInfo` in
-`aiOpenChart`), and `#ai-layout-gap` drives the shared `applyPaneGap()` used
-by the home `#layout-gap` slider (both sliders and both value labels stay in
-sync). The home top bar puts the same six features behind one **⋮ Menu**
-button (see below), plus `#source-badge` (now a real element; `paintBadge()`
-fills it) and `#layout-gap`.
+the home top-bar features inside the workspace (News for the screener-chart
+symbol, Portfolio, Calendar, Alerts, Replay, Pine Editor) plus the active
+alerts for `#ai-alerts-sym`; the TradingView/My chart engine toggle, live
+source badge, and pane-gap slider were removed from both the home top bar and
+Extra Options (canvas chart only, fixed 4 px pane gap). The home top bar puts
+the same six features behind one **⋮ Menu** button (see below), alongside the
+**10Y** button and **⌕** full-screen stock search.
 
 **Server batch loader (`/api/scan-bars`).**
 `GET /api/scan-bars?symbols=A,B,C&range=1y|2y|5y` returns real daily bars for
@@ -1195,8 +1221,9 @@ query with `matchMedia` (`isMobileLayout()`).
   `#wl-drawer-btn`/`#wl-drawer-close` buttons toggle it via `setWlDrawer()`. A
   `MutationObserver` closes the drawer whenever a topbar panel opens.
 - Dropdown panels switch to fixed bottom sheets with their own scrolling, and
-  a document-level `pointerdown` handler closes them (and the search popup)
-  when the tap lands outside the topbar.
+  a document-level `pointerdown` handler closes them when a tap lands outside
+  the topbar; the full-screen `#search-popup` is excluded and closes via its ×
+  button, `Escape`, or picking a stock
 - Modals are full-screen on phones (`max-width: 560px`), wide tables scroll
   inside `.pf-table-wrap`, and inputs are forced to 16 px to stop iOS zoom.
 - The chart keeps its pointer-event handling (pan, pinch, axis drags); the

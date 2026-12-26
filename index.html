@@ -15,16 +15,11 @@
 <header class="topbar">
   <div class="brand">MarketViewer</div>
   <form id="symbol-form" class="symbol-form" autocomplete="off">
-    <span class="search-ic" aria-hidden="true">⌕</span>
+    <button id="search-open-btn" type="button" class="search-ic" title="Search all stocks" aria-label="Search all stocks">⌕</button>
     <input id="symbol-input" list="symbol-suggestions" placeholder="Search symbol" aria-label="Symbol" />
     <datalist id="symbol-suggestions"></datalist>
     <button type="submit">Load</button>
   </form>
-  <div id="search-popup" class="search-popup" hidden>
-    <div class="search-popup-title">Search symbols <button id="search-popup-close" type="button">×</button></div>
-    <div class="search-filters"><button class="on" data-market="ALL">All</button><button data-market="NSE">NSE</button><button data-market="BSE">BSE</button><button data-market="MCX">MCX</button><button data-market="INDEX">Indices</button><button data-market="MF">Funds</button></div>
-    <div id="search-results" class="search-results"><div class="hint">Type a symbol or company name above.</div></div>
-  </div>
   <div class="tf-group tf-select" id="tf-group">
     <button id="tf-btn" type="button" class="tf-btn" title="Timeframe" aria-haspopup="listbox" aria-expanded="false" aria-controls="tf-menu">
       <span id="tf-label">5m</span><span class="tf-caret" aria-hidden="true">▾</span>
@@ -102,6 +97,7 @@
       <button type="button" role="menuitem" data-action="pine"><span class="em-ico" aria-hidden="true">⌨</span> Pine Editor</button>
     </div>
   </div>
+  <button id="btn-10y" type="button" class="tb-btn" title="Show the last 10 years in one chart (weekly bars, full history zoomed to fit)">10Y</button>
   <div class="tb-group">
     <button id="ind-toggle" type="button" title="Indicators">◫ Indicators ▾</button>
     <button id="ai-scan-btn" type="button" title="AI Screener — add conditions and scan all stocks">🤖 AI Screener</button>
@@ -204,11 +200,6 @@
       <div class="exp-actions"><button type="button" data-export="portfolio:holdings" id="exp-pf-holdings">Holdings CSV</button><button type="button" data-export="portfolio:trades" id="exp-pf-trades">Trades CSV</button><button type="button" data-export="portfolio:json" id="exp-pf-json">JSON</button></div>
     </div>
   </div>
-  <div class="tf-group" id="engine-group" role="tablist" aria-label="Chart engine">
-    <button data-engine="canvas" class="on">My chart</button><button data-engine="tv">TradingView</button>
-  </div>
-  <span id="source-badge" class="source-badge" title="Active data source, price and feed status">—</span>
-  <label class="gap-control" title="Gap between chart panes (same setting in AI Screener → Extra Options)"><span>Gap</span><input id="layout-gap" type="range" min="0" max="16" step="1" value="4" aria-label="Pane gap"><span id="gap-val" class="gap-val">4px</span></label>
   <button id="settings-toggle" type="button" title="Chart settings">⚙</button>
   <div id="settings-panel" class="ind-panel settings-panel" hidden>
     <div class="set-title">Settings</div>
@@ -334,6 +325,21 @@
   <div class="spacer"></div>
 </header>
 
+<!-- Full-screen stock search popup: big search bar + all listed stocks with company logos -->
+<div id="search-popup" class="search-popup" hidden role="dialog" aria-modal="true" aria-label="Search stocks">
+  <div class="search-popup-head">
+    <div class="search-popup-bar">
+      <span class="search-ic" aria-hidden="true">⌕</span>
+      <input id="search-popup-input" type="search" placeholder="Search symbol or listed company name…" aria-label="Search stocks" autocomplete="off" />
+      <button id="search-popup-close" type="button" aria-label="Close search">×</button>
+    </div>
+    <div class="search-popup-title"><span class="search-popup-caption" id="search-popup-caption">All listed stocks</span>
+      <div class="search-filters"><button class="on" data-market="ALL">All</button><button data-market="NSE">NSE</button><button data-market="BSE">BSE</button><button data-market="MCX">MCX</button><button data-market="INDEX">Indices</button><button data-market="MF">Funds</button></div>
+    </div>
+  </div>
+  <div id="search-results" class="search-results"><div class="hint">Type a symbol or company name above.</div></div>
+</div>
+
 <div class="layout">
   <nav class="rail" aria-label="Drawing tools">
     <button type="button" data-tool="select" title="Cursor — select and move drawings (Alt-click deletes)" aria-label="Cursor">
@@ -434,7 +440,6 @@
         <label><input type="checkbox" id="opt-hide"> Hide all drawings</label>
         <label><input type="checkbox" id="opt-lock"> Lock drawings</label>
       </div>
-      <div id="tv-host" hidden><div id="tv-container"></div></div>
       <div id="loading" class="loading">Loading candles…</div>
       <div id="data-error" class="data-error" hidden>
         <div class="de-title">Live data unavailable</div>
@@ -754,16 +759,6 @@ plot(slow, "Slow EMA", color.red)
             <button type="button" data-ai-extra="replay">↺ Replay</button>
             <button type="button" data-ai-extra="pine">⌨ Pine Editor</button>
           </div>
-          <div class="set-sub">Chart engine</div>
-          <div class="tf-group" id="ai-engine-group" role="tablist" aria-label="Chart engine (screener)">
-            <button type="button" data-ai-engine="canvas" class="on">My chart</button><button type="button" data-ai-engine="tv">TradingView</button>
-          </div>
-          <p class="hint">TradingView opens on the home chart; the screener chart always uses My chart.</p>
-          <div class="set-sub">Price / source</div>
-          <span id="ai-source-badge" class="source-badge" title="Screener chart source, price and feed status">—</span>
-          <div class="set-sub">Pane gap</div>
-          <label class="gap-control"><span>Gap</span><input id="ai-layout-gap" type="range" min="0" max="16" step="1" value="4" aria-label="Pane gap (screener)"><span id="ai-gap-val" class="gap-val">4px</span></label>
-          <p class="hint">Shared with the home top-bar Gap slider — space between home chart panes.</p>
           <div class="set-sub">Active alerts for <span id="ai-alerts-sym">this symbol</span></div>
           <div id="ai-alerts-list" class="hint">No alerts.</div>
           <div class="set-sub">Home features already in the screener chart</div>

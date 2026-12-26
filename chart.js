@@ -295,6 +295,16 @@ window.AM = window.AM || {};
     _mapForActive() { return (this._isDerived() && this._derivedCache?.map) ? this._derivedCache.map : this._timeMap; }
 
     plotW() { return this.W - this.axisW; }
+    /* Zoom out so every loaded candle fits in one view (~10 years of weekly bars). */
+    fitAll() {
+      const n = this.bars().length;
+      if (!n) return;
+      this.offset = 0;
+      this.spacing = Math.min(40, Math.max(2.5, Math.floor((this.plotW() - 14) / n * 10) / 10));
+      this.manualScale = null;
+      this.dirty = true;
+      this._notifyView();
+    }
     subpane() {
       if (Array.isArray(this.series.subpaneData)) return { data: this.series.subpaneData, data2: this.series.subpaneData2 || null, label: this.series.subpaneLabel || '', lines: this.series.subpaneLines || [30, 70], color: this.series.subpaneColor || COL.rsi };
       if (Array.isArray(this.series.rsi)) return { data: this.series.rsi, label: 'RSI', lines: [30, 70], color: COL.rsi };
