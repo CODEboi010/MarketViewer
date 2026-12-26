@@ -231,6 +231,13 @@
       <p class="hint">Drag the price axis to set a manual scale; double-click it to re-enable auto-scale. Drag the time axis to zoom time, drag the volume area to resize volume.</p>
     </section>
 
+    <section class="set-section" id="candle-source-section">
+      <div class="set-cat">Market data source</div>
+      <div id="source-settings-summary" class="source-settings-summary">Automatic · fastest available real source</div>
+      <button type="button" id="source-settings-open" class="source-settings-open">Choose source &amp; view delay details</button>
+      <p class="hint">This controls chart candles. Quotes, company details and news keep their own real-data fallback chains.</p>
+    </section>
+
     <section class="set-section">
       <div class="set-cat">Appearance</div>
       <div class="theme-grid" id="theme-grid" role="radiogroup" aria-label="Chart theme"></div>
@@ -338,6 +345,65 @@
     </div>
   </div>
   <div id="search-results" class="search-results"><div class="hint">Type a symbol or company name above.</div></div>
+</div>
+
+<div id="source-modal" class="modal source-modal" hidden role="dialog" aria-modal="true" aria-labelledby="source-modal-title">
+  <div class="modal-card source-modal-card">
+    <div class="modal-head">
+      <div>
+        <div id="source-modal-title" class="modal-title">Market data source</div>
+        <div class="modal-sub">Choose which real provider the chart should request. No option generates demo or synthetic candles.</div>
+      </div>
+      <button id="source-modal-close" type="button" class="modal-close" aria-label="Close source settings">×</button>
+    </div>
+    <div class="source-modal-body">
+      <div id="source-options" class="source-options">
+        <label class="source-option" data-source-card="auto">
+          <input type="radio" name="candle-source" value="auto">
+          <span class="source-option-copy">
+            <span class="source-option-head"><b>Automatic</b><span class="source-option-badge recommended">Recommended</span></span>
+            <span class="source-option-detail">Uses Dhan when configured, otherwise the fastest real Yahoo / official NSE path for the selected timeframe.</span>
+            <span class="source-option-delay"><b>Delay:</b> Dhan real-time if configured; otherwise usually about 15 minutes for Yahoo or end-of-day for NSE official.</span>
+            <span class="source-option-coverage"><b>Coverage:</b> all chart intervals, with honest provider fallback.</span>
+          </span>
+        </label>
+        <label class="source-option" data-source-card="yahoo">
+          <input type="radio" name="candle-source" value="yahoo">
+          <span class="source-option-copy">
+            <span class="source-option-head"><b>Yahoo Finance</b><span class="source-option-badge">Broad coverage</span></span>
+            <span class="source-option-detail">Real exchange candles from Yahoo Finance. The 10Y button uses Yahoo's real weekly series first for fast opening.</span>
+            <span class="source-option-delay"><b>Delay:</b> normally about 15 minutes for unauthenticated exchange data; not exchange-grade real time.</span>
+            <span class="source-option-coverage"><b>Coverage:</b> intraday through monthly intervals within Yahoo's provider windows.</span>
+          </span>
+        </label>
+        <label class="source-option" data-source-card="nse">
+          <input type="radio" name="candle-source" value="nse">
+          <span class="source-option-copy">
+            <span class="source-option-head"><b>NSE official</b><span class="source-option-badge" id="source-nse-status">End of day</span></span>
+            <span class="source-option-detail">Official NSE / niftyindices / AMFI history through the local jugaad-data helper.</span>
+            <span class="source-option-delay"><b>Delay:</b> end-of-day; it is not a live intraday feed. A first uncached 10-year daily refresh can take about 16–20 seconds.</span>
+            <span class="source-option-coverage"><b>Coverage:</b> NSE equities 1D/1W, indices on supported EOD intervals, and MF NAVs. Other intervals show an honest unavailable message.</span>
+          </span>
+        </label>
+        <label class="source-option" data-source-card="dhan" id="source-option-dhan">
+          <input type="radio" name="candle-source" value="dhan">
+          <span class="source-option-copy">
+            <span class="source-option-head"><b>Dhan</b><span class="source-option-badge" id="source-dhan-status">Credentials required</span></span>
+            <span class="source-option-detail">Authenticated Dhan market data for configured NSE equities.</span>
+            <span class="source-option-delay"><b>Delay:</b> real-time during market hours when valid Dhan credentials are configured; history and limits depend on Dhan.</span>
+            <span class="source-option-coverage"><b>Coverage:</b> Dhan-supported equity intervals only. Without credentials this choice is unavailable and will return a clear error.</span>
+          </span>
+        </label>
+      </div>
+      <div class="source-modal-actions">
+        <span id="source-modal-status" class="hint">Changes apply when you click Apply and reload the active charts.</span>
+        <div class="row">
+          <button type="button" id="source-modal-cancel">Cancel</button>
+          <button type="button" id="source-modal-apply" class="source-apply">Apply source &amp; reload charts</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <div class="layout">

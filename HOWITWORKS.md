@@ -84,17 +84,20 @@ indicators unnecessarily.
 
 ## 3. Candle data flow
 
-The browser calls:
+The browser calls (the `source` value comes from the persisted source setting):
 
 ```text
-GET /api/candles?symbol=RELIANCE&tf=5m
+GET /api/candles?symbol=RELIANCE&tf=5m&source=auto
 ```
 
 `server.mjs` handles candles as follows:
 
-1. If Dhan credentials are configured, request Dhan intraday or historical
-   candles.
-2. If Dhan fails or is not configured, request Yahoo Finance candles.
+1. **Automatic** uses Dhan first when credentials are configured. Otherwise its
+   weekly hot path requests Yahoo's real `1wk` series, then the official NSE
+   helper where supported, and finally Yahoo as a real-data fallback.
+2. **Yahoo**, **NSE official**, and **Dhan** are forced choices. They request
+   only that provider; unsupported coverage or missing credentials returns a
+   clear error instead of silently substituting another source.
 3. Normalize every response into:
 
 ```js
@@ -110,9 +113,10 @@ GET /api/candles?symbol=RELIANCE&tf=5m
 The browser applies a maximum candle count from `config.js`, currently 15,000
 (enough for every interval's provider maximum — 2m over 60 days is ~5,700
 bars, 60m over 2 years ~3,400, 10y daily ~2,470).
-If the server request fails, `data.js` attempts a direct Yahoo request when
-the browser environment allows it. If that also fails, the promise rejects and
-the UI displays `Live data unavailable` with Retry.
+If an Automatic or Yahoo server request fails, `data.js` attempts a direct
+Yahoo request when the browser environment allows it. Forced NSE/Dhan choices
+do not use that fallback. If the applicable real source fails, the promise
+rejects and the UI displays `Live data unavailable` with Retry.
 
 There is no synthetic fallback.
 
@@ -181,12 +185,14 @@ and the UI offers the daily (NSE) chart instead.
 
 When Python is available, `server.mjs` also spawns `jugaad_fetch.py`
 (`pip install jugaad-data`, public-domain, no API key) for real official
-end-of-day bars — every path falls back to Yahoo on any failure, so a chart
-always answers:
+end-of-day bars. Automatic mode falls back to Yahoo when this path fails;
+forced **NSE official** mode reports the failure instead of changing source:
 
-- **Equities `1D`/`1W`:** NSE's official daily bars (EQ series only; each bar
-  also carries `vwap` and delivery %). The server aggregates to ISO weeks for
-  `1W`.
+- **Equities `1D`:** NSE's official daily bars (EQ series only; each bar also
+  carries `vwap` and delivery %). For `1W`, including the **10Y** button, the
+  server first requests Yahoo's real `1wk` series in one fast call; if Yahoo
+  cannot resolve that symbol, it falls back to the official daily span and
+  aggregates it to ISO weeks.
 - **Indices (all non-intraday TFs):** niftyindices.com daily bars — full
   history back to listing (NIFTY 50 reaches 1999). `1M`–`12M` are served as
   monthly bars and grouped client-side. SENSEX is not listed there and goes
@@ -204,7 +210,16 @@ any window inside the cached span, refreshing only a ~10-day tail at most
 every 120 s so the last daily bar stays live (a first load of 10 years of NSE
 daily takes ~16 s; later loads are milliseconds). Dividend/split markers on
 the NSE path ride along from a parallel Yahoo daily request, cached in
-memory for 24 h. `/api/provider` reports `python`/`jugaad` availability.
+ memory for 24 h. The fast Yahoo weekly path carries its real dividend/split
+ events in the same response, so the **10Y** button does not wait for a Python
+ daily refresh. `/api/provider` reports `python`/`jugaad` and Dhan availability.
+
+The source dialog in **⚙ Settings** is deliberately large so each option can
+show its delay and coverage details. The selected value is saved as
+`am-fast-candle-source-v1`; applying it clears the browser candle cache,
+immediately clears old bars from every pane, and reloads each pane with the
+chosen source. Quotes, news, and fundamentals retain their own provider
+chains.
 
 In the UI these intervals sit behind one compact top-bar dropdown button
 showing the active interval (for example `5m ▾`). Clicking it opens a
@@ -493,15 +508,15 @@ Double-clicking the chart resets the pane to automatic scaling and its default
 spacing (the dedicated Reset view button was removed).
 
 **10Y view.** `#btn-10y` sets `p._fitOnLoad = true` and calls
-`loadSymbol(p.symbol, '1W')` on the active pane; real weekly bars (derived from
-10 years of NSE official / Yahoo daily bars — ~522 bars, 2016–2026) are loaded
-and `FastChart.fitAll()` sets `offset = 0` and
-`spacing = clamp((plotW - 14) / n, 2.5, 40)` so every bar, dividend/split
-marker and time label of the ~10-year history fits in one chart. `loadPane()`
-also lowered the long-timeframe minimum spacing from 4 px to 2.5 px for the
-same reason. The home top bar no longer has a Gap slider, a Yahoo Feed source
-badge, or a My chart / TradingView toggle; the pane gap stays a fixed 4 px and
-the local canvas chart is the only engine.
+`loadSymbol(p.symbol, '1W')` on the active pane; the server first loads ~522–523
+real Yahoo weekly bars (2016–2026) in one request, with the official daily/ISO
+week path as a fallback. `FastChart.fitAll()` sets `offset = 0` and accounts
+for the chart's right-side breathing room while allowing 1 px slots on narrow
+panes, so every loaded weekly bar and its dividend/split markers fit in one
+chart. `loadPane()` uses the same 1 px lower bound for long timeframes. The
+home top bar no longer has a Gap slider, a Yahoo Feed source badge, or a My
+chart / TradingView toggle; the pane gap stays a fixed 4 px and the local
+canvas chart is the only engine.
 
 ### Chart themes
 
@@ -582,7 +597,7 @@ pane immediately.
 The **Sync** button in the top bar opens a **Sync in layout** popover (same
 bottom-sheet treatment on mobile). Sync is per-layout (state in
 `am-fast-sync-v1`, defaults symbol/timeframe/indicators/crosshair ON,
-drawings/time/range OFF) and only applies when 2+ charts are in the layout.
+time/range OFF) and only applies when 2+ charts are in the layout.
 
 Options:
 
@@ -590,9 +605,8 @@ Options:
 - **Timeframe** — the active chart's timeframe button applies to all charts.
 - **Indicators** — the indicator toggles/templates/legend visibility apply to
   all charts (chart type remains global; volume visibility remains chart-wide).
-- **Drawings** — one shared drawing store (`am-fast-sync-drawings-v1`) is
-  mirrored to every chart regardless of symbol; turning it OFF copies the shared
-  drawings back into each chart's per-symbol store so visuals don't change.
+- **Drawings** — not a sync option. Every drawing stays isolated to its symbol
+  and is mirrored only to another pane showing that same symbol.
 - **Crosshair** — hover time mirrors to other charts by timestamp index.
 - **Time** — the right-edge bar time is mirrored (`applyRightEdgeTime`), so
   charts with different timeframes show the same latest moment without
@@ -1023,6 +1037,7 @@ MarketViewer uses browser localStorage for:
 | Key | Contents |
 |---|---|
 | `am-fast-drawings-v1` | Drawings grouped by symbol (mirror of the server drawing store) |
+| `am-fast-candle-source-v1` | Selected chart candle source: `auto`, `yahoo`, `nse`, or `dhan` |
 | `am-fast-alerts-v1` | Active price alerts |
 | `am-fast-alert-history-v1` | Triggered alert history |
 | `am-fast-splits-v1` | Multi-pane row/column split weights |
@@ -1041,24 +1056,22 @@ exception: drawings now have a permanent server-side store.
 
 **Permanent drawing store (`drawings-store.json`).** `server.mjs` keeps a
 dictionary keyed by stock symbol — `{ RELIANCE: [drawings…], INFY: […], … }`
-plus the shared sync-mode array — in `drawings-store.json` (runtime-created,
-gitignored user data), loaded at startup and rewritten on every change.
-`GET /api/drawings` returns `{drawings, sync}`; `PUT /api/drawings
-{symbol, drawings}` replaces one symbol's entry (an empty array deletes the
-key, so drawings persist until explicitly deleted), `DELETE
-/api/drawings?symbol=X` removes it, and `PUT /api/drawings/sync {drawings}`
-replaces the shared array. Incoming drawings are sanitized server-side to
+in `drawings-store.json` (runtime-created, gitignored user data), loaded at
+startup and rewritten on every change. `GET /api/drawings` returns the
+per-symbol dictionary; `PUT /api/drawings {symbol, drawings}` replaces one
+symbol's entry (an empty array deletes the key, so drawings persist until
+explicitly deleted), and `DELETE /api/drawings?symbol=X` removes it. Incoming
+drawings are sanitized server-side to
 the fields `chart.js` uses (`kind`, anchors `a`/`b`/`c` as finite `{t, p}`,
 `points`, `text`, `color`, `pointColor`, `width`, `opacity`, `locked`);
 symbols must match `^[A-Z0-9&^._-]{1,24}$` and bodies are capped at 2 MB.
-On the client, `saveDrawings()` / `saveSyncDrawStore()` still write
-`localStorage` first (offline cache) and then debounce a `PUT` to the server
-(`pushDrawingsToServer()` per symbol, `pushSyncDrawingsToServer()` shared).
-At startup an async hydration fetches `/api/drawings`: server entries
-overwrite the local dictionary, local-only symbols are migrated up, a
-non-empty server sync array replaces the local sync store, and every pane
-is refreshed via `loadDrawingsForPane()`. If the server is unreachable the
-localStorage copy simply stays in charge.
+On the client, `saveDrawings()` writes `localStorage` first (offline cache) and
+then debounces a per-symbol `PUT` to the server. At startup async hydration
+preserves an existing local symbol entry when both copies exist, so a new
+drawing or intentional clear cannot be overwritten by an older server response;
+local-only symbols are migrated up, and every pane is refreshed via
+`loadDrawingsForPane()`. If the server is unreachable the localStorage copy
+simply stays in charge.
 
 **Deleting a selected drawing.** Clicking a drawing with the select tool
 records it two ways: `chart._selDraw` (home and screener charts) and the
@@ -1196,7 +1209,8 @@ node --check server.mjs
 
 Then open the app and check:
 
-- The source badge identifies a real provider.
+- Settings → Market data source shows the selected real provider, delay, and
+  coverage details.
 - Candles and quotes are not replaced with demo values.
 - Browser console has no errors.
 - `http://localhost:5173/api/provider` returns JSON.

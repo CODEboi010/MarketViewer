@@ -8,8 +8,9 @@
  *   3. ABORT STALE        — switching symbols cancels the previous fetch,
  *                           so you never render out-of-order responses.
  *  Data chain (all real market data, never generated):
- *    candles: Dhan (real-time, if .env) → Yahoo (delayed) via server.mjs
- *             `/api/candles`, with direct Yahoo as a CORS-permitting fallback.
+ *    candles: the selected real source (`auto`, Yahoo, NSE official, or Dhan)
+ *             via server.mjs `/api/candles`, with direct Yahoo as a
+ *             CORS-permitting fallback only for Automatic/Yahoo.
  *    quotes : Dhan → ISM (standalone original or ported) → NSE → Yahoo.
  *  If every real source is unreachable, getCandles() REJECTS with an honest
  *  error — the UI shows it with a Retry button. There is no mock generator.
@@ -20,6 +21,14 @@ window.AM = window.AM || {};
   const CFG = window.AM_CONFIG;
   const cache = new Map();    // key -> { at, candles, source, price, prevClose, asOf }
   const inflight = new Map(); // key -> Promise (dedupe)
+  const SOURCE_KEY = 'am-fast-candle-source-v1';
+  const VALID_SOURCES = new Set(['auto', 'yahoo', 'nse', 'dhan']);
+  let candleSource = 'auto';
+  let sourceRevision = 0;
+  try {
+    const savedSource = localStorage.getItem(SOURCE_KEY);
+    if (VALID_SOURCES.has(savedSource)) candleSource = savedSource;
+  } catch { /* storage unavailable */ }
 
   /* app timeframe -> Yahoo interval/range (direct fallback; mirrors server.mjs).
      Yahoo only has native 1m,2m,5m,15m,30m,60m,1d,1wk,1mo candles, so the
@@ -115,6 +124,19 @@ window.AM = window.AM || {};
     return CFG.symbolMap[s] || (s.includes('.') ? s : s + '.NS');
   }
 
+  AM.candleSources = ['auto', 'yahoo', 'nse', 'dhan'];
+  AM.getCandleSource = () => candleSource;
+  AM.setCandleSource = (source) => {
+    const next = VALID_SOURCES.has(String(source).toLowerCase()) ? String(source).toLowerCase() : 'auto';
+    candleSource = next;
+    sourceRevision++;
+    try { localStorage.setItem(SOURCE_KEY, candleSource); } catch { /* ignore */ }
+    // A user-initiated source apply should never reuse bars fetched by the
+    // previous selection, even when they clicked Apply without changing it.
+    cache.clear();
+    return candleSource;
+  };
+
   function yahooRangeParam(range) {
     const s = String(range || '');
     if (s.startsWith('days:')) {
@@ -155,9 +177,9 @@ window.AM = window.AM || {};
     };
   }
 
-  async function fetchFromServer(symbol, tf, signal) {
+  async function fetchFromServer(symbol, tf, signal, source) {
     if (!location.protocol.startsWith('http')) throw new Error('server not available (file://)');
-    const res = await fetch(`/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}`, { signal });
+    const res = await fetch(`/api/candles?symbol=${encodeURIComponent(symbol)}&tf=${encodeURIComponent(tf)}&source=${encodeURIComponent(source)}`, { signal });
     const j = await res.json().catch(() => ({}));
     if (!res.ok || !Array.isArray(j.candles) || !j.candles.length) throw new Error(j.error || ('candles HTTP ' + res.status));
     return {
@@ -182,9 +204,10 @@ window.AM = window.AM || {};
    * getCandles(symbol, tf, signal) -> { candles, source, price, prevClose, asOf }
    * Real data only. Cached, deduped, abortable. Rejects if no real source answers.
    */
-  AM.getCandles = async function (symbol, tf, signal) {
+  AM.getCandles = async function (symbol, tf, signal, source = candleSource) {
     const sym = String(symbol).toUpperCase();
-    const key = sym + '|' + tf;
+    source = VALID_SOURCES.has(String(source).toLowerCase()) ? String(source).toLowerCase() : 'auto';
+    const key = sym + '|' + tf + '|' + source + '|' + sourceRevision;
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < CFG.cacheTtlMs) return hit;
 
@@ -195,7 +218,7 @@ window.AM = window.AM || {};
       try {
         // 1) server chain: Dhan real-time (when configured) → Yahoo (delayed)
         try {
-          const r = await fetchFromServer(sym, tf, signal);
+          const r = await fetchFromServer(sym, tf, signal, source);
           const entry = { at: Date.now(), ...r };
           cache.set(key, entry);
           return entry;
@@ -203,15 +226,19 @@ window.AM = window.AM || {};
           if (e.name === 'AbortError') throw e;
           errors.push(e.message || String(e));
         }
-        // 2) direct Yahoo (works if server is not in front, e.g. custom static host with CORS)
-        try {
-          const r = await fetchDirectYahoo(sym, tf, signal);
-          const entry = { at: Date.now(), ...r };
-          cache.set(key, entry);
-          return entry;
-        } catch (e) {
-          if (e.name === 'AbortError') throw e;
-          errors.push(e.message || String(e));
+        // 2) direct Yahoo is only a fallback for Automatic/Yahoo. A forced
+        // NSE or Dhan choice must fail honestly instead of silently switching
+        // to another provider.
+        if (source === 'auto' || source === 'yahoo') {
+          try {
+            const r = await fetchDirectYahoo(sym, tf, signal);
+            const entry = { at: Date.now(), ...r };
+            cache.set(key, entry);
+            return entry;
+          } catch (e) {
+            if (e.name === 'AbortError') throw e;
+            errors.push(e.message || String(e));
+          }
         }
         throw new Error(`No live data for ${sym} ${tf} — ${errors[0] || 'all sources unreachable'}. ` +
           (location.protocol.startsWith('http') ? 'Retry in a moment.' : 'Run "node server.mjs" and open http://localhost:5173'));

@@ -651,4 +651,30 @@ Reviewed the user's full AI Screener recording (scan → match browsing → draw
 - **Verified:** stopped the old server, triggered `MarketViewer-Server.vbs` via `wscript.exe` → new hidden node PID 8260, HTTP 200 on `/api/provider`, EnumWindows shows only a hidden window (`IsWindowVisible=False`); second VBS run logged "Already running; skipped duplicate start." with one node process.
 - **Docs:** DEPLOY.md logon-autostart table + stop/restart commands; `log/LOG.md` this entry.
 
+## Iter 80.5 - Fast real 10Y weekly path, per-symbol drawings, and selectable candle sources
+
+- **10Y performance:** `/api/candles?tf=1W` now tries Yahoo's real `1wk`
+  10-year series first, returning ~522–523 real weekly bars in one request;
+  official NSE/jugaad weekly aggregation remains the fallback. `FastChart.fitAll`
+  accounts for right-side breathing room and allows 1 px slots on narrow panes,
+  so the complete loaded history fits instead of silently showing only the
+  newest bars.
+- **Drawing isolation:** removed layout-wide drawing synchronization. Drawings
+  remain keyed by symbol, stale symbol candles/drawings clear immediately during
+  a switch, and local per-symbol changes/intentional clears win over slower
+  server hydration.
+- **Candle source setting:** **⚙ Settings → Market data source** opens a large
+  responsive dialog with Automatic, Yahoo Finance, NSE official, and Dhan
+  choices. Each option states its delay and coverage; the dialog reports local
+  Dhan/jugaad availability. `am-fast-candle-source-v1` persists the choice,
+  `source=auto|yahoo|nse|dhan` reaches the API, forced choices never silently
+  substitute another provider, and applying a choice clears/reloads every pane.
+- **Verified:** browser 10Y click on RELIANCE loaded **523** real weekly bars
+  (`2016-12-25` → `2026-12-24`) with all bars visible and toast confirmation;
+  source dialog measured 784×552 px at 800×600 viewport; Yahoo forced source
+  returned 523 bars, official NSE forced source returned 522 bars, and forced
+  NSE/Dhan unsupported or unconfigured requests returned explicit 502 errors.
+  `node --check app.js`, `server.mjs`, `data.js`, and `chart.js` passed.
+- **Docs:** README, HOWITWORKS, and this log updated.
+
 <!-- NEXT -->

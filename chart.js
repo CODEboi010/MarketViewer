@@ -300,7 +300,12 @@ window.AM = window.AM || {};
       const n = this.bars().length;
       if (!n) return;
       this.offset = 0;
-      this.spacing = Math.min(40, Math.max(2.5, Math.floor((this.plotW() - 14) / n * 10) / 10));
+      // visible() keeps a small right-side breathing room. Include that room
+      // in the fit calculation, and allow sub-2.5px slots on narrow panes so
+      // the 10Y view really contains every weekly bar instead of silently
+      // showing only the newest ~300 bars.
+      const room = Math.max(2, Math.ceil(n * 0.08));
+      this.spacing = Math.min(40, Math.max(1, Math.floor((this.plotW() - 14) / (n + room) * 10) / 10));
       this.manualScale = null;
       this.dirty = true;
       this._notifyView();

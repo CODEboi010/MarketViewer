@@ -4,6 +4,7 @@
  * Serves the static app + data APIs:
  *   GET  /api/chart?ticker=&interval=&range=   Yahoo candles proxy (delayed feed)
  *   GET  /api/quotes?symbols=RELIANCE,TCS      Quote chain: Dhan → NSE → Yahoo
+ *   GET  /api/candles?symbol=&tf=&source=      Selected real candle source
  *   GET  /api/candles/dhan?symbol=&tf=         Dhan intraday/daily candles (real-time feed)
  *   GET  /api/provider                         Which providers are active
  *
@@ -516,7 +517,9 @@ async function mfQuotes(symbols) {
 
 /* ================= permanent drawing store (server-side) =================
    Drawings are a dictionary keyed by symbol: { RELIANCE: [drawings...], ... }
-   plus the shared sync-mode array. Persisted to drawings-store.json (user
+   The current client uses only this per-symbol dictionary. A legacy `sync`
+   array may still be read/written for older clients, but it is not used by
+   MarketViewer's layout or chart code. Persisted to drawings-store.json (user
    data, gitignored) so drawings survive browser storage clears and other
    browsers/devices — they stay until the symbol's drawings are deleted
    (empty array deletes the key). Every drawing is whitelisted to the fields
@@ -567,44 +570,78 @@ function readJsonBody(req) {
   });
 }
 
-async function realCandles(sym, tf, signal, rangeOverride) {
-  const TF = TF_YAHOO[tf];
-  if (!TF) throw new Error('unsupported timeframe: ' + tf);
-  /* Mutual funds: AMFI NAV via the Python helper (neither Dhan nor Yahoo has it). */
-  if (/^MF-\d+$/.test(sym)) return navCandles(sym, tf, rangeOverride);
-  let dhanErr = null;
-  if (dhanConfigured) {
-    try {
-      const d = await dhanCandles(sym, tf);
-      if (d.candles?.length) {
-        /* Dhan has no corporate-action feed — pull the marker events from
-           Yahoo (10y daily covers every event the chart can show). */
-        let events = null;
-        try {
-          const y = await yahooCandlesAny(yahooTicker(sym), '1d', '10y');
-          events = { dividends: y.dividends, splits: y.splits, currency: y.currency };
-        } catch { /* markers are optional */ }
-        return { ...d, events, price: d.candles[d.candles.length - 1].c, prevClose: d.candles[0].o };
-      }
-    } catch (e) { dhanErr = e; }
-  }
-  /* Official end-of-day data via jugaad-data: NSE equities on 1D/1W, indices on
-     every non-intraday TF (niftyindices history reaches 1999). Yahoo on failure. */
-  const idxName = INDEX_NAME[sym];
-  // SENSEX is BSE's index and is not listed on niftyindices.com — don't pay a
-  // doomed ~4 s helper round-trip on every request; Yahoo serves it directly.
-  if (idxName && sym !== 'SENSEX' && EOD_TFS.has(tf)) {
-    try { return await jdIndexCandles(sym, tf, rangeOverride); } catch { /* yahoo below */ }
-  } else if (!idxName && !JD_SKIP.has(sym) && (tf === '1D' || tf === '1W')) {
-    try { return await jdStockCandles(sym, tf, rangeOverride); } catch { /* yahoo below */ }
-  }
-  const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, rangeOverride || TF.range);
+function yahooCandleResult(y, TF, source = 'Yahoo feed') {
   const candles = aggregateCandles(y.candles, TF);
   return {
     candles, events: { dividends: y.dividends || [], splits: y.splits || [], currency: y.currency },
     price: y.price ?? candles[candles.length - 1].c, prevClose: y.prevClose ?? candles[0].o,
-    asOf: y.asOf || candles[candles.length - 1].t, source: 'Yahoo feed', currency: y.currency,
+    asOf: y.asOf || candles[candles.length - 1].t, source, currency: y.currency,
   };
+}
+
+async function dhanCandleResult(sym, tf) {
+  if (!dhanConfigured) throw new Error('Dhan is not configured — add DHAN_CLIENT_ID and DHAN_ACCESS_TOKEN to .env');
+  const d = await dhanCandles(sym, tf);
+  if (!d.candles?.length) throw new Error('Dhan returned no candles for ' + sym + ' ' + tf);
+  /* Dhan has no corporate-action feed — pull marker events from Yahoo
+     (10y daily covers every event the chart can show). */
+  let events = null;
+  try {
+    const y = await yahooCandlesAny(yahooTicker(sym), '1d', '10y');
+    events = { dividends: y.dividends, splits: y.splits, currency: y.currency };
+  } catch { /* markers are optional */ }
+  return { ...d, events, price: d.candles[d.candles.length - 1].c, prevClose: d.candles[0].o };
+}
+
+async function officialCandleResult(sym, tf, rangeOverride, idxName) {
+  // SENSEX is BSE's index and is not listed on niftyindices.com.
+  if (idxName && sym !== 'SENSEX' && EOD_TFS.has(tf)) return jdIndexCandles(sym, tf, rangeOverride);
+  if (!idxName && !JD_SKIP.has(sym) && (tf === '1D' || tf === '1W')) return jdStockCandles(sym, tf, rangeOverride);
+  throw new Error(`NSE official source does not provide ${tf} candles for ${sym}; choose Automatic or Yahoo`);
+}
+
+async function realCandles(sym, tf, signal, rangeOverride, preferredSource = 'auto') {
+  const TF = TF_YAHOO[tf];
+  if (!TF) throw new Error('unsupported timeframe: ' + tf);
+  const source = ['auto', 'yahoo', 'nse', 'dhan'].includes(preferredSource) ? preferredSource : 'auto';
+  /* Mutual funds: AMFI NAV via the Python helper (neither Dhan nor Yahoo has it). */
+  if (/^MF-\d+$/.test(sym)) {
+    if (source === 'yahoo' || source === 'dhan') throw new Error(`${source.toUpperCase()} does not provide AMFI NAV candles; choose Automatic or NSE official`);
+    return navCandles(sym, tf, rangeOverride);
+  }
+  const idxName = INDEX_NAME[sym];
+
+  // Forced sources never fall through to another provider.
+  if (source === 'yahoo') {
+    const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, rangeOverride || TF.range);
+    return yahooCandleResult(y, TF);
+  }
+  if (source === 'dhan') return dhanCandleResult(sym, tf);
+  if (source === 'nse') return officialCandleResult(sym, tf, rangeOverride, idxName);
+
+  // Automatic: authenticated Dhan first when configured.
+  if (dhanConfigured) {
+    try { return await dhanCandleResult(sym, tf); } catch { /* continue */ }
+  }
+
+  /* Weekly history is the 10Y button's hot path. Yahoo already returns real
+     exchange weekly OHLCV in one request, including the same corporate-action
+     events used by the chart. Do this before the Python/NSE refresh so a first
+     chart open does not wait ~15–20 s for an official daily span. */
+  if (tf === '1W') {
+    try {
+      const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, rangeOverride || TF.range);
+      return yahooCandleResult(y, TF, 'Yahoo feed (real weekly)');
+    } catch { /* official NSE/niftyindices fallback below */ }
+  }
+
+  /* Automatic official end-of-day path: NSE equities on 1D/1W, indices on
+     every non-intraday TF. Yahoo remains the final real-data fallback. */
+  try { return await officialCandleResult(sym, tf, rangeOverride, idxName); }
+  catch { /* Yahoo below */ }
+
+  const y = await yahooCandlesAny(yahooTicker(sym), TF.interval, rangeOverride || TF.range);
+  return yahooCandleResult(y, TF);
 }
 
 /* ================= Bulk scan bars (AI Screener / Breakout Scanner) ==========
@@ -1453,9 +1490,11 @@ const server = http.createServer(async (req, res) => {
       const sym = (url.searchParams.get('symbol') || 'RELIANCE').toUpperCase().replace(/\.(NS|BO)$/, '');
       const tf = url.searchParams.get('tf') || '5m';
       const range = url.searchParams.get('range') || '';
+      const source = String(url.searchParams.get('source') || 'auto').toLowerCase();
+      if (!['auto', 'yahoo', 'nse', 'dhan'].includes(source)) return json(res, 400, { error: 'source must be auto, yahoo, nse, or dhan' });
       try {
-        const r = await realCandles(sym, tf, undefined, range || undefined);
-        return json(res, 200, { symbol: sym, tf, source: r.source, price: r.price, prevClose: r.prevClose, asOf: r.asOf, events: r.events, candles: r.candles });
+        const r = await realCandles(sym, tf, undefined, range || undefined, source);
+        return json(res, 200, { symbol: sym, tf, requestedSource: source, source: r.source, price: r.price, prevClose: r.prevClose, asOf: r.asOf, events: r.events, candles: r.candles });
       } catch (e) {
         return json(res, 502, { error: `No live candles for ${sym} ${tf}: ${String(e.message || e)}` });
       }

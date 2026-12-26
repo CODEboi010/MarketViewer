@@ -7,7 +7,7 @@
  *  redraw on one rAF loop when dirty. Layouts: 1 / 2-up / 4-grid panes, each
  *  pane is its own FastChart + symbol; click a pane to make it active —
  *  symbol box, watchlist, drawings, replay and alerts target it.
- *  Engine toggle swaps all panes for TradingView's official widget.
+ *  The local canvas chart is the only chart engine.
  * ============================================================================
  */
 (function () {
@@ -53,12 +53,14 @@
      keep the historical global timeframe/indicators/crosshair behaviour and
      make new multi-chart layouts open on the same symbol. */
   const SYNC_KEY = 'am-fast-sync-v1';
-  const SYNC_DEFAULTS = { symbol: true, timeframe: true, indicators: true, drawings: false, crosshair: true, time: false, range: false };
+  // Drawings are always isolated by symbol. They are deliberately not a
+  // layout-sync option: a line drawn on one stock must never be copied to
+  // another stock.
+  const SYNC_DEFAULTS = { symbol: true, timeframe: true, indicators: true, crosshair: true, time: false, range: false };
   const SYNC_META = [
     { key: 'symbol', label: 'Symbol', desc: 'Same stock or index on every chart' },
     { key: 'timeframe', label: 'Interval', desc: 'Same interval — turn off for multi-timeframe charts' },
     { key: 'indicators', label: 'Indicators', desc: 'Same indicator set on every chart' },
-    { key: 'drawings', label: 'Drawings', desc: 'Share drawings across every chart' },
     { key: 'crosshair', label: 'Crosshair', desc: 'Show the crosshair at the same time on all charts' },
     { key: 'time', label: 'Time', desc: 'Align the time of the rightmost bar on every chart (each chart keeps its own zoom)' },
     { key: 'range', label: 'Date range', desc: 'Sync scroll and zoom to the same time range' },
@@ -158,7 +160,6 @@
   }
 
   /* ---------------- drawings & alerts storage ---------------- */
-  const SYNC_DRAW_KEY = 'am-fast-sync-drawings-v1';
   function loadAllDrawings() { try { return JSON.parse(localStorage.getItem(LS.drawings)) || {}; } catch { return {}; } }
   /* Permanent server store (drawings-store.json via /api/drawings): the
      per-symbol dictionary lives on the server forever — until the symbol's
@@ -171,48 +172,27 @@
       fetch('/api/drawings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: sym, drawings: arr || [] }) }).catch(() => { /* localStorage still has it */ });
     }, 250));
   }
-  let syncPushTimer = null;
-  function pushSyncDrawingsToServer(arr) {
-    clearTimeout(syncPushTimer);
-    syncPushTimer = setTimeout(() => {
-      fetch('/api/drawings/sync', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ drawings: arr || [] }) }).catch(() => { /* localStorage still has it */ });
-    }, 250);
-  }
   function saveDrawings(sym, arr) {
     const all = loadAllDrawings(); all[sym] = arr;
     try { localStorage.setItem(LS.drawings, JSON.stringify(all)); } catch { /* ignore */ }
     pushDrawingsToServer(sym, arr);
   }
-  function loadSyncDrawStore() {
-    try { const a = JSON.parse(localStorage.getItem(SYNC_DRAW_KEY)); return Array.isArray(a) ? a : null; } catch { return null; }
-  }
-  function saveSyncDrawStore(arr) { try { localStorage.setItem(SYNC_DRAW_KEY, JSON.stringify(arr || [])); } catch { /* ignore */ } pushSyncDrawingsToServer(arr || []); }
   function loadDrawingsForPane(p) {
     if (!p?.chart) return;
-    if (sync.drawings) {
-      if (!syncDrawLoaded) { syncDrawStore = cloneDrawings(drawStore[p.symbol] || []); syncDrawLoaded = true; saveSyncDrawStore(syncDrawStore); }
-      p.chart.setDrawings(cloneDrawings(syncDrawStore));
-      return;
-    }
     p.chart.setDrawings(cloneDrawings(drawStore[p.symbol] || []));
   }
 
   /* Central drawing store: one source of truth per symbol. Every pane showing
      that symbol (any timeframe — anchors are time+price) mirrors it live,
-     including mid-drag via onDrawingDrag broadcasts. Undo/redo per symbol.
-     When "Drawings" sync is ON, one shared array in am-fast-sync-drawings-v1
-     is mirrored to every chart regardless of symbol; turning sync OFF copies
-     that shared set into each pane's symbol store so nothing visually changes. */
+     including mid-drag via onDrawingDrag broadcasts. Undo/redo is per symbol. */
   const drawStore = loadAllDrawings();
   const drawUndo = {}, drawRedo = {};
-  let syncDrawStore = loadSyncDrawStore();
-  let syncDrawLoaded = Array.isArray(syncDrawStore);
-  if (!Array.isArray(syncDrawStore)) syncDrawStore = [];
-  let syncDrawUndo = [], syncDrawRedo = [];
   function cloneDrawings(a) { return JSON.parse(JSON.stringify(a || [])); }
-  /* Hydrate from the permanent server store: server entries (dictionary keyed
-     by symbol) overwrite the local cache; symbols that exist only locally are
-     migrated up. Visible panes are then refreshed from the merged store. */
+  /* Hydrate from the permanent server store. A local symbol entry wins when
+     both copies exist so a just-created drawing, or an intentional clear, can
+     never be overwritten by a slower/older server response. Local-only
+     symbols are still migrated up. Visible panes are refreshed from the
+     merged per-symbol store. */
   (async () => {
     try {
       const r = await fetch('/api/drawings');
@@ -220,18 +200,16 @@
       const j = await r.json();
       const server = (j.drawings && typeof j.drawings === 'object') ? j.drawings : {};
       for (const [sym, arr] of Object.entries(server)) {
-        if (Array.isArray(arr)) drawStore[sym] = cloneDrawings(arr);
+        if (!Array.isArray(arr)) continue;
+        if (!Object.prototype.hasOwnProperty.call(drawStore, sym)) drawStore[sym] = cloneDrawings(arr);
+        else if (JSON.stringify(drawStore[sym]) !== JSON.stringify(arr)) pushDrawingsToServer(sym, drawStore[sym]);
       }
       try { localStorage.setItem(LS.drawings, JSON.stringify(drawStore)); } catch { /* ignore */ }
       for (const sym of Object.keys(drawStore)) {
-        if (!Object.prototype.hasOwnProperty.call(server, sym) && drawStore[sym]?.length) pushDrawingsToServer(sym, drawStore[sym]);
-      }
-      if (Array.isArray(j.sync) && j.sync.length) {
-        syncDrawStore = cloneDrawings(j.sync);
-        syncDrawLoaded = true;
-        try { localStorage.setItem(SYNC_DRAW_KEY, JSON.stringify(syncDrawStore)); } catch { /* ignore */ }
-      } else if (syncDrawStore.length) {
-        pushSyncDrawingsToServer(syncDrawStore);
+        if (!Object.prototype.hasOwnProperty.call(server, sym)
+          || JSON.stringify(drawStore[sym]) !== JSON.stringify(server[sym])) {
+          pushDrawingsToServer(sym, drawStore[sym]);
+        }
       }
       for (const p of panes) {
         if (!p.chart) continue;
@@ -244,25 +222,9 @@
      only committed by applyDrawings when the drag ends, so the whole drag is a
      single undo step (and a cancelled drag never persists). */
   function broadcastDrawings(sym, arr, srcPane) {
-    if (sync.drawings) {
-      for (const p of panes) if (p !== srcPane && p.chart) p.chart.setDrawings(cloneDrawings(arr));
-      return;
-    }
     for (const p of panes) if (p !== srcPane && p.symbol === sym && p.chart) p.chart.setDrawings(cloneDrawings(arr));
   }
   function applyDrawings(sym, arr, srcPane, record = true) {
-    if (sync.drawings) {
-      const cur = syncDrawStore || [];
-      if (record && JSON.stringify(cur) !== JSON.stringify(arr)) {
-        syncDrawUndo.push(cloneDrawings(cur));
-        if (syncDrawUndo.length > 60) syncDrawUndo.shift();
-        syncDrawRedo = [];
-      }
-      syncDrawStore = cloneDrawings(arr);
-      saveSyncDrawStore(syncDrawStore);
-      for (const p of panes) if (p !== srcPane && p.chart) p.chart.setDrawings(cloneDrawings(arr));
-      return;
-    }
     const cur = drawStore[sym] || [];
     if (record && JSON.stringify(cur) !== JSON.stringify(arr)) {
       (drawUndo[sym] ||= []).push(cloneDrawings(cur));
@@ -272,32 +234,6 @@
     drawStore[sym] = cloneDrawings(arr);
     saveDrawings(sym, arr);
     broadcastDrawings(sym, arr, srcPane);
-  }
-  function enableDrawingsSync() {
-    const a = activePane();
-    syncDrawStore = cloneDrawings(a ? (drawStore[a.symbol] || a.chart?.drawings || []) : []);
-    syncDrawLoaded = true;
-    syncDrawUndo = []; syncDrawRedo = [];
-    saveSyncDrawStore(syncDrawStore);
-    for (const p of panes) if (p.chart) { p.chart.setDrawings(cloneDrawings(syncDrawStore)); p.chart.dirty = true; }
-  }
-  function disableDrawingsSync() {
-    const canon = cloneDrawings(syncDrawStore);
-    const touched = new Set();
-    for (const p of panes) {
-      touched.add(p.symbol);
-      if (p.chart) { p.chart.setDrawings(cloneDrawings(canon)); p.chart.dirty = true; }
-    }
-    for (const sym of touched) { saveDrawings(sym, cloneDrawings(canon)); drawUndo[sym] = []; drawRedo[sym] = []; }
-    if (touched.size) {
-      const fresh = loadAllDrawings();
-      for (const k of Object.keys(drawStore)) delete drawStore[k];
-      Object.assign(drawStore, fresh);
-    }
-    syncDrawUndo = []; syncDrawRedo = [];
-    syncDrawStore = []; syncDrawLoaded = false;
-    pushSyncDrawingsToServer([]);
-    try { localStorage.removeItem(SYNC_DRAW_KEY); } catch { /* ignore */ }
   }
   let editedDrawing = null, editedDrawingPane = null;
   function closeDrawingEditor() {
@@ -372,12 +308,6 @@
   }
   function undoDrawings() {
     const p = activePane(); if (!p) return;
-    if (sync.drawings) {
-      if (!syncDrawUndo.length) { showToast('Nothing to undo'); return; }
-      syncDrawRedo.push(cloneDrawings(syncDrawStore));
-      applyDrawings(p.symbol, syncDrawUndo.pop(), null, false);
-      return;
-    }
     const st = drawUndo[p.symbol];
     if (!st?.length) { showToast('Nothing to undo on ' + p.symbol); return; }
     (drawRedo[p.symbol] ||= []).push(cloneDrawings(drawStore[p.symbol] || []));
@@ -386,12 +316,6 @@
   }
   function redoDrawings() {
     const p = activePane(); if (!p) return;
-    if (sync.drawings) {
-      if (!syncDrawRedo.length) { showToast('Nothing to redo'); return; }
-      syncDrawUndo.push(cloneDrawings(syncDrawStore));
-      applyDrawings(p.symbol, syncDrawRedo.pop(), null, false);
-      return;
-    }
     const st = drawRedo[p.symbol];
     if (!st?.length) { showToast('Nothing to redo on ' + p.symbol); return; }
     (drawUndo[p.symbol] ||= []).push(cloneDrawings(drawStore[p.symbol] || []));
@@ -1047,13 +971,29 @@
   }
 
   /* ---------------- data loading ---------------- */
-  async function loadPane(p, symbol, tf) {
+  async function loadPane(p, symbol, tf, opts = {}) {
     symbol = (AM.parseSymbols(String(symbol))[0] || String(symbol)).toUpperCase();
+    const symbolChanged = p._loadedSymbol !== symbol;
+    const forceReset = !!opts.resetData;
     p.symbol = symbol; p.tf = tf;
     p.loading = true;   // until THIS symbol's candles land, p.candles still holds the previous symbol's bars (see applyQuoteToPanes)
     const mySeq = ++p.seq;
     if (p.aborter) p.aborter.abort();
     p.aborter = new AbortController();
+    // Never leave the previous symbol's candles or drawings visible while a
+    // new symbol is loading. Restore only this symbol's persistent drawings
+    // immediately, then loadPane verifies them again after candles land.
+    if (symbolChanged || forceReset) {
+      p.candles = [];
+      p.info = null;
+      p.chart.setData([], {});
+      p.chart.setEvents?.(null);
+      p.chart.setDrawings(cloneDrawings(drawStore[symbol] || []));
+      p.chart.offset = 0;
+      p.chart.hoverIdx = -1;
+      p.version++;
+      p._loadedSymbol = symbol;
+    }
     const isActive = p === activePane();
     if (isActive) { state.tf = p.tf; syncTfUi(); }
     if (isActive) { loadingEl.hidden = false; badge.textContent = 'loading…'; badge.classList.remove('demo'); const errEl = $('#data-error'); if (errEl) errEl.hidden = true; }
@@ -1069,7 +1009,7 @@
       // zoomed-in 1m/5m spacing from the previous symbol or timeframe.
       if (['4H', '1W', '1M', '3M', '6M', '12M'].includes(tf)) {
         const plotW = p.chart.plotW();
-        p.chart.spacing = Math.max(2.5, Math.min(18, (plotW / Math.max(1, p.candles.length)) * 0.86));
+        p.chart.spacing = Math.max(1, Math.min(18, (plotW / Math.max(1, p.candles.length)) * 0.86));
       } else {
         // Do not carry a zoomed-out long-timeframe spacing into intraday data.
         p.chart.spacing = 9;
@@ -1265,9 +1205,7 @@
     sync[key] = on; saveSync();
     const a = activePane();
     let job = null;
-    if (key === 'drawings') {
-      if (on) enableDrawingsSync(); else disableDrawingsSync();
-    } else if (key === 'crosshair' && !on) {
+    if (key === 'crosshair' && !on) {
       for (const q of panes) q.chart?.setHoverAt(null);
     } else if (on && a && !opts.silent) {
       if (key === 'indicators') syncIndicatorsToAll();
@@ -2302,7 +2240,7 @@
   // Tapping outside the topbar dismisses open dropdown panels, but the
   // full-screen search popup handles its own clicks.
   document.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('#search-popup')) return;
+    if (e.target.closest('#search-popup') || e.target.closest('#source-modal')) return;
     if (!e.target.closest('.topbar')) {
       closeTopPanels();
       const sp = $('#search-popup'); if (sp && !sp.hidden) sp.hidden = true;
@@ -3198,7 +3136,7 @@
       return;
     }
     if (e.key === '/' && !inField) { e.preventDefault(); $('#symbol-input').focus(); $('#symbol-input').select(); return; }
-    if (e.key === 'Escape') { closeDrawingEditor(); setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#sync-panel').hidden = true; $('#sync-btn')?.setAttribute('aria-expanded', 'false'); $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#layouts-btn')?.classList.remove('on'); $('#draw-palette').hidden = true; const fdbEd = $('#fdb-editor'); if (fdbEd) fdbEd.hidden = true; $('#fdb-edit')?.setAttribute('aria-expanded', 'false'); }
+    if (e.key === 'Escape') { closeSourceModal(); closeDrawingEditor(); setTool(''); hideCtxMenu(); $('#ind-panel').hidden = true; $('#sync-panel').hidden = true; $('#sync-btn')?.setAttribute('aria-expanded', 'false'); $('#settings-panel').hidden = true; $('#layouts-panel').hidden = true; $('#layouts-btn')?.classList.remove('on'); $('#draw-palette').hidden = true; const fdbEd = $('#fdb-editor'); if (fdbEd) fdbEd.hidden = true; $('#fdb-edit')?.setAttribute('aria-expanded', 'false'); }
   });
 
   /* ---- Pine editor wiring (panel open/close lives with the Menu button code) ---- */
@@ -3964,7 +3902,6 @@
   function applyNamedLayout(name) {
     const lay = loadLayouts()[name]; if (!lay) return;
     const layPanes = Array.isArray(lay.panes) ? lay.panes : [];
-    const oldSync = { ...sync };
     // Layouts saved before sync existed have no `sync` field and leave the
     // current sync toggles untouched.
     if (lay.sync && typeof lay.sync === 'object') {
@@ -4004,19 +3941,6 @@
     const ct = $('#chart-type'); const ctVal = lay.chartType || 'candles';
     if (ct) ct.value = ctVal;
     setLayout(lay.n || 1, { fresh: true, deferLoad: true, layoutId: lay.layoutId });
-    // Shared-drawings store transitions with the layout's Drawings sync flag.
-    if (oldSync.drawings !== sync.drawings) {
-      if (sync.drawings) {
-        const ai = Math.min(state.activeIdx, panes.length - 1);
-        const sym = String(layPanes[ai]?.symbol || panes[ai]?.symbol || '').toUpperCase();
-        syncDrawStore = cloneDrawings(drawStore[sym] || []);
-        syncDrawLoaded = true; syncDrawUndo = []; syncDrawRedo = [];
-        saveSyncDrawStore(syncDrawStore);
-      } else {
-        syncDrawStore = []; syncDrawLoaded = false; syncDrawUndo = []; syncDrawRedo = [];
-        try { localStorage.removeItem(SYNC_DRAW_KEY); } catch { /* ignore */ }
-      }
-    }
     const globalEn = lay.enabled && typeof lay.enabled === 'object' ? lay.enabled : null;
     panes.forEach((p, i) => {
       const lp = layPanes[i] || {};
@@ -4107,16 +4031,15 @@
   });
   $('#sync-all')?.addEventListener('click', async () => {
     // Switch every toggle on immediately, then seed the other charts from the
-    // active one. Drawings and indicators are copied from the active chart up
-    // front (so a quick "None" can never see an empty shared store), Symbol +
-    // Timeframe reloads run next, and Date range is linked last so those
-    // reloads can't reset the copied scroll/zoom. One toast.
+    // active one. Indicators are copied from the active chart up front, Symbol
+    // + Timeframe reloads run next, and Date range is linked last so those
+    // reloads cannot reset the copied scroll/zoom. Drawings remain per-symbol.
+    // One toast.
     const seq = ++syncAllSeq;
     const was = { ...sync };
     const cancelled = () => seq !== syncAllSeq;
     for (const m of SYNC_META) sync[m.key] = true;
     saveSync();
-    if (!was.drawings) enableDrawingsSync();
     if (!was.indicators) syncIndicatorsToAll();
     paintSyncUi();
     if (!was.range) broadcastTimeRange(activePane()?.chart);
@@ -4140,6 +4063,116 @@
   /* ---- topbar panels, chart settings, ranges, clock ---- */
   $('#ind-toggle').addEventListener('click', () => { $('#ind-panel').hidden = !$('#ind-panel').hidden; closeTopPanels('#ind-panel'); });
   $('#settings-toggle').addEventListener('click', () => { $('#settings-panel').hidden = !$('#settings-panel').hidden; closeTopPanels('#settings-panel'); });
+
+  /* ---- candle source selector ------------------------------------------------
+     Source selection is global because all panes use the same real-data
+     preference. The large dialog explains delay and coverage before the user
+     applies it; applying clears the candle cache and reloads every pane. */
+  const CANDLE_SOURCE_META = {
+    auto: { label: 'Automatic', summary: 'fastest available real source' },
+    yahoo: { label: 'Yahoo Finance', summary: 'real delayed exchange candles' },
+    nse: { label: 'NSE official', summary: 'official end-of-day candles' },
+    dhan: { label: 'Dhan', summary: 'authenticated real-time candles' },
+  };
+  let sourceModalReturnFocus = null;
+  function selectedCandleSource() {
+    return AM.getCandleSource?.() || 'auto';
+  }
+  function paintSourceSelection(source = selectedCandleSource(), updateSummary = true) {
+    const meta = CANDLE_SOURCE_META[source] || CANDLE_SOURCE_META.auto;
+    if (updateSummary) {
+      const summary = $('#source-settings-summary');
+      if (summary) summary.textContent = `${meta.label} · ${meta.summary}`;
+      const openBtn = $('#source-settings-open');
+      if (openBtn) openBtn.textContent = `Change source · ${meta.label}`;
+    }
+    document.querySelectorAll('#source-options [data-source-card]').forEach((card) => {
+      const on = card.dataset.sourceCard === source;
+      card.classList.toggle('selected', on);
+      const radio = card.querySelector('input[type="radio"]');
+      if (radio) radio.checked = on;
+    });
+  }
+  async function refreshSourceAvailability() {
+    const dhanStatus = $('#source-dhan-status');
+    const nseStatus = $('#source-nse-status');
+    if (dhanStatus) dhanStatus.textContent = 'Checking credentials…';
+    if (nseStatus) nseStatus.textContent = 'Checking local helper…';
+    try {
+      const p = await AM.getProvider();
+      if (dhanStatus) {
+        dhanStatus.textContent = p?.dhanConfigured ? 'Configured · real time' : 'Not configured';
+        dhanStatus.classList.toggle('available', !!p?.dhanConfigured);
+        dhanStatus.classList.toggle('unavailable', !p?.dhanConfigured);
+      }
+      if (nseStatus) {
+        nseStatus.textContent = p?.jugaad ? 'Available · official EOD' : 'Helper unavailable';
+        nseStatus.classList.toggle('available', !!p?.jugaad);
+        nseStatus.classList.toggle('unavailable', !p?.jugaad);
+      }
+    } catch {
+      if (dhanStatus) { dhanStatus.textContent = 'Status unavailable'; dhanStatus.classList.add('unavailable'); }
+      if (nseStatus) { nseStatus.textContent = 'Status unavailable'; nseStatus.classList.add('unavailable'); }
+    }
+  }
+  function openSourceModal() {
+    const modal = $('#source-modal'); if (!modal) return;
+    sourceModalReturnFocus = document.activeElement;
+    paintSourceSelection();
+    const status = $('#source-modal-status');
+    if (status) status.textContent = 'Choose a provider, review its delay and coverage, then click Apply.';
+    modal.hidden = false;
+    // Keep Settings underneath the overlay so closing the dialog returns the
+    // user to the source summary they just opened.
+    closeTopPanels('#settings-panel');
+    refreshSourceAvailability();
+    setTimeout(() => modal.querySelector('input[type="radio"]:checked')?.focus({ preventScroll: true }), 0);
+  }
+  function closeSourceModal() {
+    const modal = $('#source-modal'); if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    if (sourceModalReturnFocus && typeof sourceModalReturnFocus.focus === 'function') {
+      try { sourceModalReturnFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
+    sourceModalReturnFocus = null;
+  }
+  function reloadPanesForSource() {
+    AM.clearCache?.();
+    const jobs = panes.map((p, i) => new Promise((resolve) => {
+      setTimeout(() => {
+        if (panes.includes(p)) loadPane(p, p.symbol, p.tf, { resetData: true }).then(resolve, resolve);
+        else resolve();
+      }, i * 90);
+    }));
+    return Promise.all(jobs);
+  }
+  async function applyCandleSource() {
+    const source = $('#source-options input[name="candle-source"]:checked')?.value || 'auto';
+    const meta = CANDLE_SOURCE_META[source] || CANDLE_SOURCE_META.auto;
+    const status = $('#source-modal-status');
+    const apply = $('#source-modal-apply');
+    if (status) status.textContent = `Applying ${meta.label} and reloading real candles…`;
+    if (apply) apply.disabled = true;
+    AM.setCandleSource?.(source);
+    paintSourceSelection(source);
+    closeSourceModal();
+    reloadPanesForSource();
+    showToast(`${meta.label} selected — reloading chart candles`);
+    if (apply) apply.disabled = false;
+  }
+  $('#source-settings-open')?.addEventListener('click', openSourceModal);
+  $('#source-modal-close')?.addEventListener('click', closeSourceModal);
+  $('#source-modal-cancel')?.addEventListener('click', closeSourceModal);
+  $('#source-modal-apply')?.addEventListener('click', applyCandleSource);
+  $('#source-modal')?.addEventListener('click', (e) => { if (e.target === e.currentTarget) closeSourceModal(); });
+  $('#source-options')?.addEventListener('change', (e) => {
+    if (!e.target.matches('input[name="candle-source"]')) return;
+    paintSourceSelection(e.target.value, false);
+    const status = $('#source-modal-status');
+    if (status) status.textContent = `${CANDLE_SOURCE_META[e.target.value]?.label || 'Source'} selected — click Apply to reload the charts.`;
+  });
+  paintSourceSelection();
+
   const ACCENT_DEFAULT = '#2962ff';
   function hexToRgb(hex) {
     const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
@@ -5924,9 +5957,10 @@
 
   /* Embedded screener chart with (near) home-chart parity: same timeframes,
      chart types, built-in indicators (via the shared recomputePane pipeline
-     on a pseudo-pane), drawings (shared store, editor popup reparented into
-     the modal), grid/last-line toggles. The main layout behind the screener
-     is untouched except that drawings/indicators state is shared per symbol. */
+     on a pseudo-pane), drawings (per-symbol store, editor popup reparented
+     into the modal), grid/last-line toggles. The main layout behind the
+     screener is untouched except that drawings/indicators state is shared per
+     symbol. */
   let aiChart = null, aiChartSym = null, aiChartTf = '1D', aiChartSeq = 0, aiPane = null;
   function syncAiIndChips() {
     document.querySelectorAll('[data-ai-ind]').forEach((b) => {
@@ -6021,7 +6055,8 @@
     if (empty) { empty.hidden = false; empty.textContent = 'Loading ' + sym + ' ' + aiChartTf + '…'; }
     const seq = ++aiChartSeq;
     try {
-      const r = await fetch('/api/candles?symbol=' + encodeURIComponent(sym) + '&tf=' + encodeURIComponent(aiChartTf));
+      const source = AM.getCandleSource?.() || 'auto';
+      const r = await fetch('/api/candles?symbol=' + encodeURIComponent(sym) + '&tf=' + encodeURIComponent(aiChartTf) + '&source=' + encodeURIComponent(source));
       const j = await r.json();
       if (seq !== aiChartSeq) return;
       if (!Array.isArray(j.candles) || !j.candles.length) throw new Error(j.error || 'no candles');
@@ -6030,7 +6065,7 @@
       paintAiBadge();
       ch.setEvents?.(j.events || null);   // dividend/split marker circles
       aiPane.version++;
-      ch.setDrawings(cloneDrawings(sync.drawings ? (syncDrawStore || []) : (drawStore[sym] || [])));
+      ch.setDrawings(cloneDrawings(drawStore[sym] || []));
       ch.type = $('#ai-chart-type')?.value || ch.type || 'candles';
       ch.showGrid = $('#ai-chart-grid')?.checked !== false;
       ch.showLastLine = $('#ai-chart-last')?.checked !== false;

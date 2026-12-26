@@ -101,16 +101,20 @@ the actual free-tier traps.
 MarketViewer does not generate demo candles, seeded prices, random ticks, or
 fake watchlist values.
 
-The source badge identifies the active source and whether the data is live or
+The chart's **Settings → Market data source** dialog lets you choose the candle
+provider and shows each provider's delay and coverage before applying it. The
+chart also labels the returned source and whether the latest bar is live or
 delayed:
 
 - **Dhan (real-time):** authenticated broker data when configured.
 - **NSE official / niftyindices / AMFI (jugaad-data):** official end-of-day data
   via the Python helper (`jugaad_fetch.py`, public-domain `jugaad-data`, no API
-  key): NSE equity daily bars (EQ series, with VWAP and delivery %) on `1D`/`1W`,
+  key): NSE equity daily bars (EQ series, with VWAP and delivery %) on `1D`,
   index bars on every non-intraday timeframe with history back to listing, and
-  `MF-<code>` mutual-fund NAV charts/quotes from AMFI. First load of a symbol
-  pays the provider (~16 s for 10 years); results are cached under `cache/jugaad/`.
+  `MF-<code>` mutual-fund NAV charts/quotes from AMFI. First uncached 10-year
+  daily load pays the provider (~16 s); results are cached under `cache/jugaad/`.
+  The 10-year weekly view uses Yahoo's real weekly series first for fast opening
+  and falls back to this official path if Yahoo has no series.
 - **ISM original (delayed):** the standalone Indian-Stock-Market-API adapter.
 - **ISM/Yahoo (delayed):** the built-in ISM-compatible Yahoo implementation.
 - **NSE website:** best-effort NSE quote fallback (no API key; NSE's WAF often blocks server-side requests).
@@ -121,6 +125,25 @@ delayed:
 Unauthenticated Indian exchange data is normally delayed. MarketViewer labels
 that state honestly as `delayed feed` or `market closed`. It does not claim
 exchange-grade real time without authenticated Dhan credentials.
+
+### Candle source selection
+
+The large **Market data source** dialog is available from **⚙ Settings**. It
+offers:
+
+- **Automatic** — Dhan when configured, otherwise the fastest real Yahoo /
+  official-NSE path for the interval.
+- **Yahoo Finance** — real exchange candles, normally delayed by about 15
+  minutes.
+- **NSE official** — official NSE/niftyindices/AMFI end-of-day candles; the
+  first uncached 10-year daily refresh can take about 16–20 seconds.
+- **Dhan** — authenticated real-time candles when Dhan credentials are present.
+
+The choice is saved in `am-fast-candle-source-v1`. Applying it clears the
+browser candle cache and reloads every pane. A forced source never silently
+switches providers: unsupported coverage or missing credentials produces an
+honest chart error. Quotes, company details, news, and scanner batches keep
+their own provider behavior.
 
 ## Main features
 
@@ -137,11 +160,12 @@ exchange-grade real time without authenticated Dhan credentials.
   candles (aggregation server-side and in the direct-Yahoo fallback), so no
   synthetic sub-minute data is ever used.
 - History depth: 10 years of daily and weekly bars (~2,470 daily candles /
-  ~522 weekly candles), 2 years of hourly, and each intraday interval's full
+  ~522–523 weekly candles), 2 years of hourly, and each intraday interval's full
   provider window (60 days of 2m/5m/10m/15m/30m/45m, 7 days of 1m/3m)
 - **10Y** button in the top bar switches the active chart to 1W and zooms out
   so all ~10 years of real weekly bars fit in one chart (2016–2026 for NSE
-  equities, with dividend/split markers and real corporate-action history)
+  equities). It uses one fast real Yahoo weekly request, with dividend/split
+  markers and an official-NSE fallback when Yahoo cannot resolve a symbol.
 - Dividend and split markers: small circles on the bottom of the price pane
   (blue **D** for dividend, orange **S** for split, TradingView-style) with
   hover tooltips showing the amount, for example `Dividend ₹6.00`, or the
@@ -246,7 +270,8 @@ exchange-grade real time without authenticated Dhan credentials.
   (Symbol, Interval, Crosshair, Time, Date range) with info icons, matching
   the reference. Saved named layouts store the arrangement (`layoutId`).
 - **Sync in layout** (🔗 Sync): choose what is linked across charts — Symbol,
-  Timeframe, Indicators, Drawings, Crosshair, Time, or Date range (All/None).
+  Timeframe, Indicators, Crosshair, Time, or Date range (All/None). Drawings
+  are intentionally never synced between symbols.
   Time aligns the right-edge bar time; Date range also matches zoom.
 - Pane gaps, column widths, row heights, sidebar width, axis width, and sidebar
   section heights are resizable and persisted
@@ -491,13 +516,15 @@ Drawings support:
 - Undo and redo
 - Popup editor: points (corner circle) color, line color, weight, opacity,
   duplicate, lock, and delete
-- Per-symbol persistence across timeframes and panes. Drawings are stored
-  permanently on the server as a dictionary keyed by stock symbol
+- Per-symbol persistence across timeframes and panes. Drawings are isolated to
+  their stock and stored permanently on the server as a dictionary keyed by
+  stock symbol
   (`drawings-store.json`: `{ "RELIANCE": [ {kind, a:{t,p}, b:{t,p}, …} ], … }`,
   via `GET/PUT/DELETE /api/drawings`) — they survive browser-storage clears
   and are kept until you delete them. `localStorage` (`am-fast-drawings-v1`)
-  mirrors the same dictionary as an offline cache; on load the server copy
-  wins and local-only symbols are migrated up
+  mirrors the same dictionary as an offline cache; local changes and intentional
+  clears are preserved during server hydration, and local-only symbols are
+  migrated up
 - Delete a selected drawing with the **Delete** or **Backspace** key (or the
   Delete button in its editor popup, or Alt-click). Typing in a text field
   never triggers it. `Ctrl+Z` brings a deleted drawing back
@@ -704,13 +731,12 @@ editing source files.
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/provider` | Reports active Dhan, ISM, Python/jugaad, quote, and candle providers |
-| `GET /api/candles?symbol=RELIANCE&tf=5m` | Returns real candles, corporate-action events (`events.dividends` / `events.splits` for the chart marker circles), and metadata (`&range=2y` overrides the provider range) |
+| `GET /api/candles?symbol=RELIANCE&tf=5m&source=auto` | Returns real candles, corporate-action events (`events.dividends` / `events.splits` for the chart marker circles), and metadata. `source` is `auto`, `yahoo`, `nse`, or `dhan`; `range=2y` overrides the provider range. Forced sources do not fall back silently. |
 | `GET /api/universe` | NSE equity master list (official `EQUITY_L.csv`, cached for a day) |
 | `GET /api/scan-bars?symbols=RELIANCE,TCS&range=2y` | Batched daily bars for the AI Screener / Breakout Scanner (real Yahoo `1d` bars, max 80 symbols per request, 16-way server concurrency, 15-minute memory cache, falls back to the NSE official disk cache; `range` = `1y` / `2y` / `5y`) |
 | `GET /api/candles/dhan?symbol=RELIANCE&tf=5m` | Direct Dhan candle request |
 | `GET /api/quotes?symbols=RELIANCE,TCS` | Batch real quotes |
 | `GET/PUT/DELETE /api/drawings` | Permanent per-symbol drawing dictionary (`PUT {symbol, drawings}`; empty array/`DELETE` removes the symbol) |
-| `PUT /api/drawings/sync` | Shared drawing-sync array (`{drawings}`) |
 | `GET /api/ism/search?q=reliance` | Company/symbol search |
 | `GET /api/ism/stock?symbol=RELIANCE` | Stock detail data |
 | `GET /api/news?symbol=RELIANCE` | Real market headlines |
@@ -763,8 +789,8 @@ MARKETVIEWER.clearCache();
 ### Quotes show `—`
 
 That means no real quote has arrived yet. Wait for the next polling cycle,
-confirm the symbol is valid, and check the source badge. MarketViewer does not
-invent a price.
+confirm the symbol is valid, and review the selected source under
+**Settings → Market data source**. MarketViewer does not invent a price.
 
 ### Dhan is not being used
 
